@@ -9,8 +9,26 @@ PIDFILE="/var/run/$DAEMON.pid"
 case "$1" in
 	start)
 		echo -n "Starting $DAEMON: "
-		start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON_PATH" &&
-			echo "OK" || echo "FAIL"
+		if ! start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON_PATH"; then
+			echo "FAIL"
+			exit 1
+		fi
+		# -b returns once the process is forked, and divinus gives up on a
+		# pipeline it cannot set up within its first seconds, with its
+		# messages on the stderr -b discards. Report what is still running.
+		n=0
+		while [ $n -lt 30 ]; do
+			start-stop-daemon -K -t -q -p "$PIDFILE" -x "$DAEMON_PATH" 2>/dev/null || break
+			sleep 0.1
+			n=$((n + 1))
+		done
+		if [ $n -lt 30 ]; then
+			echo "FAIL (exited during startup; run $DAEMON_PATH in the foreground to see why)"
+			logger -t "$DAEMON" "exited during startup; run $DAEMON_PATH in the foreground to see why" 2>/dev/null
+			rm -f "$PIDFILE"
+			exit 1
+		fi
+		echo "OK"
 		;;
 
 	stop)
