@@ -303,6 +303,22 @@ jobs:
   # One umbrella context, matching build.yml's CI Gate and lint.yml's Lint Gate,
   # so branch protection names a stable check and a fifth job added below is
   # covered without a settings change.
+  qrscan-save:
+    name: QR onboarding saves where the environment is read-only
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh .github/scripts/test_qrscan_save.sh
+      - name: Re-run against the stripped form that actually ships
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/package/quirc-openipc/files/qrscan.sh > /tmp/qrscan.stripped
+          SRC=/tmp/qrscan.stripped sh .github/scripts/test_qrscan_save.sh
+
   shell-tests-gate:
     name: Shell Tests Gate
     needs:
@@ -317,6 +333,7 @@ jobs:
       - build-request
       - network-failover
       - vigil-supervise
+      - qrscan-save
     # always() so the gate reports when a needed job fails, but not on a run
     # whose jobs the guard above deliberately skipped. Upstream the added
     # disjunct is true, so this reduces to always().
@@ -329,7 +346,7 @@ jobs:
     steps:
       - name: Require every shell test to succeed
         run: |
-          echo "load-hisilicon=${{ needs.load-hisilicon-parsing.result }} sysupgrade=${{ needs.sysupgrade-verify.result }} camera-mac=${{ needs.camera-mac.result }} init-overlay=${{ needs.init-overlay.result }} crashlog=${{ needs.crashlog-capture.result }} excludes=${{ needs.excludes-report.result }} ca-bundle=${{ needs.ca-bundle-lite.result }} shell-parse=${{ needs.shipped-shell-parse.result }} build-request=${{ needs.build-request.result }} network-failover=${{ needs.network-failover.result }} vigil=${{ needs.vigil-supervise.result }}"
+          echo "load-hisilicon=${{ needs.load-hisilicon-parsing.result }} sysupgrade=${{ needs.sysupgrade-verify.result }} camera-mac=${{ needs.camera-mac.result }} init-overlay=${{ needs.init-overlay.result }} crashlog=${{ needs.crashlog-capture.result }} excludes=${{ needs.excludes-report.result }} ca-bundle=${{ needs.ca-bundle-lite.result }} shell-parse=${{ needs.shipped-shell-parse.result }} build-request=${{ needs.build-request.result }} network-failover=${{ needs.network-failover.result }} vigil=${{ needs.vigil-supervise.result }} qrscan-save=${{ needs.qrscan-save.result }}"
           # 'skipped' is not accepted, for the reason given in lint.yml: a
           # skipped job would take this context green having checked nothing.
           if [ "${{ needs.load-hisilicon-parsing.result }}" != "success" ]; then
@@ -346,6 +363,9 @@ jobs:
           fi
           if [ "${{ needs.vigil-supervise.result }}" != "success" ]; then
             echo "::error::S95vigil supervisor tests did not succeed"; exit 1
+          fi
+          if [ "${{ needs.qrscan-save.result }}" != "success" ]; then
+            echo "::error::QR onboarding save tests did not succeed"; exit 1
           fi
           if [ "${{ needs.camera-mac.result }}" != "success" ]; then
             echo "::error::the MAC the camera gives itself did not succeed"; exit 1

@@ -30,6 +30,7 @@ STATE=${STATE:-}
 WINDOW=${QRSCAN_WINDOW:-30}	# seconds without a code before giving up
 RETRY=${QRSCAN_RETRY:-15}	# seconds before the same code is tried again
 JOIN_S=${QRSCAN_JOIN_S:-25}	# seconds to wait for the network to accept us
+WLAN_CONF=${QRSCAN_WLAN_CONF:-/etc/wlan.conf}	# the saved network where the environment is read-only
 
 say() {
 	logger -t qrscan "$*"
@@ -148,8 +149,21 @@ qr_wifi_try() {
 # Back onto the network already saved, if there is one: a camera that was
 # working before someone showed it a bad code must not stay off the air.
 qr_wifi_restore() {
-	[ -n "$(fw_printenv -n wlanssid 2>/dev/null)" ] || return 0
+	[ -n "$(fw_printenv -n wlanssid 2>/dev/null)" ] || [ -s "$WLAN_CONF" ] || return 0
 	ifup -f "$IFACE" >/dev/null 2>&1
+}
+
+# Save the network that just joined: in the environment where it can be
+# written, else as the configuration it joined with in $WLAN_CONF, which the
+# boot path reads when the environment names no network (a board whose
+# device tree keeps the U-Boot environment read-only).
+qr_wifi_save() {
+	if fw_setenv wlanssid "$1" 2>/dev/null; then
+		fw_setenv wlanpass "$2" 2>/dev/null
+		return
+	fi
+	(umask 077 && cp "$STATE/wpa.conf" "$WLAN_CONF.new") &&
+		mv -f "$WLAN_CONF.new" "$WLAN_CONF" && sync
 }
 
 qr_main() {
@@ -181,8 +195,14 @@ qr_main() {
 				outcome=$(qr_wifi_try "$ssid" "$pass")
 				chime "$outcome"
 				if [ "$outcome" = connected ]; then
-					fw_setenv wlanssid "$ssid"
-					fw_setenv wlanpass "$pass"
+					if ! qr_wifi_save "$ssid" "$pass"; then
+						say "Joined \"$ssid\", but the network could not be saved"
+						qr_wifi_restore
+						last_at=$(cut -d. -f1 /proc/uptime)
+						sleep 1
+						n=$((n + 1))
+						continue
+					fi
 					say "Joined \"$ssid\"; credentials saved, rebooting"
 					curl -s --data-binary @/usr/share/openipc/sounds/ready_48k.pcm \
 						http://127.0.0.1/play_audio >/dev/null 2>&1

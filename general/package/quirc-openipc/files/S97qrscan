@@ -2,7 +2,11 @@
 
 case "$1" in
 	start)
-		if [ $(fw_printenv -n wlandev) ]; then
+		# the radio from the environment, else from /etc/wlandev, as in
+		# S40network: a read-only environment names none
+		dev=$(fw_printenv -n wlandev 2>/dev/null)
+		[ -n "$dev" ] || dev=$(cat /etc/wlandev 2>/dev/null)
+		if [ -n "$dev" ]; then
 			qrscan.sh >/dev/null 2>&1 &
 		fi
 	;;
