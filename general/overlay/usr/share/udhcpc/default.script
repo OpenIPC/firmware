@@ -138,6 +138,9 @@ case "$1" in
 		# place after the cable is pulled they would fill those slots with
 		# servers that can no longer answer and leave the WiFi's unread.
 		resolv_update del
+		# and its NTP servers (option 42); ntpd keeps its peers until the
+		# next lease says otherwise
+		ntp-peers clear
 
 		if [ -x /usr/sbin/avahi-autoipd ]; then
 			/usr/sbin/avahi-autoipd -c $interface && /usr/sbin/avahi-autoipd -k $interface
@@ -208,6 +211,14 @@ case "$1" in
 		done
 		resolv_update add
 
+		# NTP servers from the lease (option 42, which udhcpc requests by
+		# default) for ntp-peers. A running daemon picked its peers at
+		# start, so a changed list restarts it - in the background, this
+		# script must not wait on ntpd.
+		if ntp-peers dhcp && pidof ntpd >/dev/null; then
+			/etc/init.d/S49ntpd restart >/dev/null 2>&1 &
+		fi
+
 		# Step the clock now that there is a route, but never let NTP
 		# hold the boot open. This script runs inside udhcpc, which runs
 		# inside ifup in S40network, so everything after it in rcS -
@@ -245,7 +256,7 @@ case "$1" in
 		# builds no rootfs carrying this script, so the `command -v
 		# timeout` fallback sysupgrade's mount_rootfs needs is not needed
 		# here.
-		timeout -k 2 10 ntpd -q -N -n
+		timeout -k 2 10 ntpd -q -N -n $(ntp-peers)
 		;;
 esac
 

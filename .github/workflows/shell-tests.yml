@@ -303,6 +303,22 @@ jobs:
   # One umbrella context, matching build.yml's CI Gate and lint.yml's Lint Gate,
   # so branch protection names a stable check and a fifth job added below is
   # covered without a settings change.
+  ntp-peers:
+    name: NTP servers from DHCP option 42 and their precedence
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh .github/scripts/test_ntp_peers.sh
+      - name: Re-run against the stripped form that actually ships
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/usr/sbin/ntp-peers > /tmp/ntp-peers.stripped
+          SRC=/tmp/ntp-peers.stripped sh .github/scripts/test_ntp_peers.sh
+
   shell-tests-gate:
     name: Shell Tests Gate
     needs:
@@ -317,6 +333,7 @@ jobs:
       - build-request
       - network-failover
       - vigil-supervise
+      - ntp-peers
     # always() so the gate reports when a needed job fails, but not on a run
     # whose jobs the guard above deliberately skipped. Upstream the added
     # disjunct is true, so this reduces to always().

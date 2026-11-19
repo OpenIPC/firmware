@@ -74,7 +74,9 @@ running() {
 start() {
 	restore_conf && echo "Restored $CONF from $ROM_CONF"
 	echo -n "Starting $DAEMON: "
-	start-stop-daemon -b -S -q -x "$DAEMON" -- $DAEMON_ARGS
+	# the owner's ntp.conf, else the lease's servers with the image's as a
+	# fallback, else the image's ntp.conf (see /usr/sbin/ntp-peers)
+	start-stop-daemon -b -S -q -x "$DAEMON" -- $DAEMON_ARGS $(ntp-peers)
 	case $? in
 		0) echo "OK"; return 0 ;;
 		1) echo "OK (already running)"; return 0 ;;

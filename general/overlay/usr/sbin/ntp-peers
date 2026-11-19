@@ -1,0 +1,90 @@
+#!/bin/sh
+# ntp-peers - the NTP servers this camera uses, and the DHCP part of them.
+#
+#   ntp-peers         print the busybox ntpd peer arguments (may be empty)
+#   ntp-peers dhcp    store the servers of the current lease ($ntpsrv, set by
+#                     udhcpc from DHCP option 42); exit 0 if the stored list
+#                     changed, 1 if it did not
+#   ntp-peers clear   forget the lease's servers; exit 0 if there were any
+#
+# Precedence:
+#   1. an /etc/ntp.conf that differs from the image's copy (/rom/etc/ntp.conf)
+#      is the owner's choice: nothing is printed, ntpd reads the file;
+#   2. otherwise the lease's servers, followed by the image's servers as a
+#      fallback, as -p arguments - busybox ntpd reads either -p peers or
+#      ntp.conf, never both, so the fallback has to be passed as well;
+#   3. otherwise nothing: ntpd reads the image's /etc/ntp.conf.
+# With no /rom/etc/ntp.conf (a plain read-write root) the file cannot be told
+# apart from the default and is always used, as before.
+#
+# The time zone (/etc/TZ) is not touched: it is independent of the servers.
+
+CONF=${NTP_CONF:-/etc/ntp.conf}
+ROM_CONF=${NTP_ROM_CONF:-/rom/etc/ntp.conf}
+DHCP=${NTP_DHCP:-/var/run/ntp.dhcp}
+MAX=4
+
+# A dotted IPv4 address and nothing else. The value comes off the network and
+# ends up as a word on ntpd's command line, so anything else is dropped.
+is_ipv4() {
+	case $1 in
+		*[!0-9.]* | *..* | .* | *.) return 1 ;;
+	esac
+	old_ifs=$IFS
+	IFS=.
+	set -- $1
+	IFS=$old_ifs
+	[ $# -eq 4 ] || return 1
+	for o; do
+		[ -n "$o" ] && [ "${#o}" -le 3 ] && [ "$o" -le 255 ] || return 1
+	done
+}
+
+peers() {
+	[ -f "$ROM_CONF" ] || return 0
+	if [ -f "$CONF" ] && ! cmp -s "$CONF" "$ROM_CONF"; then
+		return 0
+	fi
+	[ -s "$DHCP" ] || return 0
+	out=
+	while read -r s; do
+		is_ipv4 "$s" && out="$out -p $s"
+	done < "$DHCP"
+	[ -n "$out" ] || return 0
+	while read -r key s _; do
+		[ "$key" = server ] && [ -n "$s" ] && out="$out -p $s"
+	done < "$ROM_CONF"
+	echo ${out# }
+}
+
+store() {
+	new=
+	n=0
+	for s in $ntpsrv; do
+		[ $n -lt $MAX ] || break
+		is_ipv4 "$s" || continue
+		case " $new " in *" $s "*) continue ;; esac
+		new="$new $s"
+		n=$((n + 1))
+	done
+	[ -n "$new" ] || { clear; return; }
+	tmp="$DHCP.$$"
+	for s in $new; do echo "$s"; done > "$tmp" || { rm -f "$tmp"; return 1; }
+	if [ -f "$DHCP" ] && cmp -s "$tmp" "$DHCP"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	mv -f "$tmp" "$DHCP"
+}
+
+clear() {
+	[ -e "$DHCP" ] || return 1
+	rm -f "$DHCP"
+}
+
+case "$1" in
+	"") peers ;;
+	dhcp) store ;;
+	clear) clear ;;
+	*) echo "Usage: $0 [dhcp|clear]" >&2; exit 2 ;;
+esac
