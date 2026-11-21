@@ -64,8 +64,8 @@ ALL_BOARDS = [
     "ssc378de_lite", "ssc378qe_lite",
     # Sigmastar [I6E]: ultimate only, below
     # Ingenic
-    "t10_lite", "t20_lite", "t21_lite", "t30_lite", "t23_lite", "t31_lite", "t40_lite",
-    "t41_lite",
+    "t10_lite", "t20_lite", "t21_lite", "t30_lite", "t23_lite", "t23_v4l2_lite",
+    "t31_lite", "t40_lite", "t41_lite",
     # Hisilicon [HI3516AV100]
     "hi3516av100_lite", "hi3516av100_neo", "hi3516dv100_lite",
     # Hisilicon [HI3516CV100]
@@ -284,6 +284,7 @@ SMOKE_BOARDS = [
     "gk7205v200_lite",        # Goke
     "ssc338q_ultimate",       # SigmaStar, and the SigmaStar NOR+NAND image
     "t31_lite",               # Ingenic, the only mips
+    "t23_v4l2_lite",          # the v4l2_lite variant
     "rv1126_ultimate",        # Rockchip, and UBI with no squashfs
     "rv1109_emmc_ultimate",   # Rockchip eMMC, the nightly boards' only ext4 rootfs
                               # (Buildroot's EXT2 option; ax630c/rk3568/rk3588 are weekly)
