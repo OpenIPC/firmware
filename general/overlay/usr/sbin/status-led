@@ -13,14 +13,20 @@
 # name go off. States the board leaves undefined, and boards without the
 # file, do nothing. Callers: the boot (booting), the network scripts
 # (connecting, online, offline), QR onboarding (provisioning), the reset
-# button (button-reboot, button-reset, reset) and sysupgrade (upgrade).
+# button (button-reboot, button-reset, reset) and the flash writer (upgrade).
 #
 # button-* are cues shown while the button is held; "restore" shows the last
 # other state again, after a cue that came to nothing.
+#
+# upgrade and upgrade-* (writing, verify, done, failed) belong to a flash
+# update: from "upgrade" until the update's last state every other state is
+# ignored, so a DHCP renew cannot make the LEDs say "online" while the
+# flash is being written and power must stay on.
 
 CONF=${STATUS_LED_CONF:-/etc/default/status-led}
 LEDS_DIR=${STATUS_LED_SYSFS:-/sys/class/leds}
 STATE_FILE=${STATUS_LED_STATE:-/var/run/status-led.state}
+HOLD_FILE=${STATUS_LED_HOLD:-/var/run/status-led.upgrade}
 
 [ -r "$CONF" ] || exit 0
 . "$CONF"
@@ -37,6 +43,12 @@ if [ "$state" = restore ]; then
 	[ -n "$state" ] || exit 0
 fi
 
+# an update in progress keeps the LEDs to itself
+case "$state" in
+	upgrade | upgrade-*) ;;
+	*) [ -e "$HOLD_FILE" ] && exit 0 ;;
+esac
+
 eval "pattern=\${STATE_$(echo "$state" | tr - _)-}"
 # an undefined state changes nothing
 [ -n "$pattern" ] || exit 0
@@ -44,6 +56,11 @@ eval "pattern=\${STATE_$(echo "$state" | tr - _)-}"
 case "$state" in
 	button-*) ;;
 	*) echo "$state" > "$STATE_FILE" 2>/dev/null ;;
+esac
+# the hold lasts until the reboot (/var/run is tmpfs): after "done" a reboot
+# follows, and "failed" must stay visible
+case "$state" in
+	upgrade | upgrade-*) : > "$HOLD_FILE" 2>/dev/null ;;
 esac
 
 set_led() {	# led mode on off
