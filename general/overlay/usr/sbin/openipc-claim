@@ -25,6 +25,9 @@
 
 SHELL_REAL=/bin/sh
 ATTEMPTS=3
+# Set-up steps of services with logins of their own (a streamer's web, RTSP
+# and ONVIF credentials), run on the terminal once root has its password.
+CLAIM_HOOKS=${CLAIM_HOOKS:-/etc/openipc/claim.d}
 
 # Field 2 of root's shadow line. Empty means no password has been set: not
 # "!" or "*", which are a locked account and very much a decision somebody
@@ -233,6 +236,11 @@ if [ -n "$eula_shown" ]; then
 	v=$(awk '$1 == "Version" { sub(",", "", $2); print $2; exit }' "$EULA" 2>/dev/null)
 	echo "${v:-unknown} en ssh $(date -u +%Y-%m-%dT%H:%M:%SZ)" >/etc/eula-accepted 2>/dev/null
 fi
+
+for hook in "$CLAIM_HOOKS"/*; do
+	[ -f "$hook" ] && [ -x "$hook" ] || continue
+	"$hook" || echo "Set-up step $(basename "$hook") did not finish; run it again to retry." >&2
+done
 
 release
 echo

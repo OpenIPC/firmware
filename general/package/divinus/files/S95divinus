@@ -8,6 +8,8 @@ PIDFILE="/var/run/$DAEMON.pid"
 
 case "$1" in
 	start)
+		# its web, RTSP and ONVIF passwords: readable by root only
+		[ -f /etc/divinus.yaml ] && chmod 600 /etc/divinus.yaml 2>/dev/null
 		echo -n "Starting $DAEMON: "
 		if ! start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON_PATH"; then
 			echo "FAIL"

@@ -1,0 +1,107 @@
+#!/bin/sh
+#
+# openipc-claim set-up step for divinus: the password just given to root
+# also protects divinus' web interface, RTSP and ONVIF, which keep logins
+# of their own in divinus.yaml. It is typed once more (divinus needs it in
+# plain text, which root's hash does not give back), checked against root's
+# new password, and written to divinus.yaml (mode 600). Authentication is
+# switched on for all three, RTSP and ONVIF are started, divinus restarts.
+#
+# Run again by hand to redo it, e.g. after a later password change.
+
+YAML=${DIVINUS_YAML:-/etc/divinus.yaml}
+SHADOW=${CLAIM_SHADOW:-/etc/shadow}
+RESTART=${DIVINUS_RESTART:-/etc/init.d/S95divinus restart}
+TRIES=3
+
+[ -f "$YAML" ] || exit 0
+
+root_hash() {
+	awk -F: '$1 == "root" { print $2; exit }' "$SHADOW"
+}
+
+# The same password as root's: hashed with root's method and salt.
+matches_root() {
+	h=$(root_hash)
+	case "$h" in
+	'$1$'*) m=md5 ;;
+	'$5$'*) m=sha256 ;;
+	'$6$'*) m=sha512 ;;
+	*) return 1 ;;
+	esac
+	salt=${h#\$?\$}
+	salt=${salt%%\$*}
+	[ "$(printf '%s\n' "$1" | mkpasswd -P 0 -m "$m" -S "$salt" 2>/dev/null)" = "$h" ]
+}
+
+# What divinus.yaml can hold: its values end at ; or #, lose surrounding
+# quotes and trailing blanks, and its fields take 31 characters.
+storable() {
+	case "$1" in
+	*[!\ -~]* | *[\;\#\"\'\\]* | " "* | *" ") return 1 ;;
+	esac
+	[ ${#1} -ge 1 ] && [ ${#1} -le 31 ]
+}
+
+# Set "  key: value" in a top-level section, adding the key if missing.
+set_key() {
+	awk -v sec="$1" -v key="$2" -v val="$3" '
+	function flush() { if (insec && !done) { print "  " key ": " val; done = 1 } }
+	/^[A-Za-z_][A-Za-z0-9_]*:[ \t]*$/ { flush(); insec = ($0 ~ "^" sec ":"); print; next }
+	insec && $0 ~ "^  " key ":" { if (!done) print "  " key ": " val; done = 1; next }
+	{ print }
+	END { flush(); if (!done) { print sec ":"; print "  " key ": " val } }
+	' "$YAML" > "$YAML.claim" || return 1
+}
+
+apply() {
+	(umask 077 && cp "$YAML" "$YAML.claim.base") || return 1
+	set -- \
+		system web_enable_auth true  system web_auth_pass "$1" \
+		rtsp enable true  rtsp enable_auth true  rtsp auth_pass "$1" \
+		onvif enable true  onvif enable_auth true  onvif auth_pass "$1"
+	while [ $# -ge 3 ]; do
+		set_key "$1" "$2" "$3" && mv -f "$YAML.claim" "$YAML" || {
+			mv -f "$YAML.claim.base" "$YAML"; rm -f "$YAML.claim"; return 1; }
+		shift 3
+	done
+	rm -f "$YAML.claim.base"
+	chmod 600 "$YAML"
+	sync
+}
+
+trap 'stty echo 2>/dev/null' EXIT INT TERM
+echo
+echo "divinus (video, web interface, RTSP, ONVIF) uses the same password."
+n=0
+while [ $n -lt $TRIES ]; do
+	n=$((n + 1))
+	printf 'Type the new root password once more: '
+	stty -echo 2>/dev/null
+	read -r pw || pw=
+	stty echo 2>/dev/null
+	echo
+	if ! matches_root "$pw"; then
+		echo "That is not the password just set." >&2
+		continue
+	fi
+	if ! storable "$pw"; then
+		echo "divinus cannot keep this password (at most 31 printable characters," >&2
+		echo "no ; # \" ' \\ and no spaces at either end). Its logins stay locked;" >&2
+		echo "set a password it can keep with passwd and run $0 again." >&2
+		pw=
+		exit 1
+	fi
+	if apply "$pw"; then
+		pw=
+		echo "divinus: web interface, RTSP and ONVIF now ask for this password."
+		$RESTART >/dev/null 2>&1 &
+		exit 0
+	fi
+	pw=
+	echo "divinus.yaml could not be updated." >&2
+	exit 1
+done
+pw=
+echo "divinus' logins stay locked; run $0 to set them." >&2
+exit 1

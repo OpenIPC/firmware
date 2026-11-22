@@ -42,7 +42,11 @@ endef
 
 define DIVINUS_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc
-	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc $(@D)/divinus.yaml
+	$(INSTALL) -m 600 -t $(TARGET_DIR)/etc $(@D)/divinus.yaml
+
+	# root's password, set by openipc-claim, also becomes divinus' logins
+	$(INSTALL) -m 755 -D $(DIVINUS_PKGDIR)/files/claim-divinus \
+		$(TARGET_DIR)/etc/openipc/claim.d/50-divinus
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
 	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(@D)/divinus
