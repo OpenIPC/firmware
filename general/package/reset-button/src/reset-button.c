@@ -40,11 +40,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "button.h"
+
 #define GPIO_CONF "/usr/share/openipc/gpio.conf"
-#define POLL_MS 100
-#define REBOOT_MS 5000
-#define RESET_MS 15000
-#define STUCK_MS 30000
+#define STATUS_LED "/usr/sbin/status-led"
 
 static long now_ms(void)
 {
@@ -216,6 +215,22 @@ static void run_final(char *const argv[])
 		syslog(LOG_ERR, "%s was killed by signal %d", argv[0], WTERMSIG(st));
 }
 
+/* Show a cue on the status LEDs, where the board has the status-led
+ * helper; without it the button works the same. */
+static void led(const char *state)
+{
+	char *const argv[] = { STATUS_LED, (char *)state, NULL };
+	pid_t pid;
+
+	if (access(STATUS_LED, X_OK) != 0)
+		return;
+	pid = fork();
+	if (pid == 0) {
+		execv(STATUS_LED, argv);
+		_exit(127);
+	}
+}
+
 static void usage(const char *me)
 {
 	fprintf(stderr, "Usage: %s [-p pin] [-a 0|1] [-f]\n"
@@ -227,9 +242,7 @@ static void usage(const char *me)
 int main(int argc, char **argv)
 {
 	int pin = -1, active = -1, foreground = 0, fd, opt;
-	int stable = -1, last = -1;
-	long down_at = 0;
-	int beeped = 0;
+	struct button btn;
 
 	while ((opt = getopt(argc, argv, "p:a:fh")) != -1) {
 		switch (opt) {
@@ -259,71 +272,58 @@ int main(int argc, char **argv)
 	syslog(LOG_INFO, "watching gpio %d (pressed = %d)", pin, active);
 	make_beep();
 
+	button_init(&btn);
 	for (;;) {
-		int v = read_pin(fd), pressed;
-		long held;
+		int v = read_pin(fd);
+		enum button_event ev;
 
 		usleep(POLL_MS * 1000);
 		while (waitpid(-1, NULL, WNOHANG) > 0)
-			;	/* beeps that are done */
+			;	/* beeps and LED cues that are done */
 		if (v < 0)
 			continue;
-		pressed = (v == active);
-		/* two equal samples in a row before a change counts: 100 ms debounce */
-		if (pressed != last) {
-			last = pressed;
-			continue;
-		}
-		if (pressed == stable) {
-			if (pressed && down_at) {
-				held = now_ms() - down_at;
-				if (beeped == 0 && held >= REBOOT_MS) {
-					beep(1);
-					beeped = 1;
-				} else if (beeped == 1 && held >= RESET_MS) {
-					beep(2);
-					beeped = 2;
-				} else if (beeped == 2 && held >= STUCK_MS) {
-					syslog(LOG_WARNING, "held over %d s: taken as stuck, "
-					       "letting go will do nothing", STUCK_MS / 1000);
-					beeped = 3;
-				}
-			}
-			continue;
-		}
-		if (stable < 0) {
-			/* The first settled state. Down already means it went down
-			 * before the watch began, at an unknown time: it starts
-			 * nothing, and down_at stays 0 until a press of its own. */
-			stable = pressed;
-			if (pressed)
-				syslog(LOG_INFO, "button down at start: ignored until released");
-			continue;
-		}
-		stable = pressed;
-		if (pressed) {
-			down_at = now_ms();
-			beeped = 0;
-			continue;
-		}
-		if (down_at == 0)	/* let go after being down at start */
-			continue;
-		held = now_ms() - down_at;
-		down_at = 0;
-		if (held >= STUCK_MS) {
-			syslog(LOG_WARNING, "held %ld ms: stuck, no action", held);
-		} else if (held >= RESET_MS) {
+		ev = button_step(&btn, v == active, now_ms());
+		switch (ev) {
+		case BUTTON_DOWN_AT_START:
+			syslog(LOG_INFO, "button down at start: ignored until released");
+			break;
+		case BUTTON_CUE_REBOOT:
+			beep(1);
+			led("button-reboot");
+			break;
+		case BUTTON_CUE_RESET:
+			beep(2);
+			led("button-reset");
+			break;
+		case BUTTON_CUE_STUCK:
+			syslog(LOG_WARNING, "held over %d s: taken as stuck, "
+			       "letting go will do nothing", STUCK_MS / 1000);
+			led("restore");
+			break;
+		case BUTTON_STUCK:
+			syslog(LOG_WARNING, "held %ld ms: stuck, no action", btn.held);
+			break;
+		case BUTTON_RESET: {
 			char *const reset[] = { "firstboot", NULL };
 
-			syslog(LOG_WARNING, "held %ld ms: factory reset", held);
+			syslog(LOG_WARNING, "held %ld ms: factory reset", btn.held);
+			led("reset");
 			run_final(reset);
-		} else if (held >= REBOOT_MS) {
+			break;
+		}
+		case BUTTON_REBOOT: {
 			char *const boot[] = { "reboot", NULL };
 
-			syslog(LOG_WARNING, "held %ld ms: reboot", held);
+			syslog(LOG_WARNING, "held %ld ms: reboot", btn.held);
 			run_final(boot);
-		} else {
-			syslog(LOG_INFO, "held %ld ms: no action", held);
+			break;
+		}
+		case BUTTON_SHORT:
+			syslog(LOG_INFO, "held %ld ms: no action", btn.held);
+			led("restore");
+			break;
+		default:
+			break;
 		}
 	}
 }
