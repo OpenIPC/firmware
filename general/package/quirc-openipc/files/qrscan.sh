@@ -27,7 +27,8 @@
 
 IFACE=wlan0
 STATE=${STATE:-}
-WINDOW=${QRSCAN_WINDOW:-30}	# seconds without a code before giving up
+WINDOW=${QRSCAN_WINDOW:-}	# seconds without a code before giving up
+UNSET_WINDOW=${QRSCAN_UNSET_WINDOW:-900}	# the same, with no network saved yet
 RETRY=${QRSCAN_RETRY:-15}	# seconds before the same code is tried again
 JOIN_S=${QRSCAN_JOIN_S:-25}	# seconds to wait for the network to accept us
 WLAN_CONF=${QRSCAN_WLAN_CONF:-/etc/wlan.conf}	# the saved network where the environment is read-only
@@ -149,7 +150,7 @@ qr_wifi_try() {
 # Back onto the network already saved, if there is one: a camera that was
 # working before someone showed it a bad code must not stay off the air.
 qr_wifi_restore() {
-	[ -n "$(fw_printenv -n wlanssid 2>/dev/null)" ] || [ -s "$WLAN_CONF" ] || return 0
+	qr_wifi_saved || return 0
 	ifup -f "$IFACE" >/dev/null 2>&1
 }
 
@@ -166,7 +167,28 @@ qr_wifi_save() {
 		mv -f "$WLAN_CONF.new" "$WLAN_CONF" && sync
 }
 
+# Whether a network is saved: in the environment or as $WLAN_CONF.
+qr_wifi_saved() {
+	[ -n "$(fw_printenv -n wlanssid 2>/dev/null)" ] || [ -s "$WLAN_CONF" ]
+}
+
+# The state on the status LEDs (status-led is a no-op on boards without
+# them): provisioning while a camera with no network waits for a code.
+led() {
+	command -v status-led >/dev/null && status-led "$1"
+}
+
 qr_main() {
+	# A camera with no network has nothing else to do: it scans for
+	# QRSCAN_UNSET_WINDOW, not the 30 s a configured one gives a new code.
+	if qr_wifi_saved; then
+		unset_net=
+		WINDOW=${WINDOW:-30}
+	else
+		unset_net=1
+		WINDOW=${WINDOW:-$UNSET_WINDOW}
+		led provisioning
+	fi
 	if ! command -v wpa_supplicant >/dev/null; then
 		say "This image has no wpa_supplicant; QR Wi-Fi onboarding needs it"
 		exit 1
@@ -191,9 +213,11 @@ qr_main() {
 				ssid=$(printf '%s\n' "$creds" | sed -n 1p)
 				pass=$(printf '%s\n' "$creds" | sed -n 2p)
 				chime scanned
+				led connecting
 				say "Code read, trying network \"$ssid\""
 				outcome=$(qr_wifi_try "$ssid" "$pass")
 				chime "$outcome"
+				[ "$outcome" = connected ] && led online
 				if [ "$outcome" = connected ]; then
 					if ! qr_wifi_save "$ssid" "$pass"; then
 						say "Joined \"$ssid\", but the network could not be saved"
@@ -211,6 +235,7 @@ qr_main() {
 					exit 0
 				fi
 				say "Network \"$ssid\" not joined: $outcome"
+				[ -n "$unset_net" ] && led provisioning
 				qr_wifi_restore
 			else
 				chime badqr
@@ -223,6 +248,8 @@ qr_main() {
 	done
 
 	chime timeout
+	# a camera left with no network and no scan: shown as a fault
+	[ -n "$unset_net" ] && led offline
 	say "No usable code in ${WINDOW} attempts; scanning stopped"
 	rm -rf "$STATE"
 	exit 1
