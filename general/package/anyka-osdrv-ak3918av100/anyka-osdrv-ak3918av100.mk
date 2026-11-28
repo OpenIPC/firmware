@@ -17,6 +17,7 @@ ANYKA_OSDRV_AK3918AV100_LICENSE = PROPRIETARY
 # image/usr.sqsh4 /usr/modules of the AnyCloud39AV100 SDK V1.12,
 # https://github.com/KD0000001/ak3918av100 commit
 # ead8c0b8bcc1e7c1c155737968b08b15154d2054, unmodified (isp_drv_lib V0.2.43):
+#   46d55f83c995113c9dd2700ec7df01d3262462906a0cb002fff61f08408c9eb6  ak_efuse.ko
 #   6d0c7b238d950eef83633c44e6dd06a9ec477310157ae9b7cf9a6b2397fd21d4  ak_eth.ko
 #   e8213bb364a4a414b158ec99e8fa937c37007383684deda503a8264d38aa96f6  ak_hcd.ko
 #   956bee1eaf437780dfbd21bd0c33da807558c3565f665c554f5e4c015bead611  ak_i2c.ko
