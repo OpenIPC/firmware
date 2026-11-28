@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 8ef708a230c14ae48e23968a4c74f5a9c47f63fe
+HISILICON_OPENSDK_VERSION = dd46b0f6f8db52b6ac2e34f70c4628d696ec2bfe
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
