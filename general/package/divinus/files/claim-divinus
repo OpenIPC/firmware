@@ -70,17 +70,35 @@ apply() {
 	sync
 }
 
-trap 'stty echo 2>/dev/null' EXIT INT TERM
+# Ctrl+C or a termination ends the step, echo restored, nothing written
+trap 'stty echo 2>/dev/null' EXIT
+trap 'stty echo 2>/dev/null; echo; echo "Interrupted; divinus logins unchanged." >&2; exit 130' INT
+trap 'stty echo 2>/dev/null; exit 143' TERM
+cr=$(printf '\r')
 echo
 echo "divinus (video, web interface, RTSP, ONVIF) uses the same password."
-n=0
+n=0 blank=0
 while [ $n -lt $TRIES ]; do
-	n=$((n + 1))
 	printf 'Type the new root password once more: '
 	stty -echo 2>/dev/null
-	read -r pw || pw=
+	if ! IFS= read -r pw; then
+		stty echo 2>/dev/null
+		echo
+		pw=
+		echo "No password given; divinus' logins stay locked. Run $0 to set them." >&2
+		exit 1
+	fi
 	stty echo 2>/dev/null
 	echo
+	pw=${pw%"$cr"}
+	# an empty line (a stray Enter, such as the one that started the
+	# command on some terminals) is not an attempt
+	if [ -z "$pw" ]; then
+		blank=$((blank + 1))
+		[ $blank -lt 10 ] && continue
+		break
+	fi
+	n=$((n + 1))
 	if ! matches_root "$pw"; then
 		echo "That is not the password just set." >&2
 		continue
@@ -92,6 +110,9 @@ while [ $n -lt $TRIES ]; do
 		pw=
 		exit 1
 	fi
+	# the eight values are written one after the other: no interruption
+	# halfway through
+	trap '' INT TERM
 	if apply "$pw"; then
 		pw=
 		echo "divinus: web interface, RTSP and ONVIF now ask for this password."
