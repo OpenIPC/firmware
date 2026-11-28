@@ -1,8 +1,8 @@
 #!/bin/sh
 
 DAEMON="divinus"
-DAEMON_PATH="/usr/bin/$DAEMON"
-PIDFILE="/var/run/$DAEMON.pid"
+DAEMON_PATH=${DIVINUS_BIN:-/usr/bin/$DAEMON}
+PIDFILE=${DIVINUS_PIDFILE:-/var/run/$DAEMON.pid}
 
 [ -r /etc/TZ ] && export TZ=$(cat /etc/TZ)
 
@@ -35,15 +35,33 @@ case "$1" in
 
 	stop)
 		echo -n "Stopping $DAEMON: "
-		start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON_PATH" &&
+		pid=
+		[ -r "$PIDFILE" ] && read -r pid < "$PIDFILE"
+		if ! start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON_PATH"; then
 			rm -f "$PIDFILE"
+			echo "not running"
+			exit 0
+		fi
+		# divinus stops its pipeline, its servers and the watchdog (magic
+		# close) before it exits, which takes a few seconds: a start in the
+		# meantime would find its RTSP port still taken. Wait for the exit;
+		# no SIGKILL, which would leave the watchdog armed.
+		n=0
+		while [ -n "$pid" ] && [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$DAEMON_PATH" ] &&
+			[ $n -lt 100 ]; do
+			sleep 0.1
+			n=$((n + 1))
+		done
+		if [ -n "$pid" ] && [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$DAEMON_PATH" ]; then
+			echo "FAIL (pid $pid still running after 10 s)"
+			exit 1
+		fi
+		rm -f "$PIDFILE"
 		echo "OK"
 		;;
 
 	restart)
-		"$0" stop
-		sleep 1
-		"$0" start
+		"$0" stop && "$0" start
 		;;
 
 	*)
