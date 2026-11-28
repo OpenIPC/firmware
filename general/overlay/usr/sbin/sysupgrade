@@ -997,10 +997,15 @@ nor_write_at() {
 		from=$((at > off ? at : off))
 		to=$((at + len < off + size ? at + len : off + size))
 		[ "$from" -lt "$to" ] || continue
-		# A MiB (16 blocks) at a time, saying how far it got: the split NOR
-		# image is the whole firmware, and one silent dd of it looked hung for
-		# a minute on a real chip -- on the console, the follow log and
-		# whatever drives this run.
+		# Invoked by vigild (--vigil): a MiB (16 blocks) at a time, saying how
+		# far it got, for the screen it shows the run on. Any other run writes
+		# as it always has, in one dd.
+		if [ "1" != "$vigil_update" ]; then
+			dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
+				skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
+				count=$(((to - from + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
+			continue
+		fi
 		step=1048576
 		while [ "$from" -lt "$to" ]; do
 			n=$((to - from < step ? to - from : step))
