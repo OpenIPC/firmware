@@ -72,11 +72,17 @@ ANYKA_OSDRV_AK3918AV100_LICENSE = PROPRIETARY
 #
 # files/lib/av100: the AnyCloud39AV100 SDK V1.12 libraries majestic drives these
 # modules with (libplat_vi, libplat_vpss, libmpi_venc and the libplat_* they
-# call), from the same image/usr.sqsh4, /usr/lib. They are uClibc builds;
-# like ingenic-osdrv-t41's, their DT_NEEDED libc.so.0 is dropped and they are
-# stripped, nothing else. sha256 of the SDK's files:
+# call; libplat_ai and libplat_ao for the ak_pcm codec, with the libplat_vqe
+# and libakaudiofilter they call, OpenIPC/majestic#394), from the same
+# image/usr.sqsh4, /usr/lib. They are uClibc builds; like ingenic-osdrv-t41's,
+# their DT_NEEDED libc.so.0 is dropped and they are stripped, nothing else.
+# majestic opens the audio four at run time, so an image without them keeps
+# its video. sha256 of the SDK's files:
+#   68a5c63d3bed96791d057744d62b222561b4e90b2e1e72f58ef63866b600e0ff  libakaudiofilter.so
 #   faa04949482fa55d52f9f32ad16170022301655d5dd25d6ae938ee161771fe0b  libmpi_venc.so
 #   ecdc634da07c9087a3817f20ec01fadbe7d180cf2ec620725f5a94ac019c4f17  libplat_common.so
+#   931d37044c50372b051bebd90e86abe3256b0a2e23f2c93d78012a5ab7b019bd  libplat_ai.so
+#   37e44b874a8a715ac94a16a51f724dc03226e5e9a83227860658aff35c6e4c8d  libplat_ao.so
 #   89b67330127100248e12d1bcd16525dcd4c2c643146b3dd00c2e91913dfd890b  libplat_dbg.so
 #   ed7c7577fb83fa0db4f4903fdca8a68eeb7a8bfd6a38e4375295ccacd2577248  libplat_isp_sdk.so
 #   01eb68eba1f6e5ff8dab5a56faec8885397d18b935698c2a17be7250fb4830a2  libplat_log.so
@@ -85,6 +91,7 @@ ANYKA_OSDRV_AK3918AV100_LICENSE = PROPRIETARY
 #   47b127752384f07e80cfcc3afdf1cfe4a39713c3b8ec2508e5acca2eca0fb438  libplat_thread.so
 #   a88b8ed307b7d72e55fe480479e643ce606594735729a6bb09036ab28ab58b83  libplat_vi.so
 #   0e41057caf20e9fd1c11b741a1720d1a677581d45dfd14729549f1237f7f74a6  libplat_vpss.so
+#   101eef2a184b563649d46391e1d225d316750419424cd7b02f6bcb45c5c1523e  libplat_vqe.so
 # files/sensor/av100: that image's /etc ISP tuning for the single-sensor boards
 # whose drivers files/kmod/av100 carries, unmodified:
 #   77c0a40549b7edca0f506b35ba7d03a56e85ab44b1dd39b33cc4c07620bd528b  isp_gc3003_mipi_2lane_av100_hp.conf
