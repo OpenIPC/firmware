@@ -14,7 +14,22 @@ SYSLOG_SIZE=64
 # failing SD card existed only on the camera that had just lost it.
 SYSLOG_REMOTE=
 
+# Keep only messages more urgent than this priority (busybox syslogd -l):
+# 7 drops debug lines, 1..8 as syslog numbers them. Empty keeps everything,
+# as cameras always have. A board whose vendor driver prints a debug line per
+# display interrupt (SigmaStar's mi_disp on the SSR621Q NVR) would otherwise
+# push every other line out of the 64 KiB ring within seconds.
+SYSLOG_LEVEL=
+
 [ -r /etc/default/syslogd ] && . /etc/default/syslogd
+
+case "${SYSLOG_LEVEL}" in
+''|[1-8]) ;;
+*)
+	echo "syslogd: SYSLOG_LEVEL is not 1..8, ignoring: ${SYSLOG_LEVEL}"
+	SYSLOG_LEVEL=
+	;;
+esac
 
 # One destination, and nothing the shell can take apart. `.` above has already
 # swallowed an unquoted `host1 host2` as a command prefix -- which leaves
@@ -33,7 +48,7 @@ esac
 # INSTEAD of keeping them, and both logread and the WebUI's Information > Logs
 # page go silent. Enabling forwarding should add a destination, not replace the
 # one people already use.
-DAEMON_ARGS="-n -C${SYSLOG_SIZE:-64} -t${SYSLOG_REMOTE:+ -L -R ${SYSLOG_REMOTE}}"
+DAEMON_ARGS="-n -C${SYSLOG_SIZE:-64} -t${SYSLOG_LEVEL:+ -l ${SYSLOG_LEVEL}}${SYSLOG_REMOTE:+ -L -R ${SYSLOG_REMOTE}}"
 
 # Find the daemon by name, never through a pidfile. Given -p, busybox
 # start-stop-daemon inspects only the pid that file holds and never scans

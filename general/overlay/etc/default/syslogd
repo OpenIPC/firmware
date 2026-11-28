@@ -12,6 +12,10 @@
 # much RAM on a camera that may have 64 MB in total.
 #SYSLOG_SIZE=64
 
+# Keep only messages more urgent than this priority (syslogd -l): 7 drops
+# debug lines; 1..8 as syslog numbers them. Unset keeps everything.
+#SYSLOG_LEVEL=7
+
 # Forward every line to a syslog collector as well as keeping it locally, as
 # host[:port]; port defaults to 514/udp.
 #
