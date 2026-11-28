@@ -474,6 +474,17 @@ case "${STUB_MOUNT:-ok}" in
         [ -n "${STUB_IMG_PLATFORM:-}" ] &&
             echo "BUILD_PLATFORM=$STUB_IMG_PLATFORM" >> "$target/etc/os-release"
         echo "openipc-${STUB_IMG_SOC:-ssc338q}" > "$target/etc/hostname"
+        # The kernel modules the image carries, by file name; "none" for a
+        # /lib/modules with nothing in it. Unset leaves no /lib/modules. The
+        # stub writes into the mount point itself, so files from an earlier run
+        # are cleared first: a real mount shows the image alone.
+        rm -rf "$target/lib/modules"
+        if [ -n "${STUB_IMG_MODULES:-}" ]; then
+            mkdir -p "$target/lib/modules/4.4/extra"
+            for m in $STUB_IMG_MODULES; do
+                [ "$m" = none ] || : > "$target/lib/modules/4.4/extra/$m"
+            done
+        fi
         exit 0 ;;
     fail)
         echo "mount: mounting /dev/loop0 on $target failed: Invalid argument" >&2
@@ -618,6 +629,8 @@ run() {
         STUB_IMG_SOC="${STUB_IMG_SOC:-ssc338q}" \
         STUB_IMG_VERSION="${STUB_IMG_VERSION:-2026.07.11}" \
         STUB_IMG_PLATFORM="${STUB_IMG_PLATFORM:-}" \
+        STUB_IMG_MODULES="${STUB_IMG_MODULES:-}" \
+        NET_SYS="$SB/sys/class/net" NET_ROUTE="$SB/proc/net/route" \
         STUB_IMG_BUILD_ID="${STUB_IMG_BUILD_ID:-}" \
         HISTORY_FILE="$SB/etc/sysupgrade.history" \
         STUB_UPGRADE="${STUB_UPGRADE:-}" \
@@ -664,7 +677,8 @@ at() { printf '%s\n' "$OUT" | grep -n -- "$1" | head -1 | cut -d: -f1; }
 reset_env() {
     unset STUB_MOUNT STUB_VENDOR STUB_SOC STUB_IMG_SOC STUB_IMG_VERSION MOUNT_WAIT
     unset STUB_UPGRADE STUB_IMG_PLATFORM STUB_IMG_BUILD_ID STUB_DL_FILE
-    rm -f "$SB/etc/sysupgrade.history"
+    unset STUB_IMG_MODULES
+    rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route"
     set_platform ssc338q_lite
     unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC
     unset STUB_BIND_RC
@@ -1299,6 +1313,81 @@ printf '%s' "$OUT" | grep -q -- "--force_soc" \
 grep -q "losetup -d" "$SB/tmp/flash.log" \
     && ok "...after releasing the candidate's loop device" \
     || bad "platform refusal left the loop device attached, log='$(cat "$SB/tmp/flash.log")'"
+
+# --- #2994: a camera on Wi-Fi must not take an image without its driver
+#
+# The generic AK3918AV100 images carry no Wi-Fi driver: each camera's comes
+# with its device profile in OpenIPC/builder. A camera reached over Wi-Fi and
+# upgraded onto one would come up with no network. The camera's default route
+# says which interface it is reached through, sysfs which module drives it.
+# set_wifi <dev> <module> [wired]: the default route through <dev>, a radio
+# driven by <module> unless "wired".
+set_wifi() {
+    local n="$SB/sys/class/net/$1"
+    mkdir -p "$n/device/driver" "$SB/sys/module/$2" "$SB/proc/net"
+    [ "${3:-}" = wired ] || mkdir -p "$n/wireless"
+    ln -sfn "$SB/sys/module/$2" "$n/device/driver/module"
+    printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n%s\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n' \
+        "$1" > "$SB/proc/net/route"
+}
+
+reset_env
+set_wifi wlan0 8188fu
+STUB_IMG_MODULES="mt7601u.ko"
+run -z --rootfs="$R"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -q "No Wi-Fi driver"; then
+    ok "on Wi-Fi + image without its driver -> refused, nothing written"
+else
+    bad "on Wi-Fi + image without its driver -> expected refusal, rc=$RC out='$OUT'"
+fi
+printf '%s' "$OUT" | grep -q -- "--force_soc" \
+    && ok "...and names the option that overrides it" \
+    || bad "Wi-Fi driver refusal should advise --force_soc, out='$OUT'"
+grep -q "losetup -d" "$SB/tmp/flash.log" \
+    && ok "...after releasing the candidate's loop device" \
+    || bad "Wi-Fi driver refusal left the loop device attached, log='$(cat "$SB/tmp/flash.log")'"
+
+reset_env
+set_wifi wlan0 8188fu
+STUB_IMG_MODULES="mt7601u.ko"
+run -z -f --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "Skip Wi-Fi driver validation"; then
+    ok "on Wi-Fi + image without its driver + -f -> flashed, and says so"
+else
+    bad "on Wi-Fi + image without its driver + -f -> expected to flash, rc=$RC out='$OUT'"
+fi
+
+# A module is named after its file, - and _ alike, and may be compressed.
+reset_env
+set_wifi wlan0 atbm603x_comb
+STUB_IMG_MODULES="mt7601u.ko atbm603x-comb.ko.xz"
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "Wi-Fi driver OK (atbm603x_comb)"; then
+    ok "on Wi-Fi + image carrying its driver -> flashed"
+else
+    bad "on Wi-Fi + image carrying its driver -> expected to flash, rc=$RC out='$OUT'"
+fi
+
+# On a cable the radio's driver is not what keeps the camera reachable.
+reset_env
+set_wifi eth0 ak_eth wired
+STUB_IMG_MODULES="none"
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3; then
+    ok "on a cable + image with no Wi-Fi driver -> flashed"
+else
+    bad "on a cable + image with no Wi-Fi driver -> expected to flash, rc=$RC out='$OUT'"
+fi
+
+# An image with no /lib/modules says nothing about drivers: not judged.
+reset_env
+set_wifi wlan0 8188fu
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3; then
+    ok "on Wi-Fi + image with no /lib/modules -> flashed, not judged"
+else
+    bad "on Wi-Fi + image with no /lib/modules -> expected to flash, rc=$RC out='$OUT'"
+fi
 
 # An image from before BUILD_PLATFORM was stamped (1.0.51) has nothing to
 # compare, and passes as it always did.
