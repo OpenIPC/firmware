@@ -1292,32 +1292,40 @@ clock_from_http() {
 	echo_c 33 "Clock was behind; set from the HTTP Date header: $(date)"
 }
 
-# Reachability and trust, before anything is downloaded. Kept apart from the
-# download, which streams into tar where curl's exit status is lost in the
-# pipe, and because a certificate failure must not read as "Check your
-# network!" -- the two have different fixes.
-probe_url() {
-	local rc
-	curl --connect-timeout 30 -m 60 -s -o /dev/null $(tls_opts "$1") "$1"
+manifest_compress_opt() {
+	curl -V 2>/dev/null | grep -qw libz && echo "--compressed"
+}
+
+# Fetch a URL with TLS certificate verification, retrying once via
+# clock_from_http on a date failure (rc=60). Shared by probe_url (streamed
+# downloads where curl's exit status is lost in the tar pipe) and
+# fetch_manifest (single compressed fetch directly into $MANIFEST_CACHE).
+# Usage: fetch_url <url> <out> <message on a non-TLS failure> [extra curl options]
+fetch_url() {
+	local rc u=$1 o=$2 msg=$3
+	shift 3
+	curl --connect-timeout 30 -m 60 -s "$@" $(tls_opts "$u") "$u" -o "$o"
 	rc=$?
 	if [ "$rc" -eq 60 ] && clock_from_http; then
-		curl --connect-timeout 30 -m 60 -s -o /dev/null $(tls_opts "$1") "$1"
+		curl --connect-timeout 30 -m 60 -s "$@" $(tls_opts "$u") "$u" -o "$o"
 		rc=$?
 	fi
 	case "$rc" in
 		0) ;;
-		60) die "Certificate verification failed for $1
+		60) die "Certificate verification failed for $u
 The clock reads $(date). If that is wrong, fix it first (ntpd -Nnq, or date -s).
 For a private server with a self-signed certificate, add --insecure." ;;
 		77) die "Cannot read the CA bundle /etc/ssl/certs/ca-certificates.crt. Add --insecure to proceed without verification." ;;
-		*) die "Check your network!" ;;
+		*) die "$msg" ;;
 	esac
 }
 
+probe_url() {
+	fetch_url "$1" /dev/null "Check your network!"
+}
+
 fetch_manifest() {
-	probe_url "$MANIFEST_URL"
-	curl --connect-timeout 30 -s -m 60 -L $(tls_opts "$MANIFEST_URL") "$MANIFEST_URL" -o "$MANIFEST_CACHE" \
-		|| die "Cannot fetch manifest $MANIFEST_URL"
+	fetch_url "$MANIFEST_URL" "$MANIFEST_CACHE" "Cannot fetch manifest $MANIFEST_URL" -f -L $(manifest_compress_opt)
 	manifest_fetched=1
 }
 
@@ -3791,7 +3799,7 @@ manifest_lists_build() {
 		p=$k
 	fi
 	{
-		curl --connect-timeout 10 -s -f -m 20 -L $(tls_opts "$MANIFEST_URL") "$MANIFEST_URL" 2>&3
+		curl --connect-timeout 10 -s -f -m 20 -L $(manifest_compress_opt) $(tls_opts "$MANIFEST_URL") "$MANIFEST_URL" 2>&3
 		r=$?
 		echo
 		echo "@curl $r"
