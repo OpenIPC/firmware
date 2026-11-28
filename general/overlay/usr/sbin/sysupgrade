@@ -1008,8 +1008,11 @@ nor_write_at() {
 				skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
 				count=$(((n + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
 			from=$((from + n))
-			[ "$len" -gt "$step" ] &&
+			# An if, not &&: a false test would be the loop's status, and
+			# a small file (the settings blob) would read as a failed write.
+			if [ "$len" -gt "$step" ]; then
 				echo "Written: $(( (from - at) * 100 / len ))% ($(mb $((from - at))) of $(mb "$len") MB)"
+			fi
 		done
 	done || return 1
 	sync
