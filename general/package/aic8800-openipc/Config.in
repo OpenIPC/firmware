@@ -3,3 +3,29 @@ config BR2_PACKAGE_AIC8800_OPENIPC
 	depends on BR2_LINUX_KERNEL
 	help
 	  AIC8800 wireless driver
+
+	  https://github.com/openipc/aic8800
+
+if BR2_PACKAGE_AIC8800_OPENIPC
+
+choice
+	prompt "Chip variant"
+	help
+	  The chip on the board; picks which fw/ set is installed. The
+	  four variants total 5.5 MB, too much for an 8 MB NOR board.
+
+config BR2_PACKAGE_AIC8800_OPENIPC_DC
+	bool "aic8800DC"
+
+config BR2_PACKAGE_AIC8800_OPENIPC_D80
+	bool "aic8800D80"
+
+config BR2_PACKAGE_AIC8800_OPENIPC_D80X2
+	bool "aic8800D80X2"
+
+config BR2_PACKAGE_AIC8800_OPENIPC_AIC8800
+	bool "aic8800"
+
+endchoice
+
+endif
