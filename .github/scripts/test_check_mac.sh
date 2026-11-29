@@ -153,7 +153,9 @@ T "1" "$(setenv_runs)" "...with exactly one environment write"
 
 # The placeholder, in both the shape u-boot bakes in and the shape found in the
 # lab. :88 is the whole reason this matches a prefix and not a literal.
-for ph in 00:00:23:34:45:66 00:00:23:34:45:88 00:00:23:34:45:01 00:00:23:34:45:ff; do
+# 10:20:30:40:50:60 is Fullhan u-boot's, kept when OpenIPC is installed over
+# stock (a Vatilon PB1, two FH8626V100 cameras).
+for ph in 00:00:23:34:45:66 00:00:23:34:45:88 00:00:23:34:45:01 00:00:23:34:45:ff 10:20:30:40:50:60; do
     reset_camera
     echo "ethaddr=$ph" > "$UENV"
     check_mac >/dev/null
@@ -312,6 +314,9 @@ reset_camera
 echo "ethaddr=bc:24:11:aa:bb:cc" > "$UENV"
 set_mac 00:00:23:34:45:66 >/dev/null 2>&1
 T "1" "$?" "set_mac refuses the shared placeholder"
+T "bc:24:11:aa:bb:cc" "$(env_mac)" "...and stores nothing"
+set_mac 10:20:30:40:50:60 >/dev/null 2>&1
+T "1" "$?" "set_mac refuses Fullhan u-boot's shared address"
 T "bc:24:11:aa:bb:cc" "$(env_mac)" "...and stores nothing"
 
 set_mac zz:zz:zz:zz:zz:zz >/dev/null 2>&1
