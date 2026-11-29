@@ -21,13 +21,25 @@ load() {
 	modprobe "${mod}" "$@"
 }
 
-# The sensor drivers the image carries
+# The sensor drivers the image carries: the SDK's prebuilt sensor_<name>.ko
+# and the OpenSDK's open_sensor_<name>.ko (anyka-opensdk-*)
 sensors() {
-	for f in "${moddir}"/sensor_*.ko; do
+	for f in "${moddir}"/sensor_*.ko "${moddir}"/open_sensor_*.ko; do
 		[ -e "$f" ] || continue
-		f=${f##*/sensor_}
+		f=${f##*/}
+		f=${f#open_}
+		f=${f#sensor_}
 		echo "${f%.ko}"
-	done
+	done | sort -u
+}
+
+# A sensor's module: the OpenSDK one when the image has it
+sensor_module() {
+	if [ -e "${moddir}/open_sensor_$1.ko" ]; then
+		echo "open_sensor_$1"
+	else
+		echo "sensor_$1"
+	fi
 }
 
 # With ak_isp in switch mode, the sensor modules modprobe.d gives options to
@@ -86,12 +98,12 @@ insert_ko() {
 	# Each sensor module reads its chip ID with check_id=1 and stays unbound
 	# on a mismatch, which is how the stock firmware loads all of them when it
 	# does not know the sensor.
-	elif [ -n "${SENSOR}" ] && [ -e "${moddir}/sensor_${SENSOR}.ko" ]; then
-		load "sensor_${SENSOR}" check_id=1
+	elif [ -n "${SENSOR}" ] && [ -e "${moddir}/$(sensor_module "${SENSOR}").ko" ]; then
+		load "$(sensor_module "${SENSOR}")" check_id=1
 	else
 		log_vendor "No driver named for sensor '${SENSOR}', trying each"
 		for s in $(sensors); do
-			load "sensor_${s}" check_id=1
+			load "$(sensor_module "${s}")" check_id=1
 		done
 	fi
 
@@ -103,10 +115,13 @@ remove_ko() {
 	for mod in ak_venc_bridge ak_venc_adapter; do
 		grep -q "^${mod} " /proc/modules && rmmod "${mod}"
 	done
-	for s in $(sensors); do
-		grep -q "^sensor_${s} " /proc/modules && rmmod "sensor_${s}"
-	done
+	# ak_isp holds the sensor module it bound, so it goes first
 	grep -q "^ak_isp " /proc/modules && rmmod ak_isp
+	for s in $(sensors); do
+		for mod in "sensor_${s}" "open_sensor_${s}"; do
+			grep -q "^${mod} " /proc/modules && rmmod "${mod}"
+		done
+	done
 	grep -q "^ak_pwm_char " /proc/modules && rmmod ak_pwm_char
 }
 
