@@ -995,15 +995,34 @@ nor_split_end() {
 # mtdblock, through the MTD character device, so a write that did not reach the
 # chip fails here instead of being reported done.
 nor_write_at() {
-	local f=$1 at=$2 len dev off size from to
+	local f=$1 at=$2 len dev off size from to step n
 	len=$(stat -c %s "$f") || return 1
 	nor_split_devs | while read -r dev off size; do
 		from=$((at > off ? at : off))
 		to=$((at + len < off + size ? at + len : off + size))
 		[ "$from" -lt "$to" ] || continue
-		dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
-			skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
-			count=$(((to - from + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
+		# Invoked by vigild (--vigil): a MiB (16 blocks) at a time, saying how
+		# far it got, for the screen it shows the run on. Any other run writes
+		# as it always has, in one dd.
+		if [ "1" != "$vigil_update" ]; then
+			dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
+				skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
+				count=$(((to - from + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
+			continue
+		fi
+		step=1048576
+		while [ "$from" -lt "$to" ]; do
+			n=$((to - from < step ? to - from : step))
+			dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
+				skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
+				count=$(((n + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
+			from=$((from + n))
+			# An if, not &&: a false test would be the loop's status, and
+			# a small file (the settings blob) would read as a failed write.
+			if [ "$len" -gt "$step" ]; then
+				echo "Written: $(( (from - at) * 100 / len ))% ($(mb $((from - at))) of $(mb "$len") MB)"
+			fi
+		done
 	done || return 1
 	sync
 	[ "$(nor_read_at "$at" "$len" | md5sum | cut -d' ' -f1)" = "$(md5sum < "$f" | cut -d' ' -f1)" ]
@@ -1742,6 +1761,14 @@ CMA (MMZ) area, so that is not counted."
 		stage_in_mmz "$need" && return 0
 	fi
 	[ "$want" -lt "$avail" ] && return 0
+	# --vigil: the NVR application holds RAM too; it goes before majestic.
+	if [ "1" = "$vigil_update" ] && [ "1" != "$vigil_stopped" ]; then
+		echo_c 33 "\nShort of memory by $((want - avail)) KB with vigil running: stopping it."
+		stop_vigil
+		usable_ram || return 0
+		avail=$ram_kb
+		[ "$want" -lt "$avail" ] && return 0
+	fi
 	if stop_majestic_for_memory "$((want - avail))"; then
 		# A second reading that will not parse is no opinion, as the first is.
 		usable_ram || return 0
@@ -2296,6 +2323,24 @@ release_vm_for_flash() {
 	vm_saved=
 }
 
+# Stop vigil (the NVR application) through its init script, remembering
+# whether it ran so that restore_resources() starts it again when nothing is
+# written. Once: a second call is a no-op.
+stop_vigil() {
+	[ "1" = "$vigil_stopped" ] || [ "1" = "$vigil_stop_failed" ] && return 0
+	vigil_sup=$(cat /var/run/vigil-supervise.pid 2>/dev/null)
+	if [ -x /etc/init.d/S95vigil ] && { pidof vigild >/dev/null 2>&1 ||
+		{ [ -n "$vigil_sup" ] && kill -0 "$vigil_sup" 2>/dev/null; }; }; then
+		if /etc/init.d/S95vigil stop >/dev/null 2>&1; then
+			vigil_stopped=1
+		else
+			vigil_stop_failed=1
+			echo_c 33 "vigil did not stop; carrying on, it is restarted if nothing is written."
+		fi
+	fi
+	return 0
+}
+
 free_resources() {
 	echo_c 37 "\nStop services, sync files, free up memory"
 	# From here until the flash takes the signals away, an interrupt is a
@@ -2348,16 +2393,8 @@ free_resources() {
 	# run stops there, naming it, with nothing written.
 	# The pid is checked for being there first: busybox ash's `kill -0 ""`
 	# succeeds, so a missing pidfile would read as a live supervisor.
-	vigil_sup=$(cat /var/run/vigil-supervise.pid 2>/dev/null)
-	if [ -x /etc/init.d/S95vigil ] && { pidof vigild >/dev/null 2>&1 ||
-		{ [ -n "$vigil_sup" ] && kill -0 "$vigil_sup" 2>/dev/null; }; }; then
-		if /etc/init.d/S95vigil stop >/dev/null 2>&1; then
-			vigil_stopped=1
-		else
-			vigil_stop_failed=1
-			echo_c 33 "vigil did not stop; carrying on, it is restarted if nothing is written."
-		fi
-	fi
+	# --vigil: vigild shows this run and is stopped just before the flash.
+	[ "1" = "$vigil_update" ] || stop_vigil
 	/etc/init.d/S99rc.local stop
 	/etc/init.d/S60crond stop
 	/etc/init.d/S49ntpd stop
@@ -3073,7 +3110,7 @@ enter_ramfs() {
 	# false-success this script was fixed to stop doing.
 	export model kernel_file rootfs_file kernel_device fw_dev flash_type vendor
 	export update_kernel update_rootfs clear_overlay image_combined exit_update
-	export skip_soc skip_ver skip_reboot skip_md5 web_update silent_update
+	export skip_soc skip_ver skip_reboot skip_md5 web_update vigil_update silent_update
 	export live_flash_dirty root_on_flash flash_touched services_stopped
 	# remote_update: verify_rootfs branches on it for an unmountable rootfs.
 	# lock_owned: die() needs it to know the lock is ours to remove.
@@ -3939,6 +3976,7 @@ record_transition() {
 	[ "1" = "$clear_overlay" ] && return 0
 	local door=cli to=${to_build:-unknown}
 	[ "1" = "$web_update" ] && door=web
+	[ "1" = "$vigil_update" ] && door=vigil
 	if [ "1" = "$kernel_only" ]; then
 		to=${kernel_file##*/}
 		to="kernel:${to_build:-${to:-unknown}}"
@@ -4013,6 +4051,8 @@ Where:
                         bring-up only.
       --web             Invoked by the WebUI: keep majestic alive so it can
                         stream progress over /ws/upgrade.
+      --vigil           Invoked by vigild: keep it running until just before
+                        the flash, so its screen shows the run.
   -h, --help            Display this help and exit.
 
 Manifest URL: \$MANIFEST_URL (default: $MANIFEST_URL)
@@ -4280,6 +4320,16 @@ for i in "$@"; do
 			shift
 			;;
 
+		--vigil)
+			# Invoked by vigild (the NVR application), which reads this log to
+			# show the run on its screen and its API: it has closed its
+			# recordings and stopped its servers itself, so it is stopped only
+			# just before the flash (stop_vigil), or earlier if the unpack is
+			# short of the memory it holds.
+			vigil_update=1
+			shift
+			;;
+
 		*)
 			print_sysinfo
 			echo_c 37 "\nUnknown option: $1"
@@ -4447,6 +4497,14 @@ if [ "1" = "$pause_before_flash" ]; then
 fi
 # After the pause: a run abandoned there was never an upgrade.
 record_transition
+
+# --vigil: vigild has shown everything up to here; the flash phase does not
+# take it along (the hand-off ends every process anyway), and a refusal past
+# this point still restarts it through die().
+if [ "1" = "$vigil_update" ]; then
+	echo_c 37 "\nStopping vigil for the flash"
+	stop_vigil
+fi
 
 # Clear the bootloader's boot counter so the freshly written image starts with a
 # clean slate: if it never reaches a healthy userspace, U-Boot boots FAILSAFE
