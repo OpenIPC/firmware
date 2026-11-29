@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "generated_at": "2026-11-29T00:34:55Z",
+  "generated_at": "2026-11-29T19:44:16Z",
   "channels": {
-    "nightly": "nightly-20261128-fd25e42",
-    "latest": "nightly-20261128-fd25e42"
+    "nightly": "nightly-20261129-79c9989",
+    "latest": "nightly-20261129-79c9989"
   },
   "aliases": {
     "ak3916": "ak3918",
@@ -33,6 +33,911 @@
     "xm550": "xm530"
   },
   "builds": [
+    {
+      "id": "nightly-20261129-79c9989",
+      "sha": "79c9989b90cfa97928bb6802b777208f7eda1f30",
+      "short": "79c9989",
+      "built_at": "2026-11-29T17:47:19Z",
+      "release_url": "https://github.com/OpenIPC/firmware/releases/tag/nightly-20261129-79c9989",
+      "platforms": {
+        "ak3910_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3910-nor-lite.tgz",
+            "size": 6625224
+          }
+        },
+        "ak3916ev300_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3916ev300-nor-lite.tgz",
+            "size": 6659167
+          }
+        },
+        "ak3918_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3918-nor-lite.tgz",
+            "size": 6626255
+          }
+        },
+        "ak3918av100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3918av100-nor-lite-split.tgz",
+            "size": 6384813
+          }
+        },
+        "ak3918av100x_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3918av100x-nor-lite-split.tgz",
+            "size": 6385579
+          }
+        },
+        "ak3918av130_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3918av130-nor-lite.tgz",
+            "size": 6381247
+          }
+        },
+        "ak3918ev200_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3918ev200-nor-lite.tgz",
+            "size": 6345075
+          }
+        },
+        "ak3918ev300_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3918ev300-nor-lite.tgz",
+            "size": 6659229
+          }
+        },
+        "ak3918ev330_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3918ev330-nor-lite.tgz",
+            "size": 6647478
+          }
+        },
+        "ak3918ev331_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ak3918ev331-nor-lite.tgz",
+            "size": 6647538
+          }
+        },
+        "ax620e_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ax620e-nor-lite.tgz",
+            "size": 4862868
+          }
+        },
+        "ax620u_lite": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ax620u-nand-lite.tgz",
+            "size": 30394529
+          }
+        },
+        "ax630c_lite": {
+          "sd": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ax630c-sd-lite.tgz",
+            "size": 6685033
+          }
+        },
+        "fh8626v100_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8626v100-nor-lite.tgz",
+            "size": 4821030
+          }
+        },
+        "fh8652_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8652-nor-lite.tgz",
+            "size": 6355830
+          }
+        },
+        "fh8656_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8656-nor-lite.tgz",
+            "size": 6356297
+          }
+        },
+        "fh8658_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8658-nor-lite.tgz",
+            "size": 6355592
+          }
+        },
+        "fh8833v100_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8833v100-nor-lite.tgz",
+            "size": 6385743
+          }
+        },
+        "fh8852v100_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8852v100-nor-lite.tgz",
+            "size": 6393960
+          }
+        },
+        "fh8852v200_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8852v200-nor-lite.tgz",
+            "size": 6387961
+          }
+        },
+        "fh8852v210_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8852v210-nor-lite.tgz",
+            "size": 6396684
+          }
+        },
+        "fh8856v100_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8856v100-nor-lite.tgz",
+            "size": 6393973
+          }
+        },
+        "fh8856v200_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8856v200-nor-lite.tgz",
+            "size": 6389209
+          }
+        },
+        "fh8856v210_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8856v210-nor-lite.tgz",
+            "size": 6397824
+          }
+        },
+        "fh8858v200_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8858v200-nor-lite.tgz",
+            "size": 6387737
+          }
+        },
+        "fh8858v210_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.fh8858v210-nor-lite.tgz",
+            "size": 6396116
+          }
+        },
+        "gk7102_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7102-nor-lite-split.tgz",
+            "size": 5363855
+          }
+        },
+        "gk7102s_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7102s-nor-lite-split.tgz",
+            "size": 5353441
+          }
+        },
+        "gk7201v200_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7201v200-nor-lite-split.tgz",
+            "size": 7430797
+          }
+        },
+        "gk7202v300_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7202v300-nor-lite-split.tgz",
+            "size": 7211697
+          }
+        },
+        "gk7202v300_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7202v300-nor-ultimate-split.tgz",
+            "size": 9434720
+          }
+        },
+        "gk7205v200_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7205v200-nor-lite-split.tgz",
+            "size": 7247791
+          }
+        },
+        "gk7205v200_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7205v200-nor-ultimate-split.tgz",
+            "size": 9054948
+          }
+        },
+        "gk7205v300_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7205v300-nor-lite-split.tgz",
+            "size": 7259740
+          }
+        },
+        "gk7205v300_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7205v300-nor-ultimate-split.tgz",
+            "size": 9059022
+          }
+        },
+        "gk7205v500_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7205v500-nand-ultimate.tgz",
+            "size": 45680352
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7205v500-nor-ultimate-split.tgz",
+            "size": 8893596
+          }
+        },
+        "gk7205v500_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7205v500-nor-lite-split.tgz",
+            "size": 7288780
+          }
+        },
+        "gk7206v11a_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7206v11a-nor-lite-split.tgz",
+            "size": 7027193
+          }
+        },
+        "gk7605v100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gk7605v100-nor-lite-split.tgz",
+            "size": 7226985
+          }
+        },
+        "gm8135_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gm8135-nor-lite.tgz",
+            "size": 6509460
+          }
+        },
+        "gm8136_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.gm8136-nor-lite.tgz",
+            "size": 6518083
+          }
+        },
+        "hi3516av100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516av100-nor-lite-split.tgz",
+            "size": 6634806
+          }
+        },
+        "hi3516av100_neo": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516av100-nor-neo-split.tgz",
+            "size": 6808744
+          }
+        },
+        "hi3516av100_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516av100-nor-ultimate-split.tgz",
+            "size": 8180112
+          }
+        },
+        "hi3516av200_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516av200-nor-lite-split.tgz",
+            "size": 7043046
+          }
+        },
+        "hi3516av200_neo": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516av200-nor-neo-split.tgz",
+            "size": 8407710
+          }
+        },
+        "hi3516av200_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516av200-nor-ultimate-split.tgz",
+            "size": 8591450
+          }
+        },
+        "hi3516av300_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516av300-nor-lite-split.tgz",
+            "size": 9642581
+          }
+        },
+        "hi3516av300_neo": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516av300-nor-neo-split.tgz",
+            "size": 8673014
+          }
+        },
+        "hi3516cv100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv100-nor-lite-split.tgz",
+            "size": 7110689
+          }
+        },
+        "hi3516cv100_neo": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv100-nor-neo-split.tgz",
+            "size": 6390093
+          }
+        },
+        "hi3516cv200_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv200-nor-lite-split.tgz",
+            "size": 6928641
+          }
+        },
+        "hi3516cv200_neo": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv200-nor-neo-split.tgz",
+            "size": 6644592
+          }
+        },
+        "hi3516cv300_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv300-nor-lite-split.tgz",
+            "size": 6866312
+          }
+        },
+        "hi3516cv300_neo": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv300-nor-neo-split.tgz",
+            "size": 6527290
+          }
+        },
+        "hi3516cv300_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv300-nor-ultimate-split.tgz",
+            "size": 8773081
+          }
+        },
+        "hi3516cv500_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv500-nor-lite-split.tgz",
+            "size": 9652363
+          }
+        },
+        "hi3516cv6xx_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv6xx-nor-lite-split.tgz",
+            "size": 6965828
+          }
+        },
+        "hi3516cv6xx_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516cv6xx-nor-ultimate-split.tgz",
+            "size": 9027300
+          }
+        },
+        "hi3516dv100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516dv100-nor-lite-split.tgz",
+            "size": 7010994
+          }
+        },
+        "hi3516dv100_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516dv100-nor-ultimate-split.tgz",
+            "size": 8188077
+          }
+        },
+        "hi3516dv200_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516dv200-nor-lite-split.tgz",
+            "size": 6843120
+          }
+        },
+        "hi3516dv300_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516dv300-nor-lite-split.tgz",
+            "size": 9640957
+          }
+        },
+        "hi3516ev100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516ev100-nor-lite-split.tgz",
+            "size": 6760872
+          }
+        },
+        "hi3516ev200_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516ev200-nand-ultimate.tgz",
+            "size": 26319767
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516ev200-nor-ultimate-split.tgz",
+            "size": 9459177
+          }
+        },
+        "hi3516ev200_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516ev200-nor-lite-split.tgz",
+            "size": 7185640
+          }
+        },
+        "hi3516ev300_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516ev300-nand-ultimate.tgz",
+            "size": 29842087
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516ev300-nor-ultimate-split.tgz",
+            "size": 10678684
+          }
+        },
+        "hi3516ev300_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516ev300-nor-lite-split.tgz",
+            "size": 7434496
+          }
+        },
+        "hi3516ev300_neo": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3516ev300-nor-neo-split.tgz",
+            "size": 7255965
+          }
+        },
+        "hi3518cv100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3518cv100-nor-lite-split.tgz",
+            "size": 7110714
+          }
+        },
+        "hi3518ev100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3518ev100-nor-lite-split.tgz",
+            "size": 7005500
+          }
+        },
+        "hi3518ev200_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3518ev200-nor-lite-split.tgz",
+            "size": 6890494
+          }
+        },
+        "hi3518ev200_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3518ev200-nor-ultimate-split.tgz",
+            "size": 9024971
+          }
+        },
+        "hi3518ev300_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3518ev300-nand-ultimate.tgz",
+            "size": 28013249
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3518ev300-nor-ultimate-split.tgz",
+            "size": 10040570
+          }
+        },
+        "hi3518ev300_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3518ev300-nor-lite-split.tgz",
+            "size": 7267760
+          }
+        },
+        "hi3519dv500_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3519dv500-nand-ultimate.tgz",
+            "size": 40663796
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3519dv500-nor-ultimate-split.tgz",
+            "size": 13929959
+          }
+        },
+        "hi3519v101_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3519v101-nor-lite-split.tgz",
+            "size": 6965240
+          }
+        },
+        "hi3520dv200_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3520dv200-nor-lite-split.tgz",
+            "size": 4883868
+          }
+        },
+        "hi3520dv200_neo": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3520dv200-nor-neo-split.tgz",
+            "size": 3207117
+          }
+        },
+        "hi3536cv100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3536cv100-nor-lite-split.tgz",
+            "size": 4326819
+          }
+        },
+        "hi3536dv100_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.hi3536dv100-nor-lite-split.tgz",
+            "size": 6615447
+          }
+        },
+        "msc313e_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.msc313e-nor-lite.tgz",
+            "size": 7011444
+          }
+        },
+        "msc316dc_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.msc316dc-nor-lite.tgz",
+            "size": 7012389
+          }
+        },
+        "msc316dm_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.msc316dm-nor-lite.tgz",
+            "size": 7012326
+          }
+        },
+        "nt98562_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.nt98562-nor-lite.tgz",
+            "size": 7111551
+          }
+        },
+        "nt98566_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.nt98566-nand-ultimate.tgz",
+            "size": 23125427
+          }
+        },
+        "nt98566_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.nt98566-nor-lite.tgz",
+            "size": 7110605
+          }
+        },
+        "rv1103_lite": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.rv1103-nand-lite.tgz",
+            "size": 24685681
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.rv1103-nor-lite-split.tgz",
+            "size": 8509401
+          }
+        },
+        "rv1106_lite": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.rv1106-nand-lite.tgz",
+            "size": 24685190
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.rv1106-nor-lite-split.tgz",
+            "size": 8509428
+          }
+        },
+        "rv1109_lite": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.rv1109-nand-lite.tgz",
+            "size": 4015557
+          }
+        },
+        "rv1126_lite": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.rv1126-nand-lite.tgz",
+            "size": 4012535
+          }
+        },
+        "s3l_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.s3l-nand-ultimate.tgz",
+            "size": 9494962
+          },
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.s3l-nor-ultimate.tgz",
+            "size": 7415723
+          }
+        },
+        "ssc30kd_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc30kd-nor-lite-split.tgz",
+            "size": 7940733
+          }
+        },
+        "ssc30kd_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc30kd-nor-ultimate-split.tgz",
+            "size": 8894206
+          }
+        },
+        "ssc30kq_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc30kq-nor-lite-split.tgz",
+            "size": 8031994
+          }
+        },
+        "ssc30kq_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc30kq-nor-ultimate-split.tgz",
+            "size": 8985875
+          }
+        },
+        "ssc325_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc325-nor-lite-split.tgz",
+            "size": 6738502
+          }
+        },
+        "ssc325de_lite": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc325de-nand-lite.tgz",
+            "size": 7166838
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc325de-nor-lite-split.tgz",
+            "size": 7158945
+          }
+        },
+        "ssc333_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc333-nor-lite-split.tgz",
+            "size": 7238892
+          }
+        },
+        "ssc333_ultimate": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc333-nor-ultimate.tgz",
+            "size": 8513990
+          }
+        },
+        "ssc335_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc335-nor-lite-split.tgz",
+            "size": 7237752
+          }
+        },
+        "ssc335_ultimate": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc335-nor-ultimate.tgz",
+            "size": 8513961
+          }
+        },
+        "ssc335de_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc335de-nor-lite-split.tgz",
+            "size": 7237763
+          }
+        },
+        "ssc335de_ultimate": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc335de-nor-ultimate.tgz",
+            "size": 7849474
+          }
+        },
+        "ssc337_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc337-nor-lite-split.tgz",
+            "size": 7237612
+          }
+        },
+        "ssc337_ultimate": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc337-nor-ultimate.tgz",
+            "size": 7845763
+          }
+        },
+        "ssc337de_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc337de-nand-ultimate.tgz",
+            "size": 8616816
+          },
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc337de-nor-ultimate.tgz",
+            "size": 8606977
+          }
+        },
+        "ssc337de_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc337de-nor-lite-split.tgz",
+            "size": 7237717
+          }
+        },
+        "ssc338q_ultimate": {
+          "nand": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc338q-nand-ultimate.tgz",
+            "size": 10183374
+          },
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc338q-nor-ultimate-split.tgz",
+            "size": 10172151
+          }
+        },
+        "ssc338q_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc338q-nor-lite-split.tgz",
+            "size": 8032074
+          }
+        },
+        "ssc377_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc377-nor-lite-split.tgz",
+            "size": 7335889
+          }
+        },
+        "ssc377d_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc377d-nor-lite-split.tgz",
+            "size": 7336086
+          }
+        },
+        "ssc377de_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc377de-nor-lite-split.tgz",
+            "size": 7335977
+          }
+        },
+        "ssc377qe_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc377qe-nor-lite-split.tgz",
+            "size": 7335823
+          }
+        },
+        "ssc378de_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc378de-nor-lite-split.tgz",
+            "size": 7336372
+          }
+        },
+        "ssc378de_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc378de-nor-ultimate-split.tgz",
+            "size": 14872246
+          }
+        },
+        "ssc378qe_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssc378qe-nor-lite-split.tgz",
+            "size": 7335868
+          }
+        },
+        "ssr621q_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.ssr621q-nor-lite-split.tgz",
+            "size": 7720949
+          }
+        },
+        "t10_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t10-nor-lite-split.tgz",
+            "size": 6424421
+          }
+        },
+        "t20_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t20-nor-lite-split.tgz",
+            "size": 6023967
+          }
+        },
+        "t20_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t20-nor-ultimate-split.tgz",
+            "size": 8327940
+          }
+        },
+        "t21_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t21-nor-lite-split.tgz",
+            "size": 5978755
+          }
+        },
+        "t21_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t21-nor-ultimate-split.tgz",
+            "size": 6824353
+          }
+        },
+        "t23_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t23-nor-lite-split.tgz",
+            "size": 6324665
+          }
+        },
+        "t30_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t30-nor-lite-split.tgz",
+            "size": 6697009
+          }
+        },
+        "t31_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t31-nor-lite-split.tgz",
+            "size": 6952017
+          }
+        },
+        "t31_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t31-nor-ultimate-split.tgz",
+            "size": 9475490
+          }
+        },
+        "t40_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t40-nor-lite-split.tgz",
+            "size": 6751058
+          }
+        },
+        "t40_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t40-nor-ultimate-split.tgz",
+            "size": 7446837
+          }
+        },
+        "t41_lite": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t41-nor-lite-split.tgz",
+            "size": 7094454
+          }
+        },
+        "t41_ultimate": {
+          "nor_split": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.t41-nor-ultimate-split.tgz",
+            "size": 7793346
+          }
+        },
+        "v83x_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.v83x-nor-lite.tgz",
+            "size": 6240363
+          }
+        },
+        "v83x_ultimate": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.v83x-nor-ultimate.tgz",
+            "size": 6880339
+          }
+        },
+        "v851s_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.v851s-nor-lite.tgz",
+            "size": 6995795
+          }
+        },
+        "xm232_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.xm232-nor-lite.tgz",
+            "size": 3951157
+          }
+        },
+        "xm510_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.xm510-nor-lite.tgz",
+            "size": 4434020
+          }
+        },
+        "xm530_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.xm530-nor-lite.tgz",
+            "size": 5488000
+          }
+        },
+        "xm530v200_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.xm530v200-nor-lite.tgz",
+            "size": 3921654
+          }
+        },
+        "xm533_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.xm533-nor-lite.tgz",
+            "size": 3683262
+          }
+        },
+        "xm535d1_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.xm535d1-nor-lite.tgz",
+            "size": 3820375
+          }
+        },
+        "xm535d2_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.xm535d2-nor-lite.tgz",
+            "size": 3967352
+          }
+        },
+        "xm535w1_lite": {
+          "nor": {
+            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261129-79c9989/openipc.xm535w1-nor-lite.tgz",
+            "size": 3812572
+          }
+        }
+      }
+    },
     {
       "id": "nightly-20261128-fd25e42",
       "sha": "fd25e42ce4722d0aea832e77ed55344f74fe8c1a",
@@ -68336,665 +69241,6 @@
           "nor": {
             "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260906-4c34a66/openipc.xm530-nor-lite.tgz",
             "size": 4985625
-          }
-        }
-      }
-    },
-    {
-      "id": "nightly-20260905-9e7cf5b",
-      "sha": "9e7cf5b2314388dba19d5c8bbbe9b87fa5b6ec24",
-      "short": "9e7cf5b",
-      "built_at": "2026-09-05T17:34:50Z",
-      "release_url": "https://github.com/OpenIPC/firmware/releases/tag/nightly-20260905-9e7cf5b",
-      "platforms": {
-        "fh8852v100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.fh8852v100-nor-lite.tgz",
-            "size": 5542997
-          }
-        },
-        "fh8852v200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.fh8852v200-nor-lite.tgz",
-            "size": 5990127
-          }
-        },
-        "gk7102_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7102-nor-lite.tgz",
-            "size": 5329907
-          }
-        },
-        "gk7102s_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7102s-nor-lite.tgz",
-            "size": 5320382
-          }
-        },
-        "gk7201v200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7201v200-nor-lite.tgz",
-            "size": 6319704
-          }
-        },
-        "gk7202v300_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7202v300-nor-lite.tgz",
-            "size": 7073113
-          }
-        },
-        "gk7202v300_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7202v300-nor-ultimate.tgz",
-            "size": 9092553
-          }
-        },
-        "gk7205v200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7205v200-nor-lite.tgz",
-            "size": 7027755
-          }
-        },
-        "gk7205v200_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7205v200-nor-ultimate.tgz",
-            "size": 8619383
-          }
-        },
-        "gk7205v300_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7205v300-nor-lite.tgz",
-            "size": 7039757
-          }
-        },
-        "gk7205v300_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7205v300-nor-ultimate.tgz",
-            "size": 8630673
-          }
-        },
-        "gk7205v500_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7205v500-nand-ultimate.tgz",
-            "size": 10958807
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7205v500-nor-ultimate.tgz",
-            "size": 8698586
-          }
-        },
-        "gk7205v500_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7205v500-nor-lite.tgz",
-            "size": 6309154
-          }
-        },
-        "gk7205v510_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7205v510-nor-lite.tgz",
-            "size": 6309157
-          }
-        },
-        "gk7605v100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gk7605v100-nor-lite.tgz",
-            "size": 7008735
-          }
-        },
-        "gm8135_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gm8135-nor-lite.tgz",
-            "size": 6238384
-          }
-        },
-        "gm8136_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.gm8136-nor-lite.tgz",
-            "size": 6237410
-          }
-        },
-        "hi3516av100_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av100-nand-ultimate.tgz",
-            "size": 10012353
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av100-nor-ultimate.tgz",
-            "size": 7834523
-          }
-        },
-        "hi3516av100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av100-nor-lite.tgz",
-            "size": 6318045
-          }
-        },
-        "hi3516av100_neo": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av100-nor-neo.tgz",
-            "size": 6414039
-          }
-        },
-        "hi3516av200_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av200-nand-ultimate.tgz",
-            "size": 10585098
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av200-nor-ultimate.tgz",
-            "size": 8250052
-          }
-        },
-        "hi3516av200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av200-nor-lite.tgz",
-            "size": 6732700
-          }
-        },
-        "hi3516av200_neo": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av200-nor-neo.tgz",
-            "size": 8026879
-          }
-        },
-        "hi3516av300_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av300-nor-lite.tgz",
-            "size": 9720790
-          }
-        },
-        "hi3516av300_neo": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516av300-nor-neo.tgz",
-            "size": 10241298
-          }
-        },
-        "hi3516cv100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv100-nor-lite.tgz",
-            "size": 6729082
-          }
-        },
-        "hi3516cv100_neo": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv100-nor-neo.tgz",
-            "size": 5933366
-          }
-        },
-        "hi3516cv200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv200-nor-lite.tgz",
-            "size": 6685613
-          }
-        },
-        "hi3516cv200_neo": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv200-nor-neo.tgz",
-            "size": 6239970
-          }
-        },
-        "hi3516cv300_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv300-nand-ultimate.tgz",
-            "size": 11189307
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv300-nor-ultimate.tgz",
-            "size": 8282354
-          }
-        },
-        "hi3516cv300_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv300-nor-lite.tgz",
-            "size": 6568418
-          }
-        },
-        "hi3516cv300_neo": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv300-nor-neo.tgz",
-            "size": 6125636
-          }
-        },
-        "hi3516cv500_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv500-nor-lite.tgz",
-            "size": 9731062
-          }
-        },
-        "hi3516cv6xx_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516cv6xx-nor-ultimate.tgz",
-            "size": 10416830
-          }
-        },
-        "hi3516dv100_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516dv100-nand-ultimate.tgz",
-            "size": 10030560
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516dv100-nor-ultimate.tgz",
-            "size": 7842207
-          }
-        },
-        "hi3516dv100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516dv100-nor-lite.tgz",
-            "size": 6693367
-          }
-        },
-        "hi3516dv200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516dv200-nor-lite.tgz",
-            "size": 6770709
-          }
-        },
-        "hi3516dv300_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516dv300-nor-lite.tgz",
-            "size": 9718118
-          }
-        },
-        "hi3516ev100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516ev100-nor-lite.tgz",
-            "size": 6550843
-          }
-        },
-        "hi3516ev200_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516ev200-nand-ultimate.tgz",
-            "size": 11449885
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516ev200-nor-ultimate.tgz",
-            "size": 8852842
-          }
-        },
-        "hi3516ev200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516ev200-nor-lite.tgz",
-            "size": 6790289
-          }
-        },
-        "hi3516ev300_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516ev300-nand-ultimate.tgz",
-            "size": 13276533
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516ev300-nor-ultimate.tgz",
-            "size": 10177481
-          }
-        },
-        "hi3516ev300_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516ev300-nor-lite.tgz",
-            "size": 7135210
-          }
-        },
-        "hi3516ev300_neo": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3516ev300-nor-neo.tgz",
-            "size": 6881270
-          }
-        },
-        "hi3518cv100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3518cv100-nor-lite.tgz",
-            "size": 6729019
-          }
-        },
-        "hi3518ev100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3518ev100-nor-lite.tgz",
-            "size": 6799446
-          }
-        },
-        "hi3518ev200_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3518ev200-nand-ultimate.tgz",
-            "size": 11640169
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3518ev200-nor-ultimate.tgz",
-            "size": 8654201
-          }
-        },
-        "hi3518ev200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3518ev200-nor-lite.tgz",
-            "size": 6697224
-          }
-        },
-        "hi3518ev300_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3518ev300-nand-ultimate.tgz",
-            "size": 12578376
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3518ev300-nor-ultimate.tgz",
-            "size": 9668922
-          }
-        },
-        "hi3518ev300_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3518ev300-nor-lite.tgz",
-            "size": 7074815
-          }
-        },
-        "hi3519dv500_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3519dv500-nor-ultimate.tgz",
-            "size": 14717780
-          }
-        },
-        "hi3519v101_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3519v101-nor-lite.tgz",
-            "size": 6981852
-          }
-        },
-        "hi3520dv200_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3520dv200-nor-lite.tgz",
-            "size": 5369704
-          }
-        },
-        "hi3536cv100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3536cv100-nor-lite.tgz",
-            "size": 4567496
-          }
-        },
-        "hi3536dv100_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.hi3536dv100-nor-lite.tgz",
-            "size": 5733597
-          }
-        },
-        "nt98562_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.nt98562-nor-lite.tgz",
-            "size": 6733534
-          }
-        },
-        "nt98566_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.nt98566-nor-lite.tgz",
-            "size": 6731690
-          }
-        },
-        "rv1103_lite": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.rv1103-nand-lite.tgz",
-            "size": 8233696
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.rv1103-nor-lite.tgz",
-            "size": 8226140
-          }
-        },
-        "rv1106_lite": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.rv1106-nand-lite.tgz",
-            "size": 8234857
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.rv1106-nor-lite.tgz",
-            "size": 8226743
-          }
-        },
-        "rv1109_lite": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.rv1109-nand-lite.tgz",
-            "size": 4590734
-          }
-        },
-        "rv1126_lite": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.rv1126-nand-lite.tgz",
-            "size": 4590835
-          }
-        },
-        "ssc30kd_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc30kd-nor-lite.tgz",
-            "size": 8004554
-          }
-        },
-        "ssc30kd_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc30kd-nor-ultimate.tgz",
-            "size": 9443206
-          }
-        },
-        "ssc30kq_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc30kq-nor-lite.tgz",
-            "size": 8004022
-          }
-        },
-        "ssc30kq_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc30kq-nor-ultimate.tgz",
-            "size": 9443098
-          }
-        },
-        "ssc325_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc325-nor-lite.tgz",
-            "size": 6192569
-          }
-        },
-        "ssc325de_lite": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc325de-nand-lite.tgz",
-            "size": 6627234
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc325de-nor-lite.tgz",
-            "size": 6619356
-          }
-        },
-        "ssc333_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc333-nor-lite.tgz",
-            "size": 6922844
-          }
-        },
-        "ssc333_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc333-nor-ultimate.tgz",
-            "size": 8090227
-          }
-        },
-        "ssc335_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc335-nor-lite.tgz",
-            "size": 6922832
-          }
-        },
-        "ssc335_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc335-nor-ultimate.tgz",
-            "size": 8091036
-          }
-        },
-        "ssc335de_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc335de-nor-lite.tgz",
-            "size": 6922517
-          }
-        },
-        "ssc335de_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc335de-nor-ultimate.tgz",
-            "size": 7757236
-          }
-        },
-        "ssc337_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc337-nor-lite.tgz",
-            "size": 6922826
-          }
-        },
-        "ssc337_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc337-nor-ultimate.tgz",
-            "size": 7755917
-          }
-        },
-        "ssc337de_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc337de-nand-ultimate.tgz",
-            "size": 8192672
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc337de-nor-ultimate.tgz",
-            "size": 8182921
-          }
-        },
-        "ssc337de_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc337de-nor-lite.tgz",
-            "size": 6922874
-          }
-        },
-        "ssc338q_ultimate": {
-          "nand": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc338q-nand-ultimate.tgz",
-            "size": 10045468
-          },
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc338q-nor-ultimate.tgz",
-            "size": 10033952
-          }
-        },
-        "ssc338q_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc338q-nor-lite.tgz",
-            "size": 8004031
-          }
-        },
-        "ssc377_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc377-nor-lite.tgz",
-            "size": 6939888
-          }
-        },
-        "ssc377d_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc377d-nor-lite.tgz",
-            "size": 6940620
-          }
-        },
-        "ssc377de_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc377de-nor-lite.tgz",
-            "size": 6940030
-          }
-        },
-        "ssc377qe_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc377qe-nor-lite.tgz",
-            "size": 6939508
-          }
-        },
-        "ssc378de_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc378de-nor-lite.tgz",
-            "size": 6940000
-          }
-        },
-        "ssc378qe_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.ssc378qe-nor-lite.tgz",
-            "size": 6939856
-          }
-        },
-        "t10_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t10-nor-lite.tgz",
-            "size": 6145607
-          }
-        },
-        "t20_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t20-nor-lite.tgz",
-            "size": 5743770
-          }
-        },
-        "t20_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t20-nor-ultimate.tgz",
-            "size": 8023740
-          }
-        },
-        "t21_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t21-nor-lite.tgz",
-            "size": 5699908
-          }
-        },
-        "t21_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t21-nor-ultimate.tgz",
-            "size": 6452416
-          }
-        },
-        "t23_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t23-nor-lite.tgz",
-            "size": 6002742
-          }
-        },
-        "t30_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t30-nor-lite.tgz",
-            "size": 6372464
-          }
-        },
-        "t31_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t31-nor-lite.tgz",
-            "size": 6667033
-          }
-        },
-        "t31_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t31-nor-ultimate.tgz",
-            "size": 8693453
-          }
-        },
-        "t40_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t40-nor-lite.tgz",
-            "size": 6461000
-          }
-        },
-        "t40_ultimate": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.t40-nor-ultimate.tgz",
-            "size": 7553873
-          }
-        },
-        "v851s_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.v851s-nor-lite.tgz",
-            "size": 6716439
-          }
-        },
-        "xm510_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.xm510-nor-lite.tgz",
-            "size": 4092596
-          }
-        },
-        "xm530_lite": {
-          "nor": {
-            "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20260905-9e7cf5b/openipc.xm530-nor-lite.tgz",
-            "size": 4953738
           }
         }
       }
