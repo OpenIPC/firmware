@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.86
+scr_version=1.0.88
 
 args="$@"
 LOCK_FILE=/tmp/sysupgrade.lock
@@ -60,6 +60,10 @@ INITTAB=${INITTAB:-/etc/inittab}
 # Where MTD publishes its partitions, and the block devices the split NOR
 # layout is written through. Overridable for the same reason.
 MTD_SYS=${MTD_SYS:-/sys/class/mtd}
+# The interfaces and the routing table check_wifi_driver reads. Overridable
+# for the same reason.
+NET_SYS=${NET_SYS:-/sys/class/net}
+NET_ROUTE=${NET_ROUTE:-/proc/net/route}
 # The NOR layout this run found before its first write (nor_split_devs), never
 # one handed in from outside: a stale value would decide where the image goes.
 nor_split_layout=
@@ -259,13 +263,21 @@ check_rootfs_fits() {
 # nothing holds either volume:
 #   1. copy the overlay (the camera's settings) into RAM, unless -n
 #   2. remove rootfs_data, which frees every block it held
-#   3. resize rootfs to the image -- bigger or smaller, the UBI device decides
+#   3. resize rootfs to the image plus ROOTFS_HEADROOM when the device has
+#      the room, else to the image alone -- the UBI device decides
 #   4. write the image
 #   5. recreate rootfs_data on everything that is left
 #   6. put the settings back; UBIFS formats the empty volume as it mounts
 # A power cut between 2 and 6 costs the settings, not the camera: init mounts a
 # tmpfs overlay when rootfs_data is missing or empty. One between 3 and 4
 # leaves no kernel to boot, as any rootfs write would.
+#
+# The headroom is for U-Boot. Its `run ur`/urwrite and its recovery recreate
+# the rootfs volume from the old one's blocks, and cannot resize rootfs_data,
+# which holds every other block: a rootfs that outgrows the old volume costs
+# them the settings. With headroom, an image that grew by up to 4 MiB still
+# fits where the old volume was.
+ROOTFS_HEADROOM=$((4 * 1024 * 1024))
 rewrite_ubifs() {
 	local x=$1 ubi=${ubi_rootfs_dev%_*} rid=${ubi_rootfs_dev##*_}
 	local name=${ubi#/dev/} bak=/tmp/overlay.tar mnt=/tmp/overlay.old
@@ -296,11 +308,17 @@ rewrite_ubifs() {
 				die "The new rootfs and the settings ($(( need / 1024 )) KB together) do not fit the UBI device ($(( room / 1024 )) KB). Nothing was written; -n upgrades without the settings."
 			}
 		fi
+	fi
+	# Measured while rootfs_data still exists (the room counts its blocks),
+	# and with the settings already in RAM, so their real size is known.
+	local vsize=$size hroom=$(ubifs_rootfs_room "$(stat -c %s "$bak" 2>/dev/null || echo 0)")
+	[ -n "$hroom" ] && [ $((size + ROOTFS_HEADROOM)) -le "$hroom" ] && vsize=$((size + ROOTFS_HEADROOM))
+	if [ -n "$ubi_data_dev" ]; then
 		set_progress ubirmvol "$ubi" -N rootfs_data ||
 			die "Removing the settings volume failed."
 	fi
-	set_progress ubirsvol "$ubi" -n "$rid" -s "$size" ||
-		die "Resizing the rootfs volume to $size bytes failed."
+	set_progress ubirsvol "$ubi" -n "$rid" -s "$vsize" ||
+		die "Resizing the rootfs volume to $vsize bytes failed."
 	ubi_update "$ubi_rootfs_dev" "$x" ||
 		die "Writing $x to $ubi_rootfs_dev failed."
 	set_progress ubimkvol "$ubi" -N rootfs_data -m ||
@@ -658,16 +676,27 @@ verify_ubifs_rootfs() {
 	rootfs_version=
 	check_ubifs_image "$x"
 	echo "UBIFS rootfs; its SoC and version cannot be read without mounting it."
-	# The FIT that ships beside it says which SoC the pair was built for --
-	# the one witness a UBIFS rootfs has. Taken whether or not this run
-	# writes the kernel: the package carries it either way.
-	local fsoc=$(fit_soc "$(kernel_image)")
+	# The FIT (or legacy uImage on U-Boots without FIT, e.g. openipc-novatek)
+	# that ships beside it says which SoC the pair was built for -- the one
+	# witness a UBIFS rootfs has. Taken whether or not this run writes the
+	# kernel: the package carries it either way.
+	local kw=$(kernel_image)
+	local fsoc=$(fit_soc "$kw")
+	local witness="FIT"
+	if [ -z "$fsoc" ]; then
+		local ku=$kw
+		[ -f "$ku" ] || ku="$stage_dir/uImage.$image_soc"
+		if [ -f "$ku" ] && [ "$(xxd -p -l 4 "$ku" 2>&3)" = "27051956" ]; then
+			fsoc=$(nor_split_soc "$ku")
+			witness="uImage"
+		fi
+	fi
 	if [ "1" != "$skip_soc" ] && is_device_platform "$system_platform" && [ "1" != "$device_pinned" ]; then
 		# Named for this device by its download, or by the FIT beside it --
 		# without either, every local archive for a profile camera needed
 		# --force_soc, which also gives up the SoC check below. Compared past
 		# the SoC token, as check_platform does.
-		local fplat=$(fit_platform "$(kernel_image)")
+		local fplat=$(fit_platform "$kw")
 		[ -n "$fplat" ] ||
 			die "Cannot verify that a UBIFS rootfs is built for this camera's device profile ('$system_platform'): the FIT kernel beside it names no platform. Nothing was written. Pass --force_soc if you are sure it is."
 		[ "${fplat#*_}" = "${system_platform#*_}" ] ||
@@ -677,7 +706,7 @@ verify_ubifs_rootfs() {
 	if [ "1" = "$skip_soc" ]; then
 		echo_c 33 "Skipping the rootfs SoC pre-check (SoC validation disabled)."
 	elif [ -n "$fsoc" ]; then
-		echo "SoC from the FIT kernel beside it: $fsoc"
+		echo "SoC from the $witness kernel beside it: $fsoc"
 		check_soc "$fsoc"
 	elif [ "1" = "$remote_update" ] && [ -z "$archive" ]; then
 		# A download, named for this camera's model. A local archive is
@@ -966,15 +995,34 @@ nor_split_end() {
 # mtdblock, through the MTD character device, so a write that did not reach the
 # chip fails here instead of being reported done.
 nor_write_at() {
-	local f=$1 at=$2 len dev off size from to
+	local f=$1 at=$2 len dev off size from to step n
 	len=$(stat -c %s "$f") || return 1
 	nor_split_devs | while read -r dev off size; do
 		from=$((at > off ? at : off))
 		to=$((at + len < off + size ? at + len : off + size))
 		[ "$from" -lt "$to" ] || continue
-		dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
-			skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
-			count=$(((to - from + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
+		# Invoked by vigild (--vigil): a MiB (16 blocks) at a time, saying how
+		# far it got, for the screen it shows the run on. Any other run writes
+		# as it always has, in one dd.
+		if [ "1" != "$vigil_update" ]; then
+			dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
+				skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
+				count=$(((to - from + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
+			continue
+		fi
+		step=1048576
+		while [ "$from" -lt "$to" ]; do
+			n=$((to - from < step ? to - from : step))
+			dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
+				skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
+				count=$(((n + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
+			from=$((from + n))
+			# An if, not &&: a false test would be the loop's status, and
+			# a small file (the settings blob) would read as a failed write.
+			if [ "$len" -gt "$step" ]; then
+				echo "Written: $(( (from - at) * 100 / len ))% ($(mb $((from - at))) of $(mb "$len") MB)"
+			fi
+		done
 	done || return 1
 	sync
 	[ "$(nor_read_at "$at" "$len" | md5sum | cut -d' ' -f1)" = "$(md5sum < "$f" | cut -d' ' -f1)" ]
@@ -1244,32 +1292,40 @@ clock_from_http() {
 	echo_c 33 "Clock was behind; set from the HTTP Date header: $(date)"
 }
 
-# Reachability and trust, before anything is downloaded. Kept apart from the
-# download, which streams into tar where curl's exit status is lost in the
-# pipe, and because a certificate failure must not read as "Check your
-# network!" -- the two have different fixes.
-probe_url() {
-	local rc
-	curl --connect-timeout 30 -m 60 -s -o /dev/null $(tls_opts "$1") "$1"
+manifest_compress_opt() {
+	curl -V 2>/dev/null | grep -qw libz && echo "--compressed"
+}
+
+# Fetch a URL with TLS certificate verification, retrying once via
+# clock_from_http on a date failure (rc=60). Shared by probe_url (streamed
+# downloads where curl's exit status is lost in the tar pipe) and
+# fetch_manifest (single compressed fetch directly into $MANIFEST_CACHE).
+# Usage: fetch_url <url> <out> <message on a non-TLS failure> [extra curl options]
+fetch_url() {
+	local rc u=$1 o=$2 msg=$3
+	shift 3
+	curl --connect-timeout 30 -m 60 -s "$@" $(tls_opts "$u") "$u" -o "$o"
 	rc=$?
 	if [ "$rc" -eq 60 ] && clock_from_http; then
-		curl --connect-timeout 30 -m 60 -s -o /dev/null $(tls_opts "$1") "$1"
+		curl --connect-timeout 30 -m 60 -s "$@" $(tls_opts "$u") "$u" -o "$o"
 		rc=$?
 	fi
 	case "$rc" in
 		0) ;;
-		60) die "Certificate verification failed for $1
+		60) die "Certificate verification failed for $u
 The clock reads $(date). If that is wrong, fix it first (ntpd -Nnq, or date -s).
 For a private server with a self-signed certificate, add --insecure." ;;
 		77) die "Cannot read the CA bundle /etc/ssl/certs/ca-certificates.crt. Add --insecure to proceed without verification." ;;
-		*) die "Check your network!" ;;
+		*) die "$msg" ;;
 	esac
 }
 
+probe_url() {
+	fetch_url "$1" /dev/null "Check your network!"
+}
+
 fetch_manifest() {
-	probe_url "$MANIFEST_URL"
-	curl --connect-timeout 30 -s -m 60 -L $(tls_opts "$MANIFEST_URL") "$MANIFEST_URL" -o "$MANIFEST_CACHE" \
-		|| die "Cannot fetch manifest $MANIFEST_URL"
+	fetch_url "$MANIFEST_URL" "$MANIFEST_CACHE" "Cannot fetch manifest $MANIFEST_URL" -f -L $(manifest_compress_opt)
 	manifest_fetched=1
 }
 
@@ -1713,6 +1769,14 @@ CMA (MMZ) area, so that is not counted."
 		stage_in_mmz "$need" && return 0
 	fi
 	[ "$want" -lt "$avail" ] && return 0
+	# --vigil: the NVR application holds RAM too; it goes before majestic.
+	if [ "1" = "$vigil_update" ] && [ "1" != "$vigil_stopped" ]; then
+		echo_c 33 "\nShort of memory by $((want - avail)) KB with vigil running: stopping it."
+		stop_vigil
+		usable_ram || return 0
+		avail=$ram_kb
+		[ "$want" -lt "$avail" ] && return 0
+	fi
 	if stop_majestic_for_memory "$((want - avail))"; then
 		# A second reading that will not parse is no opinion, as the first is.
 		usable_ram || return 0
@@ -2267,6 +2331,24 @@ release_vm_for_flash() {
 	vm_saved=
 }
 
+# Stop vigil (the NVR application) through its init script, remembering
+# whether it ran so that restore_resources() starts it again when nothing is
+# written. Once: a second call is a no-op.
+stop_vigil() {
+	[ "1" = "$vigil_stopped" ] || [ "1" = "$vigil_stop_failed" ] && return 0
+	vigil_sup=$(cat /var/run/vigil-supervise.pid 2>/dev/null)
+	if [ -x /etc/init.d/S95vigil ] && { pidof vigild >/dev/null 2>&1 ||
+		{ [ -n "$vigil_sup" ] && kill -0 "$vigil_sup" 2>/dev/null; }; }; then
+		if /etc/init.d/S95vigil stop >/dev/null 2>&1; then
+			vigil_stopped=1
+		else
+			vigil_stop_failed=1
+			echo_c 33 "vigil did not stop; carrying on, it is restarted if nothing is written."
+		fi
+	fi
+	return 0
+}
+
 free_resources() {
 	echo_c 37 "\nStop services, sync files, free up memory"
 	# From here until the flash takes the signals away, an interrupt is a
@@ -2319,16 +2401,8 @@ free_resources() {
 	# run stops there, naming it, with nothing written.
 	# The pid is checked for being there first: busybox ash's `kill -0 ""`
 	# succeeds, so a missing pidfile would read as a live supervisor.
-	vigil_sup=$(cat /var/run/vigil-supervise.pid 2>/dev/null)
-	if [ -x /etc/init.d/S95vigil ] && { pidof vigild >/dev/null 2>&1 ||
-		{ [ -n "$vigil_sup" ] && kill -0 "$vigil_sup" 2>/dev/null; }; }; then
-		if /etc/init.d/S95vigil stop >/dev/null 2>&1; then
-			vigil_stopped=1
-		else
-			vigil_stop_failed=1
-			echo_c 33 "vigil did not stop; carrying on, it is restarted if nothing is written."
-		fi
-	fi
+	# --vigil: vigild shows this run and is stopped just before the flash.
+	[ "1" = "$vigil_update" ] || stop_vigil
 	/etc/init.d/S99rc.local stop
 	/etc/init.d/S60crond stop
 	/etc/init.d/S49ntpd stop
@@ -3044,7 +3118,7 @@ enter_ramfs() {
 	# false-success this script was fixed to stop doing.
 	export model kernel_file rootfs_file kernel_device fw_dev flash_type vendor
 	export update_kernel update_rootfs clear_overlay image_combined exit_update
-	export skip_soc skip_ver skip_reboot skip_md5 web_update silent_update
+	export skip_soc skip_ver skip_reboot skip_md5 web_update vigil_update silent_update
 	export live_flash_dirty root_on_flash flash_touched services_stopped
 	# remote_update: verify_rootfs branches on it for an unmountable rootfs.
 	# lock_owned: die() needs it to know the lock is ours to remove.
@@ -3626,6 +3700,55 @@ Pass --force_soc to flash it anyway."
 	return 1
 }
 
+# "<interface> <module>" for the interface the default route leaves through,
+# when it is wireless and a module drives it. Nothing on a cable, with no
+# default route, or with the driver built into the kernel: then there is no
+# module an image could be missing.
+wifi_route_driver() {
+	local dev mod
+	dev=$(awk 'NR > 1 && $2 == "00000000" { print $1; exit }' "$NET_ROUTE" 2>&3)
+	[ -n "$dev" ] || return 0
+	[ -d "$NET_SYS/$dev/wireless" ] || [ -e "$NET_SYS/$dev/phy80211" ] || return 0
+	mod=$(readlink "$NET_SYS/$dev/device/driver/module" 2>&3) || return 0
+	[ -n "$mod" ] && echo "$dev ${mod##*/}"
+}
+
+# Whether the image under $1 carries kernel module $2, as a .ko or built in.
+# A module is named after its file, and - and _ are the same in either.
+image_has_module() {
+	local want
+	want=$(echo "$2" | tr - _)
+	{
+		find "$1/lib/modules" -name '*.ko*' 2>&3
+		cat "$1"/lib/modules/*/modules.builtin 2>&3
+	} | sed 's|.*/||; s|\.ko.*||' | tr - _ | grep -qxF "$want"
+}
+
+# A camera reached over Wi-Fi stays reachable only if the image carries its
+# driver. Some generic images carry none, leaving each camera's to its device
+# profile in OpenIPC/builder (the AK3918AV100 family's since
+# OpenIPC/firmware#2994), and a camera upgraded onto one of them came back
+# with no network and nothing on it to say why. Judged like check_platform,
+# from the mounted candidate before anything is written; an image with no
+# /lib/modules at all, or a camera that cannot tell what drives its radio, is
+# not judged.
+#
+# Prints its verdict; a non-zero return is a refusal, as check_platform's.
+check_wifi_driver() {
+	local w dev mod
+	w=$(wifi_route_driver)
+	[ -n "$w" ] || return 0
+	dev=${w% *}
+	mod=${w#* }
+	[ -d "$1/lib/modules" ] || return 0
+	image_has_module "$1" "$mod" && echo "Wi-Fi driver OK ($mod)" && return 0
+	[ "1" = "$skip_soc" ] && echo "Skip Wi-Fi driver validation (the image has no '$mod' for $dev)" && return 0
+	echo "No Wi-Fi driver! This camera reaches the network through $dev, driven by '$mod', and the image carries no '$mod'.
+It would come up with no network. Nothing was written.
+Install the camera's device profile from OpenIPC/builder, or pass --force_soc to flash it anyway."
+	return 1
+}
+
 # The build this camera is running now. Beside get_system_build rather than
 # spelled a third way at each call site: --list-builds had its own grep|cut and
 # free_resources nearly grew another, which is two places to find when the
@@ -3654,6 +3777,45 @@ manifest_platform() {
 		k=$p
 	fi
 	echo "$k"
+}
+
+# Whether the published manifest still lists build $1 for this camera: "yes",
+# "no", or nothing when it could not be read. The same answer manifest_platform
+# and manifest_builds give from the cache, in one pass over the stream, because
+# it is asked after the unpack, when /tmp already holds the image. Staged there,
+# the manifest (1.9 MB and growing with every build) was the allocation that
+# tipped a 32 MB hi3516ev200 into the OOM killer under a WebUI upgrade, with
+# majestic's upgrade mode holding 7.3 MB locked: it picked sysupgrade, as
+# majestic's child, then majestic -- nothing written, nothing left to restart
+# either, a camera answering ping and nothing else (#2976, reproduced on a
+# qemu-bench twin of the reporter's build). A transfer that did not finish
+# answers nothing, never "no": a truncated list would say a build is gone.
+manifest_lists_build() {
+	local p=$(get_system_platform) k
+	if [ -n "$p" ]; then
+		k="${model}_${p#*_}"
+	else
+		k="${model}_$(get_system_build)"
+		p=$k
+	fi
+	{
+		curl --connect-timeout 10 -s -f -m 20 -L $(manifest_compress_opt) $(tls_opts "$MANIFEST_URL") "$MANIFEST_URL" 2>&3
+		r=$?
+		echo
+		echo "@curl $r"
+	} | awk -v b="$1" -v k="$k" -v p="$p" -v f="$(pkg_flash)" '
+		$1 == "@curl" { ok = ($2 == 0); next }
+		$2 == k { sk = 1 }
+		$2 == p { sp = 1 }
+		$1 == b && ($3 == f || (f == "nor" && $3 == "nor_split")) {
+			if ($2 == k) hk = 1
+			if ($2 == p) hp = 1
+		}
+		END {
+			if (!ok) exit
+			if (k != p && !sk && sp) hk = hp
+			print (hk ? "yes" : "no")
+		}'
 }
 
 # Every build the fetched manifest lists for this camera, newest first.
@@ -3719,6 +3881,10 @@ read_candidate_build() {
 		# firmware.bin.
 		[ "1" != "$image_combined" ] && soc=$(head -1 "$y/etc/hostname" 2>&3 | cut -d- -f2)
 		verdict=$(check_platform "$y") || refusal=$verdict
+		if [ -z "$refusal" ]; then
+			verdict=$(check_wifi_driver "$y") || refusal=$verdict
+			[ -z "$refusal" ] && [ -n "$verdict" ] && echo "$verdict"
+		fi
 		umount "$y"
 	else
 		# As in verify_rootfs: a KILLed mount may still be attached.
@@ -3744,7 +3910,7 @@ read_candidate_build() {
 # Warn, never ask: the WebUI and scripts run this non-interactively, and with
 # --web the block simply reaches /ws/upgrade with the rest of the log.
 print_transition() {
-	local from=$(get_build_id) to rb
+	local from=$(get_build_id) to rb listed
 	from_build=${from:-unknown}
 	to=${to_build:-unknown}
 	if [ "1" = "$kernel_only" ]; then
@@ -3760,9 +3926,11 @@ print_transition() {
 	# reason to stop an upgrade the operator asked for. A run from local files
 	# may be offline, with its services already stopped: it does not wait on
 	# the network for this, and gets the unverified wording instead.
-	if [ "1" != "$manifest_fetched" ] && [ "1" = "$remote_update" ] && [ -z "$archive" ]; then
-		curl --connect-timeout 10 -s -f -m 20 -L $(tls_opts "$MANIFEST_URL") "$MANIFEST_URL" \
-			-o "$MANIFEST_CACHE" 2>&3 && manifest_fetched=1
+	listed=
+	if [ "1" = "$manifest_fetched" ] && [ -s "$MANIFEST_CACHE" ]; then
+		manifest_builds | grep -qxF "$from_build" && listed=yes || listed=no
+	elif [ "1" = "$remote_update" ] && [ -z "$archive" ]; then
+		listed=$(manifest_lists_build "$from_build")
 	fi
 	echo_c 36 "\n=================================================================="
 	echo_c 36 " UPDATING: $from_build${system_version:+ ($system_version)}"
@@ -3773,11 +3941,10 @@ print_transition() {
 		;;
 	*)
 		rb="sysupgrade --build=$from_build"
-		if [ "1" = "$manifest_fetched" ] && [ -s "$MANIFEST_CACHE" ] &&
-			! manifest_builds | grep -qxF "$from_build"; then
+		if [ "no" = "$listed" ]; then
 			echo_c 36 " $from_build is no longer in the manifest; 'sysupgrade --list-builds'"
 			echo_c 36 " shows the builds --build can still return to."
-		elif [ "1" = "$manifest_fetched" ] && [ -s "$MANIFEST_CACHE" ]; then
+		elif [ "yes" = "$listed" ]; then
 			echo_c 36 " If the new build misbehaves, return to this one with:"
 			echo_c 36 "   $rb"
 		else
@@ -3793,9 +3960,10 @@ print_transition() {
 		echo_c 33 " Daily builds are not release-tested: features may regress." ;;
 	esac
 	echo_c 36 "=================================================================="
-	# Nothing reads the manifest after this, and /tmp is RAM: kept, its 1.7 MB
-	# was what check_flash_ram found missing on a 32 MB hi3516ev200 (1016 KB
-	# left of the 2048 it wants; 2328 KB without it).
+	# What --channel or --build fetched. Nothing reads the manifest after this,
+	# and /tmp is RAM: kept, its 1.7 MB was what check_flash_ram found missing
+	# on a 32 MB hi3516ev200 (1016 KB left of the 2048 it wants; 2328 KB
+	# without it).
 	rm -f "$MANIFEST_CACHE"
 }
 
@@ -3816,6 +3984,7 @@ record_transition() {
 	[ "1" = "$clear_overlay" ] && return 0
 	local door=cli to=${to_build:-unknown}
 	[ "1" = "$web_update" ] && door=web
+	[ "1" = "$vigil_update" ] && door=vigil
 	if [ "1" = "$kernel_only" ]; then
 		to=${kernel_file##*/}
 		to="kernel:${to_build:-${to:-unknown}}"
@@ -3890,6 +4059,8 @@ Where:
                         bring-up only.
       --web             Invoked by the WebUI: keep majestic alive so it can
                         stream progress over /ws/upgrade.
+      --vigil           Invoked by vigild: keep it running until just before
+                        the flash, so its screen shows the run.
   -h, --help            Display this help and exit.
 
 Manifest URL: \$MANIFEST_URL (default: $MANIFEST_URL)
@@ -4157,6 +4328,16 @@ for i in "$@"; do
 			shift
 			;;
 
+		--vigil)
+			# Invoked by vigild (the NVR application), which reads this log to
+			# show the run on its screen and its API: it has closed its
+			# recordings and stopped its servers itself, so it is stopped only
+			# just before the flash (stop_vigil), or earlier if the unpack is
+			# short of the memory it holds.
+			vigil_update=1
+			shift
+			;;
+
 		*)
 			print_sysinfo
 			echo_c 37 "\nUnknown option: $1"
@@ -4324,6 +4505,14 @@ if [ "1" = "$pause_before_flash" ]; then
 fi
 # After the pause: a run abandoned there was never an upgrade.
 record_transition
+
+# --vigil: vigild has shown everything up to here; the flash phase does not
+# take it along (the hand-off ends every process anyway), and a refusal past
+# this point still restarts it through die().
+if [ "1" = "$vigil_update" ]; then
+	echo_c 37 "\nStopping vigil for the flash"
+	stop_vigil
+fi
 
 # Clear the bootloader's boot counter so the freshly written image starts with a
 # clean slate: if it never reaches a healthy userspace, U-Boot boots FAILSAFE

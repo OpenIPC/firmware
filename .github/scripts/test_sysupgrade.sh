@@ -292,6 +292,14 @@ if [ "$head" = "1" ]; then
     exit 0
 fi
 [ "$out" = "-" ] && [ -n "${STUB_DL_FILE:-}" ] && cat "$STUB_DL_FILE"
+# manifest_lists_build: the rollback line streams the index to awk and stages
+# nothing in /tmp (#2976). STUB_MANIFEST_RC is a transfer that did not finish.
+case "$out:$url" in :*/manifest.flat)
+    echo "stream" >> "${FLASH_LOG%/*}/manifest-fetches"
+    [ -n "${STUB_MANIFEST:-}" ] && cat "$STUB_MANIFEST"
+    exit "${STUB_MANIFEST_RC:-0}"
+    ;;
+esac
 # fetch_manifest: the channel/build index, when a test supplies one.
 # Each fetch is noted, as the file itself does not outlive the run.
 case "$out" in */manifest.*.flat)
@@ -466,6 +474,17 @@ case "${STUB_MOUNT:-ok}" in
         [ -n "${STUB_IMG_PLATFORM:-}" ] &&
             echo "BUILD_PLATFORM=$STUB_IMG_PLATFORM" >> "$target/etc/os-release"
         echo "openipc-${STUB_IMG_SOC:-ssc338q}" > "$target/etc/hostname"
+        # The kernel modules the image carries, by file name; "none" for a
+        # /lib/modules with nothing in it. Unset leaves no /lib/modules. The
+        # stub writes into the mount point itself, so files from an earlier run
+        # are cleared first: a real mount shows the image alone.
+        rm -rf "$target/lib/modules"
+        if [ -n "${STUB_IMG_MODULES:-}" ]; then
+            mkdir -p "$target/lib/modules/4.4/extra"
+            for m in $STUB_IMG_MODULES; do
+                [ "$m" = none ] || : > "$target/lib/modules/4.4/extra/$m"
+            done
+        fi
         exit 0 ;;
     fail)
         echo "mount: mounting /dev/loop0 on $target failed: Invalid argument" >&2
@@ -610,6 +629,8 @@ run() {
         STUB_IMG_SOC="${STUB_IMG_SOC:-ssc338q}" \
         STUB_IMG_VERSION="${STUB_IMG_VERSION:-2026.07.11}" \
         STUB_IMG_PLATFORM="${STUB_IMG_PLATFORM:-}" \
+        STUB_IMG_MODULES="${STUB_IMG_MODULES:-}" \
+        NET_SYS="$SB/sys/class/net" NET_ROUTE="$SB/proc/net/route" \
         STUB_IMG_BUILD_ID="${STUB_IMG_BUILD_ID:-}" \
         HISTORY_FILE="$SB/etc/sysupgrade.history" \
         STUB_UPGRADE="${STUB_UPGRADE:-}" \
@@ -656,7 +677,8 @@ at() { printf '%s\n' "$OUT" | grep -n -- "$1" | head -1 | cut -d: -f1; }
 reset_env() {
     unset STUB_MOUNT STUB_VENDOR STUB_SOC STUB_IMG_SOC STUB_IMG_VERSION MOUNT_WAIT
     unset STUB_UPGRADE STUB_IMG_PLATFORM STUB_IMG_BUILD_ID STUB_DL_FILE
-    rm -f "$SB/etc/sysupgrade.history"
+    unset STUB_IMG_MODULES
+    rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route"
     set_platform ssc338q_lite
     unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC
     unset STUB_BIND_RC
@@ -1291,6 +1313,81 @@ printf '%s' "$OUT" | grep -q -- "--force_soc" \
 grep -q "losetup -d" "$SB/tmp/flash.log" \
     && ok "...after releasing the candidate's loop device" \
     || bad "platform refusal left the loop device attached, log='$(cat "$SB/tmp/flash.log")'"
+
+# --- #2994: a camera on Wi-Fi must not take an image without its driver
+#
+# The generic AK3918AV100 images carry no Wi-Fi driver: each camera's comes
+# with its device profile in OpenIPC/builder. A camera reached over Wi-Fi and
+# upgraded onto one would come up with no network. The camera's default route
+# says which interface it is reached through, sysfs which module drives it.
+# set_wifi <dev> <module> [wired]: the default route through <dev>, a radio
+# driven by <module> unless "wired".
+set_wifi() {
+    local n="$SB/sys/class/net/$1"
+    mkdir -p "$n/device/driver" "$SB/sys/module/$2" "$SB/proc/net"
+    [ "${3:-}" = wired ] || mkdir -p "$n/wireless"
+    ln -sfn "$SB/sys/module/$2" "$n/device/driver/module"
+    printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n%s\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n' \
+        "$1" > "$SB/proc/net/route"
+}
+
+reset_env
+set_wifi wlan0 8188fu
+STUB_IMG_MODULES="mt7601u.ko"
+run -z --rootfs="$R"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -q "No Wi-Fi driver"; then
+    ok "on Wi-Fi + image without its driver -> refused, nothing written"
+else
+    bad "on Wi-Fi + image without its driver -> expected refusal, rc=$RC out='$OUT'"
+fi
+printf '%s' "$OUT" | grep -q -- "--force_soc" \
+    && ok "...and names the option that overrides it" \
+    || bad "Wi-Fi driver refusal should advise --force_soc, out='$OUT'"
+grep -q "losetup -d" "$SB/tmp/flash.log" \
+    && ok "...after releasing the candidate's loop device" \
+    || bad "Wi-Fi driver refusal left the loop device attached, log='$(cat "$SB/tmp/flash.log")'"
+
+reset_env
+set_wifi wlan0 8188fu
+STUB_IMG_MODULES="mt7601u.ko"
+run -z -f --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "Skip Wi-Fi driver validation"; then
+    ok "on Wi-Fi + image without its driver + -f -> flashed, and says so"
+else
+    bad "on Wi-Fi + image without its driver + -f -> expected to flash, rc=$RC out='$OUT'"
+fi
+
+# A module is named after its file, - and _ alike, and may be compressed.
+reset_env
+set_wifi wlan0 atbm603x_comb
+STUB_IMG_MODULES="mt7601u.ko atbm603x-comb.ko.xz"
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "Wi-Fi driver OK (atbm603x_comb)"; then
+    ok "on Wi-Fi + image carrying its driver -> flashed"
+else
+    bad "on Wi-Fi + image carrying its driver -> expected to flash, rc=$RC out='$OUT'"
+fi
+
+# On a cable the radio's driver is not what keeps the camera reachable.
+reset_env
+set_wifi eth0 ak_eth wired
+STUB_IMG_MODULES="none"
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3; then
+    ok "on a cable + image with no Wi-Fi driver -> flashed"
+else
+    bad "on a cable + image with no Wi-Fi driver -> expected to flash, rc=$RC out='$OUT'"
+fi
+
+# An image with no /lib/modules says nothing about drivers: not judged.
+reset_env
+set_wifi wlan0 8188fu
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3; then
+    ok "on Wi-Fi + image with no /lib/modules -> flashed, not judged"
+else
+    bad "on Wi-Fi + image with no /lib/modules -> expected to flash, rc=$RC out='$OUT'"
+fi
 
 # An image from before BUILD_PLATFORM was stamped (1.0.51) has nothing to
 # compare, and passes as it always did.
@@ -2191,6 +2288,15 @@ printf '%s\n' "$OUT" | grep -q -- '--insecure' \
     || bad "the certificate message must mention --insecure"
 
 reset_env
+STUB_CURL_RC=60
+run -z --list-builds
+if [ "$RC" -ne 0 ] && printf '%s\n' "$OUT" | grep -q 'Certificate verification failed'; then
+    ok "a certificate failure during --list-builds names the cause"
+else
+    bad "--list-builds certificate failure -> expected an abort naming the certificate, rc=$RC out='$OUT'"
+fi
+
+reset_env
 STUB_CURL_RC=77          # curl: the CA bundle cannot be read
 run -z -r
 if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s\n' "$OUT" | grep -q 'CA bundle'; then
@@ -3014,15 +3120,38 @@ reset_env; ubi_setup ubifs
 RUN_ENV="$S2 update_rootfs=1 rootfs_file=$UFS"
 run
 u=$(logged_at "umount -l /mnt"); bk=$(logged_at "mount ubifs ro"); rm=$(logged_at "ubirmvol /dev/ubi0 -N rootfs_data")
-rs=$(logged_at "ubirsvol /dev/ubi0 -n 0 -s $(stat -c %s "$UFS")"); w=$(logged_at "ubiupdatevol /dev/ubi0_0 $UFS")
+rs=$(logged_at "ubirsvol /dev/ubi0 -n 0 -s $(( $(stat -c %s "$UFS") + 4194304 ))$"); w=$(logged_at "ubiupdatevol /dev/ubi0_0 $UFS")
 mk=$(logged_at "ubimkvol /dev/ubi0 -N rootfs_data -m"); rs2=$(logged_at "mount ubifs rw"); b=$(logged_at "^reboot")
 if [ -n "$u" ] && [ -n "$bk" ] && [ -n "$rm" ] && [ -n "$rs" ] && [ -n "$w" ] && [ -n "$mk" ] && [ -n "$rs2" ] && [ -n "$b" ] &&
     [ "$u" -lt "$bk" ] && [ "$bk" -lt "$rm" ] && [ "$rm" -lt "$rs" ] && [ "$rs" -lt "$w" ] && [ "$w" -lt "$mk" ] &&
     [ "$mk" -lt "$rs2" ] && [ "$rs2" -lt "$b" ] && [ -f "$SB/tmp/overlay.old/etc/marker" ] &&
     printf '%s' "$OUT" | grep -q "Settings carried over"; then
-    ok "stage 2: settings copied, volumes resized to the image, settings restored, then reboot"
+    ok "stage 2: settings copied, rootfs resized to the image plus 4 MiB headroom, settings restored, then reboot"
 else
     bad "stage 2 order release/copy/rmvol/rsvol/write/mkvol/restore/reboot = ${u:-none}/${bk:-none}/${rm:-none}/${rs:-none}/${w:-none}/${mk:-none}/${rs2:-none}/${b:-none} log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# The headroom only where the device has it: 2 rootfs LEBs + 26 overlay LEBs
+# leave 4 above the overlay's floor, room for the image but not 4 MiB more, so
+# the volume is sized to the image alone and the settings still come back.
+reset_env; ubi_setup ubifs
+set_ubi 2 "rootfs rootfs_data" 26
+RUN_ENV="$S2 update_rootfs=1 rootfs_file=$UFS"
+run
+if grep -q "ubirsvol /dev/ubi0 -n 0 -s $(stat -c %s "$UFS")$" "$SB/tmp/flash.log" && ubi_wrote "/dev/ubi0_0 $UFS" &&
+    printf '%s' "$OUT" | grep -q "Settings carried over"; then
+    ok "stage 2: a device without room for the headroom gets a rootfs volume sized to the image"
+else
+    bad "stage 2 tight device, log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+# Under -n nothing is carried, so the headroom is measured with no settings.
+reset_env; ubi_setup ubifs
+RUN_ENV="$S2 update_rootfs=1 rootfs_file=$UFS clear_overlay=1"
+run
+if grep -q "ubirsvol /dev/ubi0 -n 0 -s $(( $(stat -c %s "$UFS") + 4194304 ))$" "$SB/tmp/flash.log" && ubi_wrote "/dev/ubi0_0 $UFS"; then
+    ok "stage 2 under -n: the rootfs volume keeps the headroom too"
+else
+    bad "stage 2 -n headroom, log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
 
 # --- the rootfs write says how far it has got: busybox ubiupdatevol does not,
@@ -3141,6 +3270,35 @@ if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "no FIT kernel beside it name
     ok "ubifs: an archive whose FIT names no SoC is not taken on its file names"
 else
     bad "ubifs: archive without a witness must be refused, rc=$RC out='$OUT'"
+fi
+
+# --- a legacy uImage beside a UBIFS rootfs (e.g. openipc-novatek) vouches for its SoC
+reset_env; ubi_setup ubifs
+stage="$SB/stage"; rm -rf "$stage"; mkdir -p "$stage"
+make_uimage "$stage/uImage.gk7205v500" gk7205v500
+cp "$UFS" "$stage/"
+(cd "$stage" && for f in uImage.gk7205v500 rootfs.ubifs.gk7205v500; do
+    md5sum "$f" > "$f.md5sum"; done && tar cf - . | gzip > "$SB/tmp/fw.tgz")
+rm -f "$UFIT" "$UFS"
+run -z --archive="$SB/tmp/fw.tgz"
+if printf '%s' "$OUT" | grep -q "SoC from the uImage kernel beside it: gk7205v500" &&
+    printf '%s' "$OUT" | grep -q "SoC OK" && nothing_ubi; then
+    ok "ubifs: a legacy uImage naming this SoC vouches for the UBIFS rootfs in a local archive"
+else
+    bad "ubifs: uImage archive witness, rc=$RC out='$OUT'"
+fi
+reset_env; ubi_setup ubifs
+stage="$SB/stage"; rm -rf "$stage"; mkdir -p "$stage"
+make_uimage "$stage/uImage.gk7205v500" hi3516ev300
+cp "$UFS" "$stage/"
+(cd "$stage" && for f in uImage.gk7205v500 rootfs.ubifs.gk7205v500; do
+    md5sum "$f" > "$f.md5sum"; done && tar cf - . | gzip > "$SB/tmp/fw.tgz")
+rm -f "$UFIT" "$UFS"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "Wrong SoC" && nothing_ubi && ! rebooted; then
+    ok "ubifs: a legacy uImage for another SoC stops the run before anything is written"
+else
+    bad "ubifs: foreign uImage archive must be refused, rc=$RC out='$OUT'"
 fi
 
 # --- stage 2 writes nothing when the old root will not let go
@@ -4080,6 +4238,15 @@ if printf '%s' "$OUT" | grep -qF "return to this one with" &&
 else
     bad "rollback line, listed build: out='$OUT'"
 fi
+# Asked after the unpack, when /tmp already holds the image: a staged 1.9 MB
+# manifest there was what OOM-killed a 32 MB hi3516ev200's WebUI upgrade (#2976).
+if grep -qx stream "$SB/tmp/manifest-fetches" 2>/dev/null &&
+    ! grep -q '/manifest\.' "$SB/tmp/manifest-fetches"; then
+    ok "rollback line: the manifest is streamed, not staged in /tmp"
+else
+    bad "rollback line fetches: '$(cat "$SB/tmp/manifest-fetches" 2>/dev/null)'"
+fi
+manifest_reset
 # /tmp is RAM, and the flash phase still needs it: the manifest goes once the
 # block above is printed, so no write finds it there.
 if [ ! -e "$SB/tmp/manifest-at-flash" ] && flashed /dev/mtd3; then
@@ -4097,6 +4264,18 @@ if printf '%s' "$OUT" | grep -qF "nightly-20260601-aaaaaaa is no longer in the m
 else
     bad "rollback line, pruned build: rc=$RC out='$OUT'"
 fi
+# A transfer cut short is a list cut short: it may simply not have reached the
+# build yet, so it answers nothing rather than "pruned".
+banner_case; banner_dl
+RUN_ENV="STUB_MANIFEST=$SB/manifest.flat STUB_MANIFEST_RC=28"
+run -z -k -r
+if printf '%s' "$OUT" | grep -qF "is still published" &&
+    ! printf '%s' "$OUT" | grep -qF "no longer in the manifest" && flashed /dev/mtd3; then
+    ok "rollback line: an unfinished manifest is no verdict"
+else
+    bad "rollback line, unfinished manifest: rc=$RC out='$OUT'"
+fi
+manifest_reset
 # A run from local files may be offline, with its services already stopped:
 # it does not wait on the network for the rollback line, and says the
 # command holds only while the build is published.
@@ -4338,11 +4517,11 @@ reset_env
 echo "=== Part 2: invariants in $SRC ==="
 
 # An option named in a user-facing message must exist in the parser.
-# --connect-timeout, --speed-limit/--speed-time and --max-filesize are curl's,
-# and --exclude is tar's, not ours.
+# --connect-timeout, --speed-limit/--speed-time, --max-filesize and --compressed
+# are curl's, and --exclude is tar's, not ours.
 for opt in $(grep -oE '\-\-[a-z_]+' "$SRC" | sort -u); do
     case "$opt" in
-        --force_*|--wipe_overlay|--no_reboot|--no_update|--no_ramfs|--help|--web|--url|--archive|--kernel|--rootfs|--channel|--build|--list*|--history|--insecure|--connect*|--speed*|--proto*|--max*|--exclude) continue ;;
+        --force_*|--wipe_overlay|--no_reboot|--no_update|--no_ramfs|--help|--web|--vigil|--url|--archive|--kernel|--rootfs|--channel|--build|--list*|--history|--insecure|--connect*|--speed*|--proto*|--max*|--compressed|--exclude) continue ;;
     esac
     bad "message references '$opt', which the option parser does not accept"
 done
@@ -4669,9 +4848,11 @@ awk '/^self_update\(\)/,/^}/' "$SRC" | grep -qE 'mv [^ ]*sysupgrade\.part' \
 awk '/^self_update\(\)/,/^}/' "$SRC" | grep -qE 'rm -f [^ ]*/sysupgrade( |$)' \
     && ok "self_update discards whatever an earlier run left before it fetches" \
     || bad "self_update must remove any stale /tmp/sysupgrade first, or a failed fetch falls through to it"
-awk '/^probe_url\(\)/,/^}/' "$SRC" | grep -q 'clock_from_http' \
+awk '/^fetch_url\(\)/,/^}/' "$SRC" | grep -q 'clock_from_http' \
+    && awk '/^probe_url\(\)/,/^}/' "$SRC" | grep -q 'fetch_url' \
+    && awk '/^fetch_manifest\(\)/,/^}/' "$SRC" | grep -q 'fetch_url' \
     && ok "a date failure retries once with the clock taken from HTTP, not with -k" \
-    || bad "probe_url must fall back to clock_from_http, or an NTP-blocked camera can never upgrade"
+    || bad "fetch_url (used by probe_url and fetch_manifest) must fall back to clock_from_http, or an NTP-blocked camera can never upgrade"
 awk '/^clock_from_http\(\)/,/^}/' "$SRC" | grep -q '"\$web" -gt "\$now"' \
     && ok "clock_from_http only ever moves the clock forward" \
     || bad "clock_from_http must be forward-only: a spoofed Date header must not revive an expired certificate"

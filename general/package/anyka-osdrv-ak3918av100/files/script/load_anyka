@@ -38,6 +38,12 @@ switched_sensors() {
 
 insert_ko() {
 	load ak_i2c
+	# ak_efuse's probe starts the codec's VCM2 reference, which nothing else
+	# does: without it the ADC reads a constant 0x5FFF and the DAC is silent,
+	# though ak_pcm and every SDK call succeed (OpenIPC/majestic#394, Baseus
+	# P1 Pro). The stock firmware loads it at boot, as the AV130's does. Only
+	# the AV100 set carries it.
+	[ -e "${moddir}/ak_efuse.ko" ] && load ak_efuse
 	load ak_pcm
 	load ak_ion
 
