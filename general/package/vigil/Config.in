@@ -9,6 +9,7 @@ config BR2_PACKAGE_VIGIL
 	depends on !BR2_PACKAGE_VDEC_OPENIPC
 	select BR2_PACKAGE_LIBYAML
 	select BR2_PACKAGE_MBEDTLS_OPENIPC
+	select BR2_PACKAGE_CAMEX
 	help
 	  vigil - DVR/NVR application: network cameras (RTSP, NETIP,
 	  ONVIF) decoded to HDMI/VGA with an on-screen UI (mouse and
@@ -42,5 +43,9 @@ config BR2_PACKAGE_VIGIL
 	  vigil.yaml once, and kept as vigil.json.migrated. vigild records
 	  only onto a mounted disk, card or share, never onto the flash or
 	  into RAM, and starts recording by itself once the disk is there.
+
+	  P2P: vigild runs a camex client (BR2_PACKAGE_CAMEX) for each
+	  Camex network of Network > P2P, so that the recorder is reached
+	  through the network's tunnel from behind a NAT.
 
 	  https://github.com/OpenIPC/vigil
