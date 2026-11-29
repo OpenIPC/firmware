@@ -26,6 +26,23 @@ if [ -e $power ] && [ "$(cat $power)" = 0 ]; then
 	sleep 2
 fi
 
+# Generic AIC8800 (aic8800-openipc, USB): the module is aic8800.ko, and the
+# package installs the chosen chip variant's firmware under /lib/firmware,
+# where the driver looks by default. wlan0 appears only after the firmware
+# upload and the chip's restart on USB, some 5-6 s after modprobe on a T41LQ:
+# S40network set the MAC and brought up a wlan0 that did not exist yet, and
+# it stayed down.
+if [ "$1" = "aic8800-generic" ]; then
+	modprobe aic8800 || exit 1
+	i=0
+	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 15 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -e /sys/class/net/wlan0 ]
+	exit $?
+fi
+
 # Generic MT7601U
 if [ "$1" = "mt7601u-generic" ]; then
 	modprobe mt7601u
