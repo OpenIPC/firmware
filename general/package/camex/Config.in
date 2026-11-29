@@ -1,0 +1,17 @@
+config BR2_PACKAGE_CAMEX
+	bool "camex"
+	depends on BR2_USE_MMU # fork()
+	help
+	  camex - OpenIPC's minimal UDP/TCP tunnel (Noise NKpsk0,
+	  X25519, ChaCha20-Poly1305), libc only. A client joins a camex
+	  server's network by its name and gets an address in its
+	  tunnel; in a mesh network the members go direct through their
+	  NATs where they can.
+
+	  Installs /usr/bin/camex only, the client profile (TAP networks
+	  and mesh, no server, no start page). No init script: the
+	  program that needs it runs it (vigil, for the networks of
+	  vigil.yaml's p2p list). Each client takes a TUN interface of
+	  its own (CONFIG_TUN, /dev/net/tun).
+
+	  https://github.com/OpenIPC/camex
