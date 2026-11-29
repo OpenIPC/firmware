@@ -1,0 +1,204 @@
+qrscan: try local thresholds when the global one finds nothing
+
+quirc separates dark from light with one global threshold (Otsu). A
+camera's snapshot of a phone or monitor held up for Wi-Fi onboarding is
+mostly a dark room around a bright screen: Otsu then splits room from
+screen, the code's dark modules come out light, and no finder pattern is
+found. On a Tenda CP3 (1920x1080 snapshots) a sharp, 300-pixel code on a
+monitor was never read (0 of 5 snapshots); cut out of the same frame it
+decoded at once.
+
+quirc_set_threshold() selects a local, adaptive threshold for
+quirc_end(): a running average over a window of pixels along each row,
+both directions, a pixel dark when 5 % below it (the method quirc used
+before Otsu; one row of sums besides the image). 0 keeps Otsu, the
+default, so other users of the library are unchanged.
+
+qrscan keeps the decoded image and tries the global threshold, then
+windows of 240 and 60 pixels, until one pass decodes. On the CP3 the
+same five snapshots then decode 5 of 5, at about 5 s per snapshot when
+all three passes run.
+
+--- 
+diff -ruN a/bin/qrscan.c b/bin/qrscan.c
+--- a/bin/qrscan.c	2026-11-29 08:25:54.285892015 +0100
++++ b/bin/qrscan.c	2026-11-29 08:25:54.293152178 +0100
+@@ -15,6 +15,8 @@
+  */
+ 
+ #include <stdio.h>
++#include <stdint.h>
++#include <stdlib.h>
+ #include <errno.h>
+ #include <string.h>
+ #include <unistd.h>
+@@ -75,24 +77,51 @@
+ 		return -1;
+ 	}
+ 
+-	quirc_end(decoder);
+-
+-	info->id_count = quirc_count(decoder);
+-	for (i = 0; i < info->id_count; i++) {
+-		struct quirc_code code;
+-		struct quirc_data data;
+-
+-		quirc_extract(decoder, i, &code);
+-
+-		quirc_decode_error_t err = quirc_decode(&code, &data);
+-		if (err == QUIRC_ERROR_DATA_ECC) {
+-			quirc_flip(&code);
+-			err = quirc_decode(&code, &data);
+-		}
+-
+-		if (!err) {
+-			info->decode_count++;
++	/* Thresholds in turn until one decodes: the global one, then local
++	 * windows of 240 and 60 pixels (a camera frame of a dark room with a
++	 * bright screen defeats the global one; a code close to the lens
++	 * needs the larger window, a smaller one further away the smaller --
++	 * pixel sizes, as the code's size does not follow the image's). The
++	 * image is kept to start each pass from it. */
++	{
++		int w, h, pass;
++		uint8_t *img = quirc_begin(decoder, &w, &h);
++		uint8_t *copy = malloc((size_t)w * h);
++		const int windows[] = { 0, w < 240 ? w : 240, w < 60 ? w : 60 };
++
++		if (copy)
++			memcpy(copy, img, (size_t)w * h);
++		for (pass = 0; pass < 3; pass++) {
++			if (pass) {
++				if (!copy)
++					break;
++				memcpy(quirc_begin(decoder, NULL, NULL), copy, (size_t)w * h);
++			}
++			quirc_set_threshold(decoder, windows[pass]);
++			quirc_end(decoder);
++
++			info->id_count = quirc_count(decoder);
++			info->decode_count = 0;
++			for (i = 0; i < info->id_count; i++) {
++				struct quirc_code code;
++				struct quirc_data data;
++
++				quirc_extract(decoder, i, &code);
++
++				quirc_decode_error_t err = quirc_decode(&code, &data);
++				if (err == QUIRC_ERROR_DATA_ECC) {
++					quirc_flip(&code);
++					err = quirc_decode(&code, &data);
++				}
++
++				if (!err) {
++					info->decode_count++;
++				}
++			}
++			if (info->decode_count)
++				break;
+ 		}
++		free(copy);
+ 	}
+ 
+ 	if (!payload_only) {
+diff -ruN a/lib/identify.c b/lib/identify.c
+--- a/lib/identify.c	2026-11-29 08:25:54.284309546 +0100
++++ b/lib/identify.c	2026-11-29 08:25:54.291260782 +0100
+@@ -1097,12 +1097,67 @@
+ 	return q->image;
+ }
+ 
++/* Adaptive thresholding over a window of `s` pixels: a running average,
++ * run in both directions along each row; a pixel is black when it is
++ * THRESHOLD_T percent below the local average. One row of sums besides
++ * the image. Returns -1 (nothing done) without memory for the sums. */
++#define THRESHOLD_T 5
++
++static int pixels_setup_adaptive(struct quirc *q, int s)
++{
++	int x, y, avg_w = 0, avg_u = 0;
++	int *avg = malloc(q->w * sizeof(int));
++	uint8_t *src = q->image;
++	quirc_pixel_t *dst;
++
++	if (!avg)
++		return -1;
++	if (QUIRC_PIXEL_ALIAS_IMAGE)
++		q->pixels = (quirc_pixel_t *)q->image;
++	dst = q->pixels;
++	if (s < 1)
++		s = 1;
++	for (y = 0; y < q->h; y++) {
++		memset(avg, 0, q->w * sizeof(int));
++		for (x = 0; x < q->w; x++) {
++			int w, u;
++
++			if (y & 1) {
++				w = x;
++				u = q->w - 1 - x;
++			} else {
++				w = q->w - 1 - x;
++				u = x;
++			}
++			avg_w = (avg_w * (s - 1)) / s + src[w];
++			avg_u = (avg_u * (s - 1)) / s + src[u];
++			avg[w] += avg_w;
++			avg[u] += avg_u;
++		}
++		/* the row is read whole before it is written: safe in place
++		   when the pixels alias the image */
++		for (x = 0; x < q->w; x++)
++			dst[x] = src[x] < avg[x] * (100 - THRESHOLD_T) / (200 * s) ?
++				QUIRC_PIXEL_BLACK : QUIRC_PIXEL_WHITE;
++		src += q->w;
++		dst += q->w;
++	}
++	free(avg);
++	return 0;
++}
++
++void quirc_set_threshold(struct quirc *q, int window)
++{
++	q->threshold_window = window > 0 ? window : 0;
++}
++
+ void quirc_end(struct quirc *q)
+ {
+ 	int i;
+ 
+-	uint8_t threshold = otsu(q);
+-	pixels_setup(q, threshold);
++	if (!q->threshold_window ||
++	    pixels_setup_adaptive(q, q->threshold_window) < 0)
++		pixels_setup(q, otsu(q));
+ 
+ 	for (i = 0; i < q->h; i++)
+ 		finder_scan(q, i);
+diff -ruN a/lib/quirc.h b/lib/quirc.h
+--- a/lib/quirc.h	2026-11-29 08:25:54.284425619 +0100
++++ b/lib/quirc.h	2026-11-29 08:25:54.291448333 +0100
+@@ -56,6 +56,13 @@
+ uint8_t *quirc_begin(struct quirc *q, int *w, int *h);
+ void quirc_end(struct quirc *q);
+ 
++/* How quirc_end() separates dark from light. 0 (the default): one global
++ * threshold for the whole image (Otsu). A positive window: a local,
++ * adaptive threshold, the running average over that many pixels along
++ * each row, which copes with an image that is mostly dark around a bright
++ * screen showing the code. */
++void quirc_set_threshold(struct quirc *q, int window);
++
+ /* This structure describes a location in the input image buffer. */
+ struct quirc_point {
+ 	int	x;
+diff -ruN a/lib/quirc_internal.h b/lib/quirc_internal.h
+--- a/lib/quirc_internal.h	2026-11-29 08:25:54.284475133 +0100
++++ b/lib/quirc_internal.h	2026-11-29 08:25:54.291491999 +0100
+@@ -101,6 +101,7 @@
+ 	int			num_grids;
+ 	struct quirc_grid	grids[QUIRC_MAX_GRIDS];
+ 
++	int			threshold_window;	/* 0: Otsu; >0: adaptive */
+ 	size_t      		num_flood_fill_vars;
+ 	struct quirc_flood_fill_vars *flood_fill_vars;
+ };
