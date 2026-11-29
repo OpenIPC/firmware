@@ -2288,6 +2288,15 @@ printf '%s\n' "$OUT" | grep -q -- '--insecure' \
     || bad "the certificate message must mention --insecure"
 
 reset_env
+STUB_CURL_RC=60
+run -z --list-builds
+if [ "$RC" -ne 0 ] && printf '%s\n' "$OUT" | grep -q 'Certificate verification failed'; then
+    ok "a certificate failure during --list-builds names the cause"
+else
+    bad "--list-builds certificate failure -> expected an abort naming the certificate, rc=$RC out='$OUT'"
+fi
+
+reset_env
 STUB_CURL_RC=77          # curl: the CA bundle cannot be read
 run -z -r
 if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s\n' "$OUT" | grep -q 'CA bundle'; then
@@ -4508,11 +4517,11 @@ reset_env
 echo "=== Part 2: invariants in $SRC ==="
 
 # An option named in a user-facing message must exist in the parser.
-# --connect-timeout, --speed-limit/--speed-time and --max-filesize are curl's,
-# and --exclude is tar's, not ours.
+# --connect-timeout, --speed-limit/--speed-time, --max-filesize and --compressed
+# are curl's, and --exclude is tar's, not ours.
 for opt in $(grep -oE '\-\-[a-z_]+' "$SRC" | sort -u); do
     case "$opt" in
-        --force_*|--wipe_overlay|--no_reboot|--no_update|--no_ramfs|--help|--web|--vigil|--url|--archive|--kernel|--rootfs|--channel|--build|--list*|--history|--insecure|--connect*|--speed*|--proto*|--max*|--exclude) continue ;;
+        --force_*|--wipe_overlay|--no_reboot|--no_update|--no_ramfs|--help|--web|--vigil|--url|--archive|--kernel|--rootfs|--channel|--build|--list*|--history|--insecure|--connect*|--speed*|--proto*|--max*|--compressed|--exclude) continue ;;
     esac
     bad "message references '$opt', which the option parser does not accept"
 done
@@ -4839,9 +4848,11 @@ awk '/^self_update\(\)/,/^}/' "$SRC" | grep -qE 'mv [^ ]*sysupgrade\.part' \
 awk '/^self_update\(\)/,/^}/' "$SRC" | grep -qE 'rm -f [^ ]*/sysupgrade( |$)' \
     && ok "self_update discards whatever an earlier run left before it fetches" \
     || bad "self_update must remove any stale /tmp/sysupgrade first, or a failed fetch falls through to it"
-awk '/^probe_url\(\)/,/^}/' "$SRC" | grep -q 'clock_from_http' \
+awk '/^fetch_url\(\)/,/^}/' "$SRC" | grep -q 'clock_from_http' \
+    && awk '/^probe_url\(\)/,/^}/' "$SRC" | grep -q 'fetch_url' \
+    && awk '/^fetch_manifest\(\)/,/^}/' "$SRC" | grep -q 'fetch_url' \
     && ok "a date failure retries once with the clock taken from HTTP, not with -k" \
-    || bad "probe_url must fall back to clock_from_http, or an NTP-blocked camera can never upgrade"
+    || bad "fetch_url (used by probe_url and fetch_manifest) must fall back to clock_from_http, or an NTP-blocked camera can never upgrade"
 awk '/^clock_from_http\(\)/,/^}/' "$SRC" | grep -q '"\$web" -gt "\$now"' \
     && ok "clock_from_http only ever moves the clock forward" \
     || bad "clock_from_http must be forward-only: a spoofed Date header must not revive an expired certificate"
