@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.87
+scr_version=1.0.88
 
 args="$@"
 LOCK_FILE=/tmp/sysupgrade.lock
@@ -60,6 +60,10 @@ INITTAB=${INITTAB:-/etc/inittab}
 # Where MTD publishes its partitions, and the block devices the split NOR
 # layout is written through. Overridable for the same reason.
 MTD_SYS=${MTD_SYS:-/sys/class/mtd}
+# The interfaces and the routing table check_wifi_driver reads. Overridable
+# for the same reason.
+NET_SYS=${NET_SYS:-/sys/class/net}
+NET_ROUTE=${NET_ROUTE:-/proc/net/route}
 # The NOR layout this run found before its first write (nor_split_devs), never
 # one handed in from outside: a stale value would decide where the image goes.
 nor_split_layout=
@@ -3651,6 +3655,55 @@ Pass --force_soc to flash it anyway."
 	return 1
 }
 
+# "<interface> <module>" for the interface the default route leaves through,
+# when it is wireless and a module drives it. Nothing on a cable, with no
+# default route, or with the driver built into the kernel: then there is no
+# module an image could be missing.
+wifi_route_driver() {
+	local dev mod
+	dev=$(awk 'NR > 1 && $2 == "00000000" { print $1; exit }' "$NET_ROUTE" 2>&3)
+	[ -n "$dev" ] || return 0
+	[ -d "$NET_SYS/$dev/wireless" ] || [ -e "$NET_SYS/$dev/phy80211" ] || return 0
+	mod=$(readlink "$NET_SYS/$dev/device/driver/module" 2>&3) || return 0
+	[ -n "$mod" ] && echo "$dev ${mod##*/}"
+}
+
+# Whether the image under $1 carries kernel module $2, as a .ko or built in.
+# A module is named after its file, and - and _ are the same in either.
+image_has_module() {
+	local want
+	want=$(echo "$2" | tr - _)
+	{
+		find "$1/lib/modules" -name '*.ko*' 2>&3
+		cat "$1"/lib/modules/*/modules.builtin 2>&3
+	} | sed 's|.*/||; s|\.ko.*||' | tr - _ | grep -qxF "$want"
+}
+
+# A camera reached over Wi-Fi stays reachable only if the image carries its
+# driver. Some generic images carry none, leaving each camera's to its device
+# profile in OpenIPC/builder (the AK3918AV100 family's since
+# OpenIPC/firmware#2994), and a camera upgraded onto one of them came back
+# with no network and nothing on it to say why. Judged like check_platform,
+# from the mounted candidate before anything is written; an image with no
+# /lib/modules at all, or a camera that cannot tell what drives its radio, is
+# not judged.
+#
+# Prints its verdict; a non-zero return is a refusal, as check_platform's.
+check_wifi_driver() {
+	local w dev mod
+	w=$(wifi_route_driver)
+	[ -n "$w" ] || return 0
+	dev=${w% *}
+	mod=${w#* }
+	[ -d "$1/lib/modules" ] || return 0
+	image_has_module "$1" "$mod" && echo "Wi-Fi driver OK ($mod)" && return 0
+	[ "1" = "$skip_soc" ] && echo "Skip Wi-Fi driver validation (the image has no '$mod' for $dev)" && return 0
+	echo "No Wi-Fi driver! This camera reaches the network through $dev, driven by '$mod', and the image carries no '$mod'.
+It would come up with no network. Nothing was written.
+Install the camera's device profile from OpenIPC/builder, or pass --force_soc to flash it anyway."
+	return 1
+}
+
 # The build this camera is running now. Beside get_system_build rather than
 # spelled a third way at each call site: --list-builds had its own grep|cut and
 # free_resources nearly grew another, which is two places to find when the
@@ -3783,6 +3836,10 @@ read_candidate_build() {
 		# firmware.bin.
 		[ "1" != "$image_combined" ] && soc=$(head -1 "$y/etc/hostname" 2>&3 | cut -d- -f2)
 		verdict=$(check_platform "$y") || refusal=$verdict
+		if [ -z "$refusal" ]; then
+			verdict=$(check_wifi_driver "$y") || refusal=$verdict
+			[ -z "$refusal" ] && [ -n "$verdict" ] && echo "$verdict"
+		fi
 		umount "$y"
 	else
 		# As in verify_rootfs: a KILLed mount may still be attached.
