@@ -816,23 +816,6 @@ endif
 # loads ship. Stripped as on cv6xx: target-finalize leaves *.ko alone.
 else ifeq ($(OPENIPC_SOC_FAMILY),hi3536dv100)
 HISILICON_OPENSDK_KMOD_DST = $(TARGET_DIR)/lib/modules/4.9.37/hisilicon
-# vigil feeds the watchdog (its vigild opens /dev/watchdog and disarms it
-# with the magic close), and load_hisilicon keeps open_wdt loaded for it.
-# hi3536dv100's hi_wdt.c is still the vendor's: a "V" before the close
-# leaves the dog armed and unfed while a plain close hands it back to the
-# kernel thread (the magic close inverted), and the counter is loaded with
-# a whole margin, which the SP805 runs twice before it resets. The
-# hi3520dv200 copy beside it has all of that fixed for the same SP805 and
-# clock gate, so vigil images build it at hi3536dv100's addresses.
-ifeq ($(BR2_PACKAGE_VIGIL),y)
-define HISILICON_OPENSDK_HI3536DV100_WDT
-	sed -e 's/0x20050000/0x12050000/' -e 's/0x20040000/0x12070000/' -e 's/@Hi3520Dv110/@Hi3536v100/' \
-		$(@D)/kernel/wdt/hi3520dv200/hi_wdt.c > $(@D)/kernel/wdt/hi3536dv100/hi_wdt.c
-	grep -q '^#define HIWDT_BASE *0x12070000' $(@D)/kernel/wdt/hi3536dv100/hi_wdt.c
-	grep -q '^#define HISILICON_SCTL_BASE 0x12050000' $(@D)/kernel/wdt/hi3536dv100/hi_wdt.c
-endef
-HISILICON_OPENSDK_POST_PATCH_HOOKS += HISILICON_OPENSDK_HI3536DV100_WDT
-endif
 HISILICON_OPENSDK_HI3536DV100_KO = osal wdt base sys vdec vfmw jpegd tde region \
 	vgs vpss vou hifb hdmi venc chnl jpege aio ai ao aenc adec acodec \
 	tlv_320aic31
