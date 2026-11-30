@@ -106,11 +106,15 @@ MBEDTLS_OPENIPC_UNUSED += \
 	DEBUG_C ERROR_C
 # DES, DH, CMAC, NIST key wrap, AES-CBC and PKCS#5 are wanted by
 # wpa_supplicant's mbedTLS backend (MS-CHAPv2, WPS, PMF, EAPOL key data, and
-# PBKDF2 for the WPA-PSK passphrase) and by nothing else here.
+# PBKDF2 for the WPA-PSK passphrase). PKCS#5 is also vigil's: PBKDF2 derives
+# the key it seals its stored passwords with.
 ifneq ($(BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC),y)
-MBEDTLS_OPENIPC_UNUSED += DES_C DHM_C CMAC_C NIST_KW_C PKCS5_C \
+MBEDTLS_OPENIPC_UNUSED += DES_C DHM_C CMAC_C NIST_KW_C \
 	CIPHER_MODE_CBC CIPHER_PADDING_PKCS7 CIPHER_PADDING_ONE_AND_ZEROS \
 	CIPHER_PADDING_ZEROS_AND_LEN CIPHER_PADDING_ZEROS
+ifneq ($(BR2_PACKAGE_VIGIL),y)
+MBEDTLS_OPENIPC_UNUSED += PKCS5_C
+endif
 endif
 define MBEDTLS_OPENIPC_DROP_UNUSED
 	$(foreach o,$(MBEDTLS_OPENIPC_UNUSED),
