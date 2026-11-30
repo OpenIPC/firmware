@@ -39,6 +39,13 @@ if [ "$1" = "rt2800usb-generic" ]; then
 	exit 0
 fi
 
+# Generic MT7601U on a kernel older than the mt7601u driver (Linux 4.2):
+# MediaTek's own STA driver, mt7601u-openipc, which comes up as wlan0
+if [ "$1" = "mt7601sta-generic" ]; then
+	modprobe mt7601sta
+	exit 0
+fi
+
 # Generic RTL8188EU
 if [ "$1" = "rtl8188eu-generic" ]; then
 	modprobe 8188eu
