@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 4ab11080ecbb871711cff483a4ea63fc1efcf9d1
+HISILICON_OPENSDK_VERSION = 30bfcf72662021275a3dc1f77832627be57b681e
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
@@ -31,6 +31,9 @@ HISILICON_OPENSDK_DEPENDENCIES += hisilicon-osdrv-hi3516cv300
 endif
 ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3520DV200),y)
 HISILICON_OPENSDK_DEPENDENCIES += hisilicon-osdrv-hi3520dv200
+endif
+ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3521A),y)
+HISILICON_OPENSDK_DEPENDENCIES += hisilicon-osdrv-hi3521a
 endif
 ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3536DV100),y)
 HISILICON_OPENSDK_DEPENDENCIES += hisilicon-osdrv-hi3536dv100
@@ -131,6 +134,12 @@ endif
 # libraries ship from hisilicon-osdrv-hi3536dv100. hi3521dv100 likewise, from
 # hisilicon-osdrv-hi3521dv100.
 ifneq ($(filter hi3536dv100 hi3521dv100,$(OPENIPC_SOC_FAMILY)),)
+define HISILICON_OPENSDK_BUILD_CMDS
+	@:
+endef
+endif
+# hi3521a is kernel-only as well: its SDK has no userspace source.
+ifeq ($(OPENIPC_SOC_FAMILY),hi3521a)
 define HISILICON_OPENSDK_BUILD_CMDS
 	@:
 endef
@@ -815,6 +824,24 @@ define HISILICON_OPENSDK_INSTALL_TARGET_CMDS
 	done
 endef
 
+# hi3521a (Hi3521A, Hi3520DV300): as hi3536dv100 -- mmz, hi_media and the
+# drivers from the SDK's source, the MPP modules relinked from its .ko files
+# (OpenIPC/openhisilicon hi3521a.kbuild), installed stripped as open_*.ko for
+# load_hisilicon's `modprobe open_<m>`. Only the ones it loads ship.
+else ifeq ($(OPENIPC_SOC_FAMILY),hi3521a)
+HISILICON_OPENSDK_KMOD_DST = $(TARGET_DIR)/lib/modules/3.10.0/hisilicon
+HISILICON_OPENSDK_HI3521A_KO = mmz hiuser hi_media base sys vdec vfmw jpegd \
+	tde region vgs viu vpss vou hifb hdmi rc venc chnl h264e jpege vda ive \
+	nvp6124 tp2823 aio ai ao aenc adec
+define HISILICON_OPENSDK_INSTALL_TARGET_CMDS
+	$(INSTALL) -m 755 -d $(HISILICON_OPENSDK_KMOD_DST)
+	for m in $(HISILICON_OPENSDK_HI3521A_KO); do \
+		$(TARGET_STRIP) --strip-unneeded --remove-section=.comment --remove-section=.note \
+			-o $(HISILICON_OPENSDK_KMOD_DST)/open_$$m.ko $(@D)/kernel/open_$$m.ko || exit 1; \
+		chmod 644 $(HISILICON_OPENSDK_KMOD_DST)/open_$$m.ko; \
+	done
+endef
+
 else
 define HISILICON_OPENSDK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib/sensors
@@ -887,7 +914,7 @@ define HISILICON_OPENSDK_PRUNE_CV6XX_LITE
 endef
 endif
 
-ifneq ($(filter hi3516cv500 hi3516cv200 hi3516cv100 hi3516av100 hi3519v101 hi3516cv300 hi3520dv200 hi3536dv100 hi3521dv100 hi3516cv6xx hi3519dv500,$(OPENIPC_SOC_FAMILY)),)
+ifneq ($(filter hi3516cv500 hi3516cv200 hi3516cv100 hi3516av100 hi3519v101 hi3516cv300 hi3520dv200 hi3536dv100 hi3521dv100 hi3521a hi3516cv6xx hi3519dv500,$(OPENIPC_SOC_FAMILY)),)
 define HISILICON_OPENSDK_FINALIZE_MODULES
 	$(if $(BR2_PER_PACKAGE_DIRECTORIES),rsync -a $(PER_PACKAGE_DIR)/hisilicon-opensdk/target/lib/modules/ $(TARGET_DIR)/lib/modules/)
 	rm -rf $(TARGET_DIR)/lib/modules/*/extra/open_*.ko
