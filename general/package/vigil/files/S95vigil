@@ -69,6 +69,7 @@ start() {
 	# was given up on is about a vigild that is no longer there.
 	rm -f "$CRASH/vigil.loop"
 	migrate
+	defaults
 	(
 		trap '' HUP
 		exec sh "$0" supervise
@@ -150,7 +151,7 @@ crashed() {
 # $LEGACY its API wrote (in the overlay: no image ships it now). vigild
 # itself converts it once into $CONFIG -- it reads the JSON and writes the
 # same settings as YAML, 0600, without starting anything -- and the JSON is
-# kept as $LEGACY.migrated. Over the $CONFIG the image ships, or none, it
+# kept as $LEGACY.migrated. Over the $CONFIG an older image shipped, or none, it
 # just converts. Over a $CONFIG changed since, the newer of the two wins: a
 # $CONFIG written after $LEGACY (by the API, or by hand) is used as it is; an
 # older one is what the image before the JSON one left there (one its script
@@ -193,6 +194,26 @@ migrate() {
 		logger -t vigil "converted $LEGACY into $CONFIG, but it could not be kept as $LEGACY.migrated (root only): remove it" 2>/dev/null
 	fi
 	sync
+}
+
+# vigil: the image ships no $CONFIG; at the first start (or after a reset
+# that removed it) vigild writes its defaults there itself, with its comments
+# and every camera's segments kept, so the file always matches the vigild of
+# the image. After migrate: a converted $LEGACY is the board's own settings.
+# A vigild that cannot write it still runs, on its defaults.
+defaults() {
+	[ -e "$CONFIG" ] && return 0
+	if "$DAEMON_PATH" -f /dev/null -K 0 -w "$CONFIG" >/dev/null 2>"$SUPERVISOR.err"; then
+		chmod 600 "$CONFIG" 2>/dev/null
+		logger -t vigil "$CONFIG written with vigild's defaults" 2>/dev/null
+		sync
+	else
+		head -3 "$SUPERVISOR.err" | while read -r line; do
+			logger -t vigil "$CONFIG not written: ${line#vigil: }" 2>/dev/null
+		done
+		rm -f "$CONFIG"
+	fi
+	rm -f "$SUPERVISOR.err"
 }
 
 supervise() {

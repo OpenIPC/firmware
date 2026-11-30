@@ -10,6 +10,8 @@ config BR2_PACKAGE_VIGIL
 	select BR2_PACKAGE_LIBYAML
 	select BR2_PACKAGE_MBEDTLS_OPENIPC
 	select BR2_PACKAGE_CAMEX
+	select BR2_PACKAGE_FAAD2
+	select BR2_PACKAGE_OPUS
 	help
 	  vigil - DVR/NVR application: network cameras (RTSP, NETIP,
 	  ONVIF) decoded to HDMI/VGA with an on-screen UI (mouse and
