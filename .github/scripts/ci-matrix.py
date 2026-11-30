@@ -325,6 +325,10 @@ WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 # matrix fails --self-test instead of quietly skipping CI.
 UNBUILT_FAMILIES = {
     ("br-ext-chip-grainmedia", "gm8126"),
+    # rk3588_lite and rk3568_lite download toolchain.rockchip-rk35xx, which
+    # rk35xx_toolchain (toolchain.yml) has not published yet. They move to
+    # ALL_BOARDS once it is.
+    ("br-ext-chip-rockchip", "rk35xx"),
     ("br-ext-chip-ti", "dm36x"),
 }
 
