@@ -1,0 +1,37 @@
+Include <sys/socket.h> in configure's linux/netlink.h check
+
+The linux/netlink.h older kernels export (3.0's among them) declares
+struct sockaddr_nl with sa_family_t, which neither it nor the
+<linux/socket.h> it includes defines: userspace was expected to include
+<sys/socket.h> first (later headers use __kernel_sa_family_t). libusb's
+own os/linux_netlink.c does, but configure tests the header alone, so
+against a toolchain carrying those headers (the 3.0 headers of the
+hi3520dv200 musl toolchain) the check fails with "unknown type name
+'sa_family_t'" and configure stops at "Linux netlink header not found".
+Testing the header the way the source includes it changes nothing on
+newer headers. Upstream libusb still has the bare check (1.0.29).
+
+Only the generated configure is patched. Buildroot builds libusb from
+the release tarball without autoreconf, and a configure.ac newer than
+aclocal.m4 makes the build rerun aclocal-1.16, which it does not have.
+The same change belongs in configure.ac upstream:
+
+  AC_CHECK_HEADER([linux/netlink.h], [], [AC_MSG_ERROR(...)],
+                  [AC_INCLUDES_DEFAULT
+  #include <sys/socket.h>])
+
+Signed-off-by: OpenIPC <noreply@openipc.org>
+
+--- a/configure
++++ b/configure
+@@ -17015,7 +17015,9 @@
+ 
+ done
+ 
+-		ac_fn_c_check_header_mongrel "$LINENO" "linux/netlink.h" "ac_cv_header_linux_netlink_h" "$ac_includes_default"
++		ac_fn_c_check_header_mongrel "$LINENO" "linux/netlink.h" "ac_cv_header_linux_netlink_h" "$ac_includes_default
++#include <sys/socket.h>
++"
+ if test "x$ac_cv_header_linux_netlink_h" = xyes; then :
+ 
+ else
