@@ -1,0 +1,224 @@
+#!/bin/sh
+# wlan-recover: one bounded recovery of a USB Wi-Fi adapter that comes up at
+# boot without a working data path, for boards whose /etc/wireless/usb case
+# offers a hardware reset ("reset-check"/"reset"); a no-op everywhere else.
+#
+# Seen on the Tenda CP3 V2.2 after a hardware watchdog reset: the SoC
+# restarts while the RTL8188FU stays powered in mid-operation. Its boot-time
+# reset (GPIO20) brings it back on the bus and wlan0 reports a carrier, but
+# no DHCP lease ever arrives; a power cycle cures it. Once per boot, at most:
+#
+#   wlan-recover lease EVENT IFACE   from udhcpc (default.script.d), on every
+#                                    event: the first leasefail/nak of a boot
+#                                    that has had no lease arms one check
+#   wlan-recover check IFACE         (detached) after WAIT s still no lease:
+#                                    - interface gone            -> recover
+#                                    - no carrier (not associated: access
+#                                      point or settings)        -> nothing
+#                                    - carrier, frames arriving (the DHCP
+#                                      server is the problem)    -> nothing
+#                                    - carrier, almost no frames -> recover
+#   wlan-recover iface DEV           from /etc/wireless/usb after loading the
+#                                    driver: no interface within IFACE_WAIT s
+#                                    -> one reset
+#
+# recover = ifdown (udhcpc and wpa_supplicant stop), the board's reset (driver
+# unload, reset pulse, reload), the interface MAC, ifup: a second normal
+# attempt. Whatever it brings, nothing repeats in this boot: a lease is
+# reported as recovered, another failure leaves the normal offline state.
+# Only boots arm it (uptime < BOOT_MAX) and never once a lease was held, so a
+# DHCP outage later on does not reset the adapter.
+#
+# Logs one line per decision (syslog, tag wlan-recover). If the directory
+# EVIDENCE exists (none by default), state snapshots go there as well:
+# carrier, counters, the driver's link state, the ARP table with MAC
+# addresses masked. Nothing reads or logs Wi-Fi settings.
+set -u
+RUN=${WLAN_RECOVER_RUN:-/var/run/wlan-recover}
+NET=${WLAN_RECOVER_NET:-/sys/class/net}
+PROC=${WLAN_RECOVER_PROC:-/proc}
+WIRELESS=${WLAN_RECOVER_WIRELESS:-/etc/wireless/usb}
+SLEEP=${WLAN_RECOVER_SLEEP:-sleep}
+EVIDENCE=${WLAN_RECOVER_EVIDENCE:-/mnt/mmcblk0p1/openipc/wlan-recover}
+BOOT_MAX=${WLAN_RECOVER_BOOT_MAX:-300}
+WAIT=${WLAN_RECOVER_WAIT:-40}
+RX_ALIVE=${WLAN_RECOVER_RX_ALIVE:-20}
+IFACE_WAIT=${WLAN_RECOVER_IFACE_WAIT:-10}
+
+log() {
+	logger -t wlan-recover "$*"
+	[ -d "$EVIDENCE" ] && echo "$(uptime_s) $*" >> "$EVIDENCE/$(boot_id).log" && sync
+	return 0
+}
+
+uptime_s() { cut -d. -f1 "$PROC/uptime" 2>/dev/null || echo 0; }
+boot_id() { cat "$PROC/sys/kernel/random/boot_id" 2>/dev/null || echo unknown; }
+
+wlandev() {
+	[ -n "${WLAN_RECOVER_DEV:-}" ] && { echo "$WLAN_RECOVER_DEV"; return; }
+	d=$(fw_printenv -n wlandev 2>/dev/null)
+	[ -n "$d" ] || d=$(cat /etc/wlandev 2>/dev/null)
+	echo "$d"
+}
+
+num() { v=$(cat "$1" 2>/dev/null); case "$v" in '' | *[!0-9]*) echo 0 ;; *) echo "$v" ;; esac; }
+
+# the driver's link state (Realtek: fwstate=0x..; bit 0 = associated)
+fwstate() {
+	for f in "$PROC"/net/*/"$1"/fwstate; do
+		[ -r "$f" ] && { sed -n 's/^fwstate=//p' "$f"; return; }
+	done
+	echo -
+}
+
+arp_count() { awk -v i="$1" 'NR > 1 && $NF == i { n++ } END { print n + 0 }' "$PROC/net/arp" 2>/dev/null; }
+
+state() {
+	i=$1 d=$NET/$1
+	if [ ! -d "$d" ]; then
+		echo "iface=absent"
+		return
+	fi
+	echo "iface=present carrier=$(num "$d/carrier") oper=$(cat "$d/operstate" 2>/dev/null)" \
+		"rx=$(num "$d/statistics/rx_packets") tx=$(num "$d/statistics/tx_packets")" \
+		"fwstate=$(fwstate "$i") arp=$(arp_count "$i")"
+}
+
+field() { echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+
+snapshot() {
+	[ -d "$EVIDENCE" ] || return 0
+	f=$EVIDENCE/$(boot_id)-$2.txt
+	{
+		echo "uptime $(uptime_s) $2"
+		state "$1"
+		for p in "$PROC"/net/*/"$1"/fwstate "$PROC"/net/*/"$1"/mlmext_state "$PROC"/net/*/"$1"/sec_info; do
+			[ -r "$p" ] && sed "s|^|${p##*/}: |" "$p"
+		done
+		awk -v i="$1" 'NR > 1 && $NF == i { print "arp", $1, $3, "<mac>", $6 }' "$PROC/net/arp" 2>/dev/null
+		ip -4 addr show dev "$1" 2>/dev/null | sed -E 's/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g'
+		ip -4 route 2>/dev/null
+	} > "$f" 2>&1
+	sync
+}
+
+wait_iface() {
+	n=0
+	while [ ! -d "$NET/$1" ] && [ "$n" -lt "$IFACE_WAIT" ]; do
+		$SLEEP 1
+		n=$((n + 1))
+	done
+	[ -d "$NET/$1" ]
+}
+
+# the once-per-boot claim: mkdir is atomic, a second caller fails
+claim() { mkdir -p "$RUN" && mkdir "$RUN/done" 2>/dev/null; }
+
+recover() { # IFACE REASON
+	dev=$(wlandev)
+	if ! "$WIRELESS" "$dev" reset-check >/dev/null 2>&1; then
+		log "$1: $2, but '$dev' has no reset; nothing done"
+		return
+	fi
+	claim || { log "$1: a recovery already ran in this boot; nothing done"; return; }
+	log "recovery 1/1 for $1 ($2): $(state "$1")"
+	snapshot "$1" before
+	ifdown "$1" >/dev/null 2>&1 || log "$1: ifdown rc $?"
+	"$WIRELESS" "$dev" reset >/dev/null 2>&1
+	rc=$?
+	log "$1: reset of '$dev' rc $rc"
+	if wait_iface "$1"; then
+		mac=$(fw_printenv -n wlanmac 2>/dev/null)
+		[ -n "$mac" ] && ip link set dev "$1" address "$mac" 2>/dev/null
+	else
+		log "$1: no interface ${IFACE_WAIT} s after the reset"
+	fi
+	ifup "$1" >/dev/null 2>&1 || log "$1: ifup rc $?"
+	log "$1: second attempt started: $(state "$1")"
+	snapshot "$1" after
+}
+
+lease() { # EVENT IFACE
+	mkdir -p "$RUN" || return
+	case "$1" in
+	bound | renew)
+		: > "$RUN/bound"
+		if [ -d "$RUN/done" ] && [ "$(cat "$RUN/result" 2>/dev/null)" != recovered ]; then
+			echo recovered > "$RUN/result"
+			log "$2: lease after the recovery: recovered"
+			snapshot "$2" recovered
+		fi
+		;;
+	leasefail | nak)
+		if [ -d "$RUN/done" ]; then
+			[ -e "$RUN/result" ] && return
+			echo failed > "$RUN/result"
+			log "$2: still no lease after the one recovery: offline, no further recovery in this boot"
+			snapshot "$2" failed
+			return
+		fi
+		[ -e "$RUN/bound" ] && return
+		[ "$(uptime_s)" -lt "$BOOT_MAX" ] || return
+		# boards without a reset: nothing to arm
+		"$WIRELESS" "$(wlandev)" reset-check >/dev/null 2>&1 || return
+		mkdir "$RUN/armed" 2>/dev/null || return
+		state "$2" > "$RUN/armed/state"
+		log "$2: no lease at boot: checking again in ${WAIT} s ($(cat "$RUN/armed/state"))"
+		if [ "${WLAN_RECOVER_FOREGROUND:-}" = 1 ]; then
+			check "$2"
+		else
+			setsid "$0" check "$2" </dev/null >/dev/null 2>&1 &
+		fi
+		;;
+	esac
+}
+
+check() { # IFACE
+	$SLEEP "$WAIT"
+	if [ -e "$RUN/bound" ]; then
+		log "$1: lease obtained: no recovery"
+		return
+	fi
+	now=$(state "$1")
+	if [ "$(field "$now" iface)" = absent ]; then
+		recover "$1" "interface gone"
+		return
+	fi
+	if [ "$(field "$now" carrier)" != 1 ]; then
+		log "$1: not associated after ${WAIT} s ($now): no recovery (access point or settings)"
+		return
+	fi
+	was=$(cat "$RUN/armed/state" 2>/dev/null)
+	rx=$(( $(field "$now" rx) - $(field "$was" rx) ))
+	if [ "$rx" -ge "$RX_ALIVE" ]; then
+		log "$1: associated and receiving (rx +$rx in ${WAIT} s) but no lease: DHCP server? no recovery"
+		return
+	fi
+	recover "$1" "associated, no lease, rx +$rx in ${WAIT} s"
+}
+
+iface() { # DEV
+	i=wlan0
+	wait_iface "$i" && return 0
+	[ "$(uptime_s)" -lt "$BOOT_MAX" ] || { log "$i: absent after loading the driver"; return 1; }
+	claim || { log "$i: absent after loading the driver; a recovery already ran"; return 1; }
+	log "recovery 1/1: $i absent ${IFACE_WAIT} s after loading the driver for '$1'"
+	"$WIRELESS" "$1" reset >/dev/null 2>&1
+	log "$i: reset of '$1' rc $?"
+	if wait_iface "$i"; then
+		echo recovered > "$RUN/result"
+		log "$i: present after the reset: recovered"
+	else
+		echo failed > "$RUN/result"
+		log "$i: still absent after the reset: no further recovery in this boot"
+		return 1
+	fi
+}
+
+case "${1:-}" in
+lease) lease "${2:-}" "${3:-}" ;;
+check) check "${2:-wlan0}" ;;
+iface) iface "${2:-}" ;;
+*) echo "usage: $0 lease EVENT IFACE | check IFACE | iface DEV" >&2; exit 1 ;;
+esac
+exit 0

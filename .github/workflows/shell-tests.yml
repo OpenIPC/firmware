@@ -303,6 +303,24 @@ jobs:
   # One umbrella context, matching build.yml's CI Gate and lint.yml's Lint Gate,
   # so branch protection names a stable check and a fifth job added below is
   # covered without a settings change.
+  wlan-recover:
+    name: One bounded Wi-Fi adapter recovery per boot
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh .github/scripts/test_wlan_recover.sh
+      - name: Re-run against the stripped form that actually ships
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/usr/sbin/wlan-recover > /tmp/wlan-recover.stripped
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/usr/share/udhcpc/default.script.d/wlan-recover > /tmp/wlan-recover.hook
+          SRC=/tmp/wlan-recover.stripped HOOK=/tmp/wlan-recover.hook sh .github/scripts/test_wlan_recover.sh
+
   shell-tests-gate:
     name: Shell Tests Gate
     needs:
@@ -317,6 +335,7 @@ jobs:
       - build-request
       - network-failover
       - vigil-supervise
+      - wlan-recover
     # always() so the gate reports when a needed job fails, but not on a run
     # whose jobs the guard above deliberately skipped. Upstream the added
     # disjunct is true, so this reduces to always().

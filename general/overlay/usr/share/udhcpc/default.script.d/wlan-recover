@@ -1,0 +1,6 @@
+#!/bin/sh
+# Every lease event of a Wi-Fi interface to wlan-recover, which arms one
+# bounded adapter recovery when a boot gets no lease (see wlan-recover).
+case "${interface:-}" in wlan*) ;; *) exit 0 ;; esac
+command -v wlan-recover >/dev/null || exit 0
+exec wlan-recover lease "$1" "$interface"
