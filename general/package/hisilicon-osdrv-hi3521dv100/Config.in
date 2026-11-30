@@ -1,0 +1,17 @@
+config BR2_PACKAGE_HISILICON_OSDRV_HI3521DV100
+	bool "hisilicon-osdrv-hi3521dv100"
+	depends on BR2_LINUX_KERNEL
+	depends on BR2_TOOLCHAIN_USES_MUSL
+	select BR2_PACKAGE_HISILICON_OPENSDK
+	select BR2_PACKAGE_GLIBC_COMPAT
+	help
+	  hisilicon-osdrv-hi3521dv100 - Hisilicon libraries and the
+	  load_hisilicon script for Hi3521DV100 and Hi3520DV400. The
+	  kernel modules come from hisilicon-opensdk, which this selects.
+
+	  The SDK's libraries are linked against glibc, while the
+	  family's 3.18 kernel runs a musl rootfs (the OpenIPC glibc
+	  toolchains need 4.9), so glibc-compat is selected too, as for
+	  hisilicon-osdrv-hi3520dv200.
+
+	  https://openipc.org
