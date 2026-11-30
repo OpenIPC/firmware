@@ -402,7 +402,12 @@ NOT_BUILT = {
 # Buildroot by `make toolchain`, and legacy nests another package tree. None has
 # a Config.in, so the "no symbols -> widen" rule already covers them;
 # --self-test pins that so a Config.in appearing in one is noticed.
-PACKAGE_NON_PACKAGES = {"all-patches", "all-patches-neo", "busybox", "gcc", "legacy"}
+# all-patches-nokernel is all-patches without linux/, as symlinks, for boards
+# whose kernel is not an OpenIPC/linux tree (rk35xx: Rockchip's 6.1, where
+# linux/0010's scripts/mkcompile_h hunk does not apply); --self-test keeps it
+# in step with all-patches.
+PACKAGE_NON_PACKAGES = {"all-patches", "all-patches-neo", "all-patches-nokernel",
+                        "busybox", "gcc", "legacy"}
 
 # LICENSE and README are anchored to a whole filename. Unanchored they would
 # also match LICENSES/vendor.txt and READMEgenerator.c, dropping real code into
@@ -955,6 +960,17 @@ def self_test():
                 f"{board} is in UNBUILT_BOARDS but ALL_BOARDS builds it; drop it")
         elif not reason.strip():
             problems.append(f"{board} is in UNBUILT_BOARDS with no reason given")
+
+    # 2c. all-patches-nokernel links every all-patches/<pkg> but linux.
+    base = f"{REPO_ROOT}/general/package"
+    want = {d for d in os.listdir(f"{base}/all-patches")
+            if d != "linux" and os.path.isdir(f"{base}/all-patches/{d}")}
+    have = {d for d in os.listdir(f"{base}/all-patches-nokernel")
+            if os.readlink(f"{base}/all-patches-nokernel/{d}") == f"../all-patches/{d}"}
+    if want != have:
+        problems.append(
+            f"general/package/all-patches-nokernel/ must link ../all-patches/<pkg> for "
+            f"every package but linux: missing {sorted(want - have)}, extra {sorted(have - want)}")
 
     # 3. Same contract for packages. This is the check that catches a defconfig
     #    or a _DEPENDENCIES edit quietly taking a package out of the matrix.
