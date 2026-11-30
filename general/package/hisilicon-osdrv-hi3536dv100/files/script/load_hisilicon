@@ -99,7 +99,10 @@ insert_ko() {
 
   insert_audio
   insert_wdt
-  remove_wdt
+  # vigil feeds the watchdog (watchdog in /etc/vigil.yaml): it stays, and its
+  # kernel thread feeds it until vigild opens /dev/watchdog. Other images
+  # load it and take it out again, as before.
+  [ -x /usr/bin/vigild ] || remove_wdt
 }
 
 remove_ko() {
