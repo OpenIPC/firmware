@@ -87,6 +87,8 @@ ALL_BOARDS = [
     "hi3516ev300_neo",
     # Hisilicon [HI3519V101]
     "hi3516av200_lite", "hi3516av200_neo", "hi3519v101_lite",
+    # Hisilicon [HI3521A]
+    "hi3520dv300_lite", "hi3521a_lite",
     # Hisilicon [misc]
     "hi3520dv200_lite", "hi3520dv200_neo", "hi3536cv100_lite", "hi3536dv100_lite",
     # Hisilicon [HI3521DV100]
