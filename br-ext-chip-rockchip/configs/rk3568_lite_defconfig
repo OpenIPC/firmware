@@ -34,10 +34,13 @@ BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github.com/armbian/linux-rockchip/archive/372ce582b94a3360a29727c3c49c88bb7509da22.tar.gz"
 BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/rk35xx.generic.config"
-# Image for the SD card's FAT; post-image.sh wraps it with the DTB as the
-# eMMC's uImage, loaded and run at 0x02200000.
+# Image for the SD card's FAT; post-image.sh makes it and the DTB the
+# eMMC's FIT (fitImage.<soc>), loaded and run at 0x02200000, with the host
+# mkimage.
 BR2_LINUX_KERNEL_IMAGE=y
 BR2_LINUX_KERNEL_UIMAGE_LOADADDR="0x02200000"
+BR2_PACKAGE_HOST_UBOOT_TOOLS=y
+BR2_PACKAGE_HOST_UBOOT_TOOLS_FIT_SUPPORT=y
 BR2_LINUX_KERNEL_DTS_SUPPORT=y
 # rk3568-nanopi5-rev02 with the eMMC as mmc0 and the SD card as mmc1
 BR2_LINUX_KERNEL_CUSTOM_DTS_PATH="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/dts/rk3568-nanopi-r5c.dts"

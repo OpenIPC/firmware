@@ -7,7 +7,8 @@
 #   0          u-boot-<soc>-emmc.bin (32 KiB of zeros, the Rockchip loader at
 #              32 KiB, u-boot.itb at 8 MiB)
 #   0xFC0000   U-Boot's environment
-#   16 MiB     uImage.<soc>: Image + DTB, which U-Boot bootm's
+#   16 MiB     fitImage.<soc>: a FIT of Image (gzip) and the DTB, which
+#              U-Boot bootm's
 #   48 MiB     rootfs.ext4.<soc>, root=/dev/mmcblk0p4
 # These two files are what U-Boot's recovery fetches and writes.
 #
@@ -36,16 +37,27 @@ BINARIES_DIR=$1
 BOARD_DIR=$(cd "$(dirname "$0")" && pwd)
 SOC=${OPENIPC_SOC_MODEL}
 
-# The arm64 multi-file uImage: Image compressed, an empty ramdisk, the DTB.
-"${BOARD_DIR}/../../../general/scripts/post-image-arm64-uimage.sh" "${BINARIES_DIR}"
-
-# The eMMC kernel partition is 32 MiB.
-size=$(stat -c%s "${BINARIES_DIR}/uImage")
-if [ "${size}" -gt $((32 * 1024 * 1024)) ]; then
-	echo "post-image: uImage is ${size} bytes, more than the 32 MiB kernel partition" >&2
+# The eMMC's kernel: a FIT of Image (gzip) and the board's DTB, loaded and
+# run at 0x02200000. Not the multi-file uImage of the other arm64 boards:
+# U-Boot's eMMC firmware check (common/openipc.c) takes a FIT, or a uImage
+# of type kernel, and a kernel uImage carries no device tree.
+dtbs=$(ls "${BINARIES_DIR}"/*.dtb)
+if [ "$(echo "${dtbs}" | wc -w)" != 1 ]; then
+	echo "post-image: want exactly one DTB in ${BINARIES_DIR}, have: ${dtbs}" >&2
 	exit 1
 fi
-cp -f "${BINARIES_DIR}/uImage" "${BINARIES_DIR}/uImage.${SOC}"
+gzip -9 -n -c "${BINARIES_DIR}/Image" > "${BINARIES_DIR}/Image.gz"
+"${HOST_DIR}/bin/mkimage" -f auto -A arm64 -O linux -T kernel -C gzip \
+	-a 0x02200000 -e 0x02200000 -n "OpenIPC ${SOC}" \
+	-d "${BINARIES_DIR}/Image.gz" -b "${dtbs}" "${BINARIES_DIR}/fitImage" >/dev/null
+
+# The eMMC kernel partition is 32 MiB.
+size=$(stat -c%s "${BINARIES_DIR}/fitImage")
+if [ "${size}" -gt $((32 * 1024 * 1024)) ]; then
+	echo "post-image: fitImage is ${size} bytes, more than the 32 MiB kernel partition" >&2
+	exit 1
+fi
+cp -f "${BINARIES_DIR}/fitImage" "${BINARIES_DIR}/fitImage.${SOC}"
 cp -f "${BINARIES_DIR}/rootfs.ext4" "${BINARIES_DIR}/rootfs.ext4.${SOC}"
 
 support/scripts/genimage.sh -c "${BOARD_DIR}/${SOC}-genimage.cfg"
