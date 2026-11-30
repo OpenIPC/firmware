@@ -70,6 +70,10 @@ start() {
 	rm -f "$CRASH/vigil.loop"
 	migrate
 	defaults
+	# vigil: its P2P networks run camex clients, which need /dev/net/tun;
+	# on a kernel that builds TUN as a module (hi3536dv100) nothing else
+	# loads it.
+	[ -c /dev/net/tun ] || modprobe tun >/dev/null 2>&1
 	(
 		trap '' HUP
 		exec sh "$0" supervise
