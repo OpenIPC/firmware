@@ -308,6 +308,34 @@ else
     bad "after stop: supervisor $(pgrep -f "$SB/S95vigil supervise"), starts $(starts)"
 fi
 
+# 10. The image ships no vigil.yaml: the first start has vigild write its
+#     defaults there (-f /dev/null -K 0 -w), root only, after any conversion;
+#     an existing one is left alone; one vigild cannot write is not left half.
+reset run
+rm -f "$SB/rom$CONF"
+migrate_start
+[ "$(tr '\n' ' ' < "$SB/wargs" 2>/dev/null)" = "-f /dev/null -K 0 -w $CONF " ] && [ -f "$CONF" ] && [ "$(mode "$CONF")" = 600 ] \
+    && ok "no vigil.yaml: vigild writes its defaults there, root only" || bad "defaults: $(cat "$SB/wargs" 2>&1); $(ls -l "$SB/etc")"
+grep -q "$CONF written with vigild's defaults" "$SB/log" 2>/dev/null && ok "...and the log says so" \
+    || bad "defaults log: $(cat "$SB/log" 2>/dev/null)"
+[ "$(args)" = "$BASE" ] && ok "...then vigild runs on it" || bad "after defaults: $(args)"
+rm -f "$SB/wargs"
+: > "$SB/log"
+migrate_start
+[ ! -e "$SB/wargs" ] && [ ! -s "$SB/log" ] && ok "a second start leaves it alone" || bad "second start: $(cat "$SB/log")"
+
+reset run
+echo "$mine" > "$JSON"
+migrate_start
+grep -qF "$mine" "$CONF" 2>/dev/null && [ -f "$JSON.migrated" ] && ! grep -q "written with vigild's defaults" "$SB/log" \
+    && ok "a vigil.json is converted first; the defaults are not written over it" || bad "json then defaults: $(cat "$CONF" 2>&1)"
+
+reset run
+touch "$SB/wfail"
+migrate_start
+[ ! -e "$CONF" ] && grep -q "$CONF not written" "$SB/log" 2>/dev/null && [ "$(starts)" -ge 1 ] \
+    && ok "a vigild that cannot write it: no file left, said, vigild runs on its defaults" || bad "defaults failed: $(ls "$SB/etc"); $(cat "$SB/log")"
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "All S95vigil checks passed."

@@ -6,7 +6,9 @@
 
 VIGIL_SITE_METHOD = git
 VIGIL_SITE = https://github.com/openipc/vigil
-VIGIL_VERSION = 82e39026c3e0cdd520409488c2db7c809c8805f8
+# vigil is in active development: the image builds its main branch as it is,
+# as the other OpenIPC packages that follow a branch do.
+VIGIL_VERSION = HEAD
 # LVGL, cJSON and CivetWeb are submodules (third_party/).
 VIGIL_GIT_SUBMODULES = YES
 VIGIL_LICENSE = GPL-3.0-or-later, MIT (LVGL, cJSON, CivetWeb)
@@ -43,14 +45,17 @@ VIGIL_DEPENDENCIES += libyaml
 # AES-256-GCM from libmbedcrypto under /etc/vigil.key (docs/security.md).
 VIGIL_DEPENDENCIES += mbedtls-openipc
 
-# files/vigil.yaml is what this vigild writes for its defaults with every
-# camera's segments kept (vigild -f /dev/null -K 0 -w -): the comments are
-# its own, so the file reads the same before and after its first save.
+# Camera sound: AAC (faad2, GPL-2.0-or-later) and Opus (libopus, BSD).
+VIGIL_DEPENDENCIES += faad2 opus
+
+# No /etc/vigil.yaml in the image: S95vigil has the vigild built here write
+# its defaults there at the first start (vigild -f /dev/null -K 0 -w), so the
+# file always matches the vigild of the image, whatever main was when it was
+# built.
 define VIGIL_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -D $(@D)/vigild $(TARGET_DIR)/usr/bin/vigild
 	$(INSTALL) -m 755 -D $(VIGIL_PKGDIR)/files/S95vigil $(TARGET_DIR)/etc/init.d/S95vigil
-	rm -f $(TARGET_DIR)/etc/vigil.json
-	$(INSTALL) -m 600 -D $(VIGIL_PKGDIR)/files/vigil.yaml $(TARGET_DIR)/etc/vigil.yaml
+	rm -f $(TARGET_DIR)/etc/vigil.json $(TARGET_DIR)/etc/vigil.yaml
 endef
 
 $(eval $(cmake-package))

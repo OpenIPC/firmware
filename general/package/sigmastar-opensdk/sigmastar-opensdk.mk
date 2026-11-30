@@ -5,7 +5,7 @@
 ################################################################################
 
 SIGMASTAR_OPENSDK_SITE = $(call github,openipc,opensigmastar,$(SIGMASTAR_OPENSDK_VERSION))
-SIGMASTAR_OPENSDK_VERSION = 20949c1185e45e1ac4b66927d81cd6d95bfb827f
+SIGMASTAR_OPENSDK_VERSION = 4a7cb4daf502b05d449b3d9cb93a34a0c202e570
 
 # The repository is GPL-3.0 and open_hdmi GPL-2.0; the relinked SDK modules
 # and the vendor sources built here keep SigmaStar's terms (each module's
