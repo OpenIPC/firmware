@@ -189,6 +189,12 @@ UNBUILT_BOARDS = {
     # Mainline kernel, no streamer yet, run only under qemu-bench. It joins
     # ALL_BOARDS once it streams and has run on a camera.
     "gm8126_lite": "no streamer, not run on a camera yet",
+    # NT9832x DVR/NVR dies (NA51068): the SDK's 4.9.118 kernel, no streamer
+    # and no media modules yet, run only under qemu-bench. Their toolchain,
+    # toolchain.novatek-nt9832x (headers 4.9), has to be published before
+    # they can build here.
+    "nt98321_lite": "no streamer, toolchain not published, not run on a board yet",
+    "nt98323_lite": "no streamer, toolchain not published, not run on a board yet",
 
     # Not firmware images at all: no BR2_OPENIPC_VARIANT, so nothing the repack
     # step or the manifest knows how to name.
@@ -326,6 +332,7 @@ WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 UNBUILT_FAMILIES = {
     ("br-ext-chip-grainmedia", "gm8126"),
     ("br-ext-chip-ti", "dm36x"),
+    ("br-ext-chip-novatek", "nt9832x"),
 }
 
 # Packages no board in ALL_BOARDS builds: enabled only by the defconfigs the
