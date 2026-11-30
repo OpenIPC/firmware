@@ -783,7 +783,8 @@ endef
 else ifeq ($(OPENIPC_SOC_FAMILY),hi3536dv100)
 HISILICON_OPENSDK_KMOD_DST = $(TARGET_DIR)/lib/modules/4.9.37/hisilicon
 HISILICON_OPENSDK_HI3536DV100_KO = osal wdt base sys vdec vfmw jpegd tde region \
-	vgs vpss vou hifb hdmi venc chnl jpege aio ai ao aenc adec acodec
+	vgs vpss vou hifb hdmi venc chnl jpege aio ai ao aenc adec acodec \
+	tlv_320aic31
 define HISILICON_OPENSDK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(HISILICON_OPENSDK_KMOD_DST)
 	for m in $(HISILICON_OPENSDK_HI3536DV100_KO); do \

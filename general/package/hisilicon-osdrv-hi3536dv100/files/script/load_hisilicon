@@ -45,9 +45,15 @@ insert_audio() {
   modprobe open_aenc
   modprobe open_adec
   modprobe open_acodec
+  # The NVR's audio input: the SoC's AI has no converter of its own, so
+  # boards that take sound in carry a TLV320AIC31 on I2C 0. Its driver
+  # refuses to load where there is none, which is not an error here; with
+  # it, /dev/tlv320aic31 tells vigil the recorder can talk to a camera.
+  modprobe open_tlv_320aic31 2>/dev/null || true
 }
 
 remove_audio() {
+  rmmod open_tlv_320aic31 2>/dev/null
   rmmod open_acodec
   rmmod open_adec
   rmmod open_aenc

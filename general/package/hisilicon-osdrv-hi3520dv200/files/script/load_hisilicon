@@ -152,9 +152,16 @@ insert_audio() {
 	insmod hi3520D_ao.ko
 	insmod hi3520D_aenc.ko
 	insmod hi3520D_adec.ko
+	# The NVR's audio input: the Hi3520D has no codec of its own, so boards
+	# that take sound in carry a TLV320AIC31 (on gpioi2c, loaded before
+	# this). Its driver refuses to load where there is none, which is not an
+	# error here; with it, /dev/tlv320aic31 tells vigil the recorder can
+	# talk to a camera.
+	insmod tlv_320aic31.ko 2>/dev/null || true
 }
 
 remove_audio() {
+	rmmod tlv_320aic31 2>/dev/null
 	rmmod hi3520D_adec
 	rmmod hi3520D_aenc
 	rmmod hi3520D_ao
