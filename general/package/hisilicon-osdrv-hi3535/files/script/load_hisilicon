@@ -20,12 +20,35 @@ if [ -z "$os_mem_size" ]; then
 fi
 os_mem_size=${os_mem_size:=64}
 
-mmz_start=$(printf "0x%x" $((mem_start + os_mem_size * 1024 * 1024)))
-mmz_size=$((mem_total - os_mem_size))M
+mmz_start=0
+mmz_size=0
 
 report_error() {
 	echo "******* Error: There's something wrong, please check! *****"
 	exit 1
+}
+
+# The media zone runs from the end of the kernel's memory to the end of DRAM.
+# osmem and totalmem come from the U-Boot environment and may be anything: a
+# zero, negative or non-numeric one, or an osmem at or above totalmem, would
+# give mmz.ko a zone of no size or one outside DRAM. Refuse it, saying why.
+check_mem() {
+	case "$mem_total" in
+	''|*[!0-9]*|0*)
+		echo "load_hisilicon: totalmem '${mem_total}' is not a size in MiB; not placing a media zone"
+		exit 1 ;;
+	esac
+	case "$os_mem_size" in
+	''|*[!0-9]*|0*)
+		echo "load_hisilicon: osmem '${os_mem_size}' is not a size in MiB; not placing a media zone"
+		exit 1 ;;
+	esac
+	if [ "$os_mem_size" -ge "$mem_total" ]; then
+		echo "load_hisilicon: osmem ${os_mem_size}M leaves nothing of totalmem ${mem_total}M for the MMZ"
+		exit 1
+	fi
+	mmz_start=$(printf "0x%x" $((mem_start + os_mem_size * 1024 * 1024)))
+	mmz_size=$((mem_total - os_mem_size))M
 }
 
 apply_crgctrl() {
@@ -74,12 +97,7 @@ remove_audio() {
 }
 
 insert_ko() {
-	# osmem at or above totalmem leaves no media memory: say so rather than
-	# hand mmz.ko a zone of zero or negative size
-	if [ "$os_mem_size" -ge "$mem_total" ]; then
-		echo "load_hisilicon: osmem ${os_mem_size}M leaves nothing of totalmem ${mem_total}M for the MMZ"
-		report_error
-	fi
+	check_mem
 	apply_crgctrl
 	apply_sysctl
 
