@@ -112,6 +112,12 @@ remove_audio() {
 }
 
 insert_ko() {
+	# osmem at or above totalmem leaves no media memory: say so rather than
+	# hand mmz.ko a zone of zero or negative size
+	if [ "$os_mem_size" -ge "$mem_total" ]; then
+		echo "load_hisilicon: osmem ${os_mem_size}M leaves nothing of totalmem ${mem_total}M for the MMZ"
+		report_error
+	fi
 	apply_crgctrl
 	apply_sysctl
 
