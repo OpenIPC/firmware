@@ -5,21 +5,22 @@
 # Hi3521A / Hi3520DV300 (one die): the SDK's load3521a, for the modules
 # hisilicon-opensdk builds (open_<mod>.ko, reached with modprobe).
 
-# SoC detect
+# DRAM starts at 0x80000000 on this die. Its size is not guessed: OpenIPC
+# U-Boot probes it and sets totalmem on every boot, and an assumed size larger
+# than the board's would put the media zone past the end of RAM.
 mem_start=0x80000000
-mem_total=$(fw_printenv -n totalmem | tr -d 'M')
-mem_total=${mem_total:=256}
+mem_total=$(fw_printenv -n totalmem 2>/dev/null | tr -d 'M')
 
-# Prefer kernel cmdline mem=NM -- the kernel/MMZ split U-Boot passes
-# (mem=${osmem}) -- but only when it is a strict subset of total RAM.
+# The kernel/MMZ split is the mem=NM U-Boot passes (mem=${osmem}), and only
+# when it is a strict subset of total RAM: with no such mem= the kernel owns
+# all of DRAM, and any zone would overlap it.
 os_mem_size=$(awk 'BEGIN{RS=" "} /^mem=[0-9]+M/{gsub(/^mem=|M.*$/,""); print; exit}' /proc/cmdline)
+case "$mem_total" in
+''|*[!0-9]*) mem_total=0 ;;
+esac
 if [ -n "$os_mem_size" ] && [ "$os_mem_size" -ge "$mem_total" ]; then
 	os_mem_size=""
 fi
-if [ -z "$os_mem_size" ]; then
-	os_mem_size=$(fw_printenv -n osmem | tr -d 'M')
-fi
-os_mem_size=${os_mem_size:=64}
 
 # Analog HD decoder on the VI ports: nvp6124 (the SDK's default), tp2823,
 # or none (an NVR board without one).
@@ -32,6 +33,31 @@ mmz_size=0
 report_error() {
 	echo "******* Error: There's something wrong, please check! *****"
 	exit 1
+}
+
+# Every load is checked: a module that fails is named, the rest still load
+# (they are independent past mmz and sys), and the script exits non-zero.
+failed=""
+load() {
+	modprobe "$@" || {
+		echo "load_hisilicon: $1 failed to load"
+		failed="$failed $1"
+	}
+}
+
+# The media zone, or nothing: a zone that would run past the end of DRAM or
+# into the kernel's memory is refused rather than handed to open_mmz.
+check_mem() {
+	if [ "$mem_total" -eq 0 ]; then
+		echo "load_hisilicon: totalmem is not set in the U-Boot environment;" \
+			"not placing a media zone without knowing the size of DRAM"
+		exit 1
+	fi
+	if [ -z "$os_mem_size" ] || [ "$os_mem_size" -eq 0 ]; then
+		echo "load_hisilicon: no mem= below totalmem (${mem_total}M) on the" \
+			"kernel command line; the kernel owns all of DRAM, no room for a media zone"
+		exit 1
+	fi
 }
 
 # pinmux_hi3521a_vicap.sh, pinmux_hi3521a_vga_hdmi_spi.sh, pinmux_hi3521a_i2s.sh
@@ -138,11 +164,11 @@ apply_sysctl() {
 }
 
 insert_audio() {
-	modprobe open_aio
-	modprobe open_ai
-	modprobe open_ao
-	modprobe open_aenc
-	modprobe open_adec
+	load open_aio
+	load open_ai
+	load open_ao
+	load open_aenc
+	load open_adec
 }
 
 remove_audio() {
@@ -156,15 +182,16 @@ remove_audio() {
 insert_ad() {
 	case $AD_TYPE in
 	nvp6124|6124)
-		modprobe open_nvp6124
+		load open_nvp6124
 		;;
 	tp2823|2823)
-		modprobe open_tp2823
+		load open_tp2823
 		;;
 	none)
 		;;
 	*)
 		echo "Unknown ad_type '$AD_TYPE' (nvp6124, tp2823, none)"
+		failed="$failed ad_type=$AD_TYPE"
 		;;
 	esac
 }
@@ -175,7 +202,10 @@ remove_ad() {
 }
 
 insert_ko() {
-	apply_pinmux
+	# The SDK's demo-board pads: I2C0 to the decoder, the four VI buses, VGA
+	# sync, HDMI, SPI and I2S. A board wired otherwise sets pinmux=none in the
+	# U-Boot environment and muxes its own pads (S30customizer).
+	[ "$(fw_printenv -n pinmux 2>/dev/null)" = none ] || apply_pinmux
 	apply_crgctrl
 	apply_sysctl
 
@@ -183,30 +213,30 @@ insert_ko() {
 	# DRAM; the boot logo U-Boot keeps in the top 8M is inside it, and is
 	# only overwritten once VO is given new buffers.
 	modprobe open_mmz mmz=anonymous,0,$mmz_start,$mmz_size anony=1 || report_error
-	modprobe open_hiuser
-	modprobe open_hi_media
-	modprobe open_base
-	modprobe open_sys || exit 1
-	modprobe open_vdec
-	modprobe open_vfmw
-	modprobe open_jpegd
-	modprobe open_tde
-	modprobe open_region
-	modprobe open_vgs
-	modprobe open_viu detect_err_frame=10
+	modprobe open_hiuser || report_error
+	modprobe open_hi_media || report_error
+	modprobe open_base || report_error
+	modprobe open_sys || report_error
+	load open_vdec
+	load open_vfmw
+	load open_jpegd
+	load open_tde
+	load open_region
+	load open_vgs
+	load open_viu detect_err_frame=10
 
-	modprobe open_vpss
-	modprobe open_vou
-	modprobe open_hifb video="hifb:vram0_size:8100,vram1_size:1620,vram2_size:128"
-	modprobe open_hdmi
+	load open_vpss
+	load open_vou
+	load open_hifb video="hifb:vram0_size:8100,vram1_size:1620,vram2_size:128"
+	load open_hdmi
 
-	modprobe open_rc
-	modprobe open_venc
-	modprobe open_chnl
-	modprobe open_h264e
-	modprobe open_jpege
-	modprobe open_vda
-	modprobe open_ive
+	load open_rc
+	load open_venc
+	load open_chnl
+	load open_h264e
+	load open_jpege
+	load open_vda
+	load open_ive
 
 	insert_ad
 	insert_audio
@@ -234,8 +264,11 @@ remove_ko() {
 	rmmod open_region
 	rmmod open_tde
 	rmmod open_jpegd
-	rmmod open_vfmw
+	# vdec before vfmw, as the SDK's load3521a does: vdec's decoder thread
+	# runs vfmw code, and with vfmw gone first it jumps into freed module
+	# text.
 	rmmod open_vdec
+	rmmod open_vfmw
 	rmmod open_sys
 	rmmod open_base
 	rmmod open_hi_media
@@ -280,13 +313,6 @@ for arg in $@; do
 done
 #######################parse arg end########################
 
-if [ $os_mem_size -ge $mem_total ]; then
-	echo "[err] os_mem[$os_mem_size], over total_mem[$mem_total]"
-	exit
-fi
-
-calc_mmz_info
-
 #######################Action###############################
 
 if [ $# -lt 1 ]; then
@@ -299,5 +325,11 @@ if [ $b_arg_remove -eq 1 ]; then
 fi
 
 if [ $b_arg_insmod -eq 1 ]; then
+	check_mem
+	calc_mmz_info
 	insert_ko
+	if [ -n "$failed" ]; then
+		echo "load_hisilicon: not loaded:$failed"
+		exit 1
+	fi
 fi
