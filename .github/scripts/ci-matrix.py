@@ -91,6 +91,7 @@ ALL_BOARDS = [
     "hi3520dv300_lite", "hi3521a_lite",
     # Hisilicon [misc]
     "hi3520dv200_lite", "hi3520dv200_neo", "hi3536cv100_lite", "hi3536dv100_lite",
+    "hi3536v100_lite",
     # Hisilicon [HI3521DV100]
     "hi3520dv400_lite", "hi3521dv100_lite",
     # Goke [GK710X]
@@ -1076,7 +1077,7 @@ def self_test():
         (["general/package/hisilicon-osdrv-hi3516ev200/files/script/load_hisilicon"],
          8, "osdrv narrows to its family"),
         (["general/package/hisilicon-opensdk/hisilicon-opensdk.mk"],
-         53, "opensdk spans HiSilicon and Goke"),
+         54, "opensdk spans HiSilicon and Goke"),
         (["general/package/goke-osdrv-gk7205v200/Config.in"], 7, "goke osdrv"),
         (["general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon"],
          1, "single-board osdrv"),
