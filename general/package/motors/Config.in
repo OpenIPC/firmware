@@ -4,3 +4,11 @@ config BR2_PACKAGE_MOTORS
 	  Various code to manage motor hardware
 
 	  https://openipc.org
+
+config BR2_PACKAGE_MOTORS_MX2208A
+	bool "mx2208a"
+	depends on BR2_PACKAGE_MOTORS
+	help
+	  mx2208a (xm-mx2208a in OpenIPC/motors): pan/tilt steppers and
+	  IR-cut behind an MX2208A clocked over three GPIOs, as on XM's
+	  GK7201V300 PTZ cameras. Installed as /usr/bin/mx2208a.

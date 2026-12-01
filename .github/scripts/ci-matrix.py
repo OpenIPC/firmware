@@ -104,7 +104,7 @@ ALL_BOARDS = [
     # Goke [GK7205V500]
     # gk7205v510 is firmware-identical to gk7205v500 --- built once and served
     # via gk7205v500's BR2_OPENIPC_SOC_ALIASES (manifest @alias).
-    "gk7201v200_lite", "gk7205v500_lite",
+    "gk7201v200_lite", "gk7201v300_lite", "gk7205v500_lite",
     # Goke [GK7206V100]
     # gk7206v10/v10b/v11/v11at/v12a are firmware-identical to gk7206v11a ---
     # served via gk7206v100's BR2_OPENIPC_SOC_ALIASES (manifest @alias).
@@ -1078,7 +1078,7 @@ def self_test():
         (["general/package/hisilicon-osdrv-hi3516ev200/files/script/load_hisilicon"],
          8, "osdrv narrows to its family"),
         (["general/package/hisilicon-opensdk/hisilicon-opensdk.mk"],
-         56, "opensdk spans HiSilicon and Goke"),
+         57, "opensdk spans HiSilicon and Goke"),
         (["general/package/goke-osdrv-gk7205v200/Config.in"], 7, "goke osdrv"),
         (["general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon"],
          1, "single-board osdrv"),
@@ -1091,7 +1091,7 @@ def self_test():
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
          25, "reached via Config.in select"),
         # Shared packages narrow too, just barely.
-        (["general/package/majestic/majestic.mk"], 115, "majestic is nearly everywhere"),
+        (["general/package/majestic/majestic.mk"], 116, "majestic is nearly everywhere"),
         # Board configs and kernel configs.
         (["br-ext-chip-goke/configs/gk7205v200_lite_defconfig"], 1, "one defconfig"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/hi3516ev300.generic.config"],
@@ -1196,7 +1196,7 @@ def self_test():
         (["LICENSES/vendor.txt"], full, "LICENSES/ is not the licence file"),
         (["READMEgenerator.c"], full, "README prefix is not a readme"),
         (["general/package/majestic/README.md"],
-         115, "markdown inside a package is that package"),
+         116, "markdown inside a package is that package"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/NOTES.md"],
          8, "markdown inside a board dir is that family"),
         (["general/scripts/pr_compliance_checklist.yaml"],

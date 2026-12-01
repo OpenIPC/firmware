@@ -16,11 +16,22 @@ MOTORS_LICENSE_FILES = LICENSE
 # race majestic-af's single-owner rework removed, and nothing on the image
 # calls xm-uart any more.
 
+# xm-mx2208a only serves XM's MX2208A PTZ boards; the rest leave it out.
+ifeq ($(BR2_PACKAGE_MOTORS_MX2208A),y)
+define MOTORS_BUILD_MX2208A
+	(cd $(@D)/xm-mx2208a; $(TARGET_CC) -Os -s main.c -o mx2208a)
+endef
+define MOTORS_INSTALL_MX2208A
+	$(INSTALL) -m 0755 -D $(@D)/xm-mx2208a/mx2208a $(TARGET_DIR)/usr/bin/mx2208a
+endef
+endif
+
 define MOTORS_BUILD_CMDS
 	(cd $(@D)/camhi-motor; $(TARGET_CC) -Os -s main.c -o camhi-motor)
 	(cd $(@D)/i2c-motor; $(TARGET_CC) -Os -s main.c -o i2c-motor)
 	(cd $(@D)/xm-kmotor; $(TARGET_CC) -Os -s main.c -o xm-kmotor)
 	(cd $(@D)/ingenic-motor; $(TARGET_CC) -Os -s main.c -o ingenic-motor)
+	$(MOTORS_BUILD_MX2208A)
 endef
 
 define MOTORS_INSTALL_TARGET_CMDS
@@ -28,6 +39,7 @@ define MOTORS_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0755 -D $(@D)/i2c-motor/i2c-motor $(TARGET_DIR)/usr/bin/i2c-motor
 	$(INSTALL) -m 0755 -D $(@D)/xm-kmotor/xm-kmotor $(TARGET_DIR)/usr/bin/xm-kmotor
 	$(INSTALL) -m 0755 -D $(@D)/ingenic-motor/ingenic-motor $(TARGET_DIR)/usr/bin/ingenic-motor
+	$(MOTORS_INSTALL_MX2208A)
 endef
 
 $(eval $(generic-package))

@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 6b325b8a4f0c91b768123eede3e0b43e02f0d7df
+HISILICON_OPENSDK_VERSION = 9a97dac01989b6fa328c7555a6233027aa672602
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
@@ -97,9 +97,10 @@ endif
 
 # XMedia (gk7205v500 family): the SDK ships two prebuilt module sets that are
 # not interchangeable. GK7201V200 is a V200-class die (chip id 0x72010200);
-# the V500 set gets it as far as the ISP and no further (#2464).
+# the V500 set gets it as far as the ISP and no further (#2464). GK7201V300
+# (0x72010300) is the same die under another version code.
 ifeq ($(OPENIPC_SOC_FAMILY),gk7205v500)
-ifeq ($(OPENIPC_SOC_MODEL),gk7201v200)
+ifneq ($(filter gk7201v200 gk7201v300,$(OPENIPC_SOC_MODEL)),)
 HISILICON_OPENSDK_MODULE_MAKE_OPTS += XM_SET=V200
 else
 HISILICON_OPENSDK_MODULE_MAKE_OPTS += XM_SET=V500
@@ -379,6 +380,13 @@ endif
 # already ships the split package with room to spare (~13 KB compressed).
 ifeq ($(OPENIPC_SOC_MODEL),gk7201v200)
 HISILICON_OPENSDK_SENSORS += superpix_sp2308/libsns_sp2308
+endif
+
+# GK7201V300 (XM72010300) robot cameras (IPC_GK7201V300_G2-WR-V) carry a
+# JX-H63P on I2C0 at 0x80, one MIPI lane, 1280x720 from 27 MHz -- the mode
+# soi_h63 drives.
+ifeq ($(OPENIPC_SOC_MODEL),gk7201v300)
+HISILICON_OPENSDK_SENSORS += soi_h63/libsns_h63
 endif
 
 # hi3516cv6xx_lite is an 8 MB NOR part with a 5120 KB squashfs slot, and master
@@ -689,10 +697,10 @@ HISILICON_OPENSDK_XM_MODS = acodec adec aenc ai aio ao base chnl h264e h265e \
 	isp isp_sensor_i2c isp_sensor_spi ive jpege mipi_rx osal rc rgn sys \
 	sysconfig vedu venc vgs vi vpss wdt
 # Every V500-set die (GK7205V500/V510/V530, GK7202V330) has the NPU, which
-# GK7201V200 lacks. Its driver (open_npu) and libxmedia_npu.so are built from
+# GK7201V200/V300 lack. Its driver (open_npu) and libxmedia_npu.so are built from
 # source; ultimate images get the library, beside the SDK's libxmedia_cl.so
 # and libxmedia_ai.so that goke-osdrv-gk7205v500 installs.
-ifneq ($(OPENIPC_SOC_MODEL),gk7201v200)
+ifeq ($(filter gk7201v200 gk7201v300,$(OPENIPC_SOC_MODEL)),)
 HISILICON_OPENSDK_XM_MODS += npu
 ifeq ($(OPENIPC_VARIANT),ultimate)
 define HISILICON_OPENSDK_INSTALL_NPU_LIB
