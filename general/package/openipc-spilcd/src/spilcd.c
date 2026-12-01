@@ -6,8 +6,8 @@
  * The panel is configured by the vendor's own JSON: the LcdParams object
  * of LIBXMDVR.json, or the per-unit override the factory writes to
  * /mnt/mtd/Log/lcd_cfg.json. Copy that file to /etc/lcd_cfg.json and the
- * unit's own panel comes up, whichever controller it has. The tables seen
- * on cameras so far are in /usr/share/spilcd/panels/:
+ * unit's own panel comes up, whichever controller it has. A device that
+ * knows its panel installs the table as /etc/lcd_cfg.json itself:
  *
  *   "LcdParams": {
  *     "param": { "bPowerUsePwm": 1, "width": 240, "height": 320,
@@ -38,6 +38,7 @@
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -59,6 +60,8 @@
 
 #define MAX_CMDS 256
 #define MAX_PARAMS 64
+#define MAX_DELAY_MS 5000	/* the vendor tables wait 120 ms at most */
+#define MAX_DIM 2048		/* the panels are 240x320; a 16-bit address */
 
 struct lcd_cmd {
 	int cmd;		/* 0xFFFF: delay */
@@ -233,6 +236,10 @@ static int param_key(struct jp *j, const char *key, void *ctx)
 		if (strcmp(key, keys[i].name) == 0) {
 			if (num(j, &v))
 				return -1;
+			if (v < INT_MIN || v > INT_MAX) {
+				j->err = j->s;
+				return -1;
+			}
 			*(int *)((char *)c + keys[i].off) = (int)v;
 			return 0;
 		}
@@ -264,9 +271,19 @@ static int cmd_list(struct jp *j, struct lcd_cfg *c)
 		memset(k, 0, sizeof(*k));
 		if (expect(j, '[') || num(j, &v))
 			return -1;
+		/* a command byte, or 0xFFFF for a delay */
+		if ((v < 0 || v > 0xFF) && v != 0xFFFF) {
+			j->err = j->s;
+			return -1;
+		}
 		k->cmd = (int)v;
 		if (expect(j, ',') || num(j, &v))
 			return -1;
+		/* parameter bytes, or the delay in ms */
+		if (v < 0 || v > (k->cmd == 0xFFFF ? MAX_DELAY_MS : MAX_PARAMS)) {
+			j->err = j->s;
+			return -1;
+		}
 		k->count = (int)v;
 		if (expect(j, ',') || expect(j, '['))
 			return -1;
@@ -278,6 +295,10 @@ static int cmd_list(struct jp *j, struct lcd_cfg *c)
 			}
 			if (num(j, &v))
 				return -1;
+			if (v < 0 || v > 0xFF) {
+				j->err = j->s;
+				return -1;
+			}
 			if (n < MAX_PARAMS)
 				k->p[n++] = (unsigned char)v;
 			ws(j);
@@ -377,7 +398,10 @@ static int load_config(const char *path, struct lcd_cfg *c)
 	c->cs = c->rst = c->rs = c->te = -1;
 	j.s = xmfv_decode(buf, st.st_size);
 	r = object(&j, find_lcd, c);
-	if (r || !c->width || !c->height || c->rs < 0 || c->rst < 0) {
+	/* the window is addressed with 16-bit start and end columns/rows */
+	if (r || c->width < 1 || c->width > MAX_DIM || c->height < 1 ||
+	    c->height > MAX_DIM || c->offx < 0 || c->offx > MAX_DIM ||
+	    c->offy < 0 || c->offy > MAX_DIM || c->rs < 0 || c->rst < 0) {
 		fprintf(stderr, "spilcd: %s: no usable LcdParams%s%.20s\n", path,
 			j.err ? " near: " : "", j.err ? j.err : "");
 		free(buf);
@@ -422,15 +446,18 @@ static int pwm_set(int ch, int high)
 {
 	unsigned long b = PWM_BASE(ch);
 
-	/* PWM clock on, as LibXmDvr_PWM_init does */
-	if (reg_rmw(CRG_PWM, 0x3c0, 0x80))
+	/* PWM clock on, as LibXmDvr_PWM_init does; then stop, period, high
+	 * count, pulse count, keep running not inverted, start. The first
+	 * failed access ends it. */
+	if (reg_rmw(CRG_PWM, 0x3c0, 0x80) ||
+	    reg_rmw(b + 0xc, 0x1, 0) ||
+	    reg_rmw(b + 0x0, ~0U, PWM_PERIOD) ||
+	    reg_rmw(b + 0x4, ~0U, high) ||
+	    reg_rmw(b + 0x8, ~0U, 10) ||
+	    reg_rmw(b + 0xc, 0x7, 0x4) ||
+	    reg_rmw(b + 0xc, 0x1, 0x1))
 		return -1;
-	reg_rmw(b + 0xc, 0x1, 0);		/* stop */
-	reg_rmw(b + 0x0, ~0U, PWM_PERIOD);
-	reg_rmw(b + 0x4, ~0U, high);
-	reg_rmw(b + 0x8, ~0U, 10);
-	reg_rmw(b + 0xc, 0x7, 0x4);		/* keep running, not inverted */
-	return reg_rmw(b + 0xc, 0x1, 0x1);	/* start */
+	return 0;
 }
 
 /* --------------------------------------------------------------- gpio */
@@ -479,10 +506,13 @@ static int gpio_fd(int gpio, int flags)
 	return open(path, flags);
 }
 
-static void gpio_put(int fd, int v)
+static int gpio_put(int fd, int v)
 {
-	if (pwrite(fd, v ? "1" : "0", 1, 0) < 0)
+	if (pwrite(fd, v ? "1" : "0", 1, 0) != 1) {
 		perror("spilcd: gpio");
+		return -1;
+	}
+	return 0;
 }
 
 /* ---------------------------------------------------------------- lcd */
@@ -495,7 +525,10 @@ struct lcd {
 
 static void msleep(int ms)
 {
-	usleep(ms * 1000);
+	struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+
+	while (nanosleep(&ts, &ts) && errno == EINTR)
+		;
 }
 
 static int spi_bits(struct lcd *l, uint8_t bits)
@@ -523,11 +556,9 @@ static int spi_write(struct lcd *l, const void *buf, size_t len)
 
 static int lcd_cmd(struct lcd *l, uint8_t cmd, const uint8_t *p, int n)
 {
-	gpio_put(l->dc, 0);
-	if (spi_write(l, &cmd, 1))
+	if (gpio_put(l->dc, 0) || spi_write(l, &cmd, 1) || gpio_put(l->dc, 1))
 		return -1;
-	gpio_put(l->dc, 1);
-	return n ? spi_write(l, p, n) : 0;
+	return n > 0 ? spi_write(l, p, n) : 0;
 }
 
 static int lcd_open(struct lcd *l, const char *cfg_path)
@@ -592,7 +623,7 @@ static int backlight(struct lcd_cfg *c, int level)
 			high = level == 0 ? 0 : 30 * level;
 		return pwm_set(ch, high);
 	} else {
-		int g = xm_gpio(c->power), fd;
+		int g = xm_gpio(c->power), fd, r;
 
 		if (gpio_setup(g, "out"))
 			return -1;
@@ -600,15 +631,15 @@ static int backlight(struct lcd_cfg *c, int level)
 		if (fd < 0)
 			return -1;
 		/* negative: the light is on when the pin is low */
-		gpio_put(fd, (level > 0) ^ (c->power < 0));
+		r = gpio_put(fd, (level > 0) ^ (c->power < 0));
 		close(fd);
-		return 0;
+		return r;
 	}
 }
 
 static int lcd_init(struct lcd *l)
 {
-	int i, rst, fd;
+	int i, rst, fd, r;
 
 	rst = xm_gpio(l->cfg.rst);
 	if (gpio_setup(rst, "out"))
@@ -616,13 +647,17 @@ static int lcd_init(struct lcd *l)
 	fd = gpio_fd(rst, O_WRONLY);
 	if (fd < 0)
 		return -1;
-	gpio_put(fd, 1);
+	r = gpio_put(fd, 1);
 	msleep(200);
-	gpio_put(fd, 0);
+	if (!r)
+		r = gpio_put(fd, 0);
 	msleep(800);
-	gpio_put(fd, 1);
+	if (!r)
+		r = gpio_put(fd, 1);
 	msleep(800);
 	close(fd);
+	if (r)
+		return -1;
 
 	for (i = 0; i < l->cfg.ncmds; i++) {
 		struct lcd_cmd *k = &l->cfg.cmds[i];
@@ -709,8 +744,7 @@ static void usage(void)
 		"  off              backlight off, panel to sleep\n"
 		"  info             print the panel configuration\n"
 		"config: %s, the LcdParams of the vendor's LIBXMDVR.json or of\n"
-		"its per-unit override /mnt/mtd/Log/lcd_cfg.json; known panels\n"
-		"are in /usr/share/spilcd/panels/\n",
+		"its per-unit override /mnt/mtd/Log/lcd_cfg.json\n",
 		DEFAULT_CONFIG);
 }
 
@@ -770,10 +804,22 @@ int main(int argc, char **argv)
 		return lcd_init(&l) ? 1 : 0;
 
 	if (strcmp(cmd, "off") == 0) {
-		backlight(&l.cfg, 0);
-		lcd_cmd(&l, 0x28, NULL, 0);	/* display off */
-		lcd_cmd(&l, 0x10, NULL, 0);	/* sleep in */
-		return 0;
+		/* all three are tried; any failure fails the command */
+		int r = 0;
+
+		if (backlight(&l.cfg, 0)) {
+			fprintf(stderr, "spilcd: backlight off failed\n");
+			r = 1;
+		}
+		if (lcd_cmd(&l, 0x28, NULL, 0)) {	/* display off */
+			fprintf(stderr, "spilcd: display off failed\n");
+			r = 1;
+		}
+		if (lcd_cmd(&l, 0x10, NULL, 0)) {	/* sleep in */
+			fprintf(stderr, "spilcd: sleep in failed\n");
+			r = 1;
+		}
+		return r;
 	}
 
 	npx = (size_t)l.cfg.width * l.cfg.height;

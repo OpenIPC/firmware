@@ -1,6 +1,8 @@
 config BR2_PACKAGE_OPENIPC_SPILCD
 	bool "openipc-spilcd"
-	depends on BR2_arm
+	# the backlight is driven through this family's CRG and PWM
+	# registers at fixed addresses
+	depends on BR2_OPENIPC_SOC_FAMILY = "gk7205v500"
 	help
 	  spilcd drives a small SPI TFT the way XMedia (gk7205v500 family)
 	  vendor firmware does, from the vendor's own panel description:
@@ -13,7 +15,8 @@ config BR2_PACKAGE_OPENIPC_SPILCD
 	  Pin muxing is left to the board (/usr/share/openipc/muxes.sh).
 
 	  S71spilcd brings the panel up at boot when /etc/lcd_cfg.json
-	  exists and does nothing otherwise. Panel tables seen on cameras
-	  are installed under /usr/share/spilcd/panels/.
+	  exists and does nothing otherwise. The table carries the board's
+	  pins next to the panel's init sequence, so it belongs to the
+	  device (an OpenIPC/builder overlay), not to this package.
 
 	  spilcd init | fill RRGGBB | show FILE|- | backlight 0-100 | off | info

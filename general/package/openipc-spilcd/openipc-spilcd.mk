@@ -18,9 +18,6 @@ define OPENIPC_SPILCD_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/spilcd $(TARGET_DIR)/usr/bin/spilcd
 	$(INSTALL) -D -m 0755 $(OPENIPC_SPILCD_PKGDIR)/files/S71spilcd \
 		$(TARGET_DIR)/etc/init.d/S71spilcd
-	$(INSTALL) -d $(TARGET_DIR)/usr/share/spilcd/panels
-	$(INSTALL) -m 0644 -t $(TARGET_DIR)/usr/share/spilcd/panels \
-		$(OPENIPC_SPILCD_PKGDIR)/files/panels/*.json
 endef
 
 $(eval $(generic-package))
