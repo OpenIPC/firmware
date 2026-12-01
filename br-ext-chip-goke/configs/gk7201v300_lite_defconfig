@@ -77,8 +77,8 @@ BR2_PACKAGE_VTUND_OPENIPC=y
 # selected by its OpenIPC/builder device.
 BR2_PACKAGE_ATBM603X_COMB_OPENIPC=y
 
-# SPI TFT support for the boards that have one (the XM G2-WR-V robot); inert
-# without /etc/lcd_cfg.json
+# SPI TFT: the XM G2-WR-V robot's panel, linked as /etc/lcd_cfg.json
 BR2_PACKAGE_OPENIPC_SPILCD=y
+BR2_PACKAGE_OPENIPC_SPILCD_PANEL="gk7201v300-g2-wr-v-nv3030b"
 BR2_PACKAGE_YAML_CLI=y
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"

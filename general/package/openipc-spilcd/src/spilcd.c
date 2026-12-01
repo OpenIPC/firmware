@@ -6,8 +6,9 @@
  * The panel is configured by the vendor's own JSON: the LcdParams object
  * of LIBXMDVR.json, or the per-unit override the factory writes to
  * /mnt/mtd/Log/lcd_cfg.json. Copy that file to /etc/lcd_cfg.json and the
- * unit's own panel comes up, whichever controller it has. A device that
- * knows its panel installs the table as /etc/lcd_cfg.json itself:
+ * unit's own panel comes up, whichever controller it has. The package
+ * ships the tables known to work in /usr/share/spilcd/panels/, and links
+ * the board's one (BR2_PACKAGE_OPENIPC_SPILCD_PANEL) as /etc/lcd_cfg.json:
  *
  *   "LcdParams": {
  *     "param": { "bPowerUsePwm": 1, "width": 240, "height": 320,
@@ -744,7 +745,8 @@ static void usage(void)
 		"  off              backlight off, panel to sleep\n"
 		"  info             print the panel configuration\n"
 		"config: %s, the LcdParams of the vendor's LIBXMDVR.json or of\n"
-		"its per-unit override /mnt/mtd/Log/lcd_cfg.json\n",
+		"its per-unit override /mnt/mtd/Log/lcd_cfg.json; known panels\n"
+		"are in /usr/share/spilcd/panels/\n",
 		DEFAULT_CONFIG);
 }
 
