@@ -73,21 +73,28 @@
 /* FH885xV200: a pad keeps the function it booted with when its GPIO is
  * claimed, and the motor pads of the Tuya F1602-D2 boot in functions 2 and 7
  * (OpenIPC/majestic#412). The kernel's pin table names each GPIO as a device
- * with one mux of the same name, its own pad, so that switches it. */
-static void mux_gpio(int gpio)
+ * with one mux of the same name, its own pad, so that switches it. Every GPIO
+ * 0-63 has that entry on all six FH885xV2x0 parts, so a failure means a pin
+ * this module cannot drive, and the load is refused rather than stepping a
+ * coil that never moves. */
+static int mux_gpio(int gpio)
 {
 	char name[16];
 	int ret;
 
 	snprintf(name, sizeof(name), "GPIO%d", gpio);
 	ret = fh_pinctrl_smux(name, name, 0, 0);
-	if (ret)
-		pr_warn("gpiostep: gpio %d: no pad switched to it (%d)\n", gpio,
-			ret);
+	if (ret) {
+		pr_err("gpiostep: gpio %d: its pad cannot be switched to it (%d)\n",
+		       gpio, ret);
+		return -EINVAL;
+	}
+	return 0;
 }
 #else
-static inline void mux_gpio(int gpio)
+static inline int mux_gpio(int gpio)
 {
+	return 0;
 }
 #endif
 
@@ -424,7 +431,12 @@ static int request_coil(const int pins[4], const char *label)
 				gpio_free(pins[i]);
 			return ret;
 		}
-		mux_gpio(pins[i]);
+		ret = mux_gpio(pins[i]);
+		if (ret) {
+			while (i >= 0)
+				gpio_free(pins[i--]);
+			return ret;
+		}
 		gpio_direction_output(pins[i], 0);
 	}
 	return 0;
@@ -475,7 +487,11 @@ static int request_sr(void)
 			i++;
 			goto fail;
 		}
-		mux_gpio(sr_gpios[i]);
+		ret = mux_gpio(sr_gpios[i]);
+		if (ret) {
+			i++;
+			goto fail;
+		}
 		ret = gpio_direction_output(sr_gpios[i], 0);
 		if (ret) {
 			pr_err("gpiostep: 74HC595 gpio %d cannot drive an output (%d)\n",
