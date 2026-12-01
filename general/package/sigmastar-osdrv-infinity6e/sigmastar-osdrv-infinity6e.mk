@@ -23,6 +23,18 @@ define SIGMASTAR_OSDRV_INFINITY6E_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(SIGMASTAR_OSDRV_INFINITY6E_PKGDIR)/files/script/*
 endef
 
+# The IPU (NPU) runs a firmware of its own, which mi_ipu.ko boots when majestic
+# opens the device: SGS_IPU_SDK v1.2.2's, the toolchain the sgsnpu-models
+# for this family are compiled with. Only an image that carries those models
+# has a use for it, and load_sigmastar loads mi_ipu.ko only beside it.
+ifeq ($(BR2_PACKAGE_SGSNPU_MODELS),y)
+define SIGMASTAR_OSDRV_INFINITY6E_INSTALL_IPU
+	$(INSTALL) -m 644 -D $(SIGMASTAR_OSDRV_INFINITY6E_PKGDIR)/files/ipu/ipu_firmware.bin \
+		$(TARGET_DIR)/etc/firmware/ipu_firmware.bin
+endef
+SIGMASTAR_OSDRV_INFINITY6E_POST_INSTALL_TARGET_HOOKS += SIGMASTAR_OSDRV_INFINITY6E_INSTALL_IPU
+endif
+
 define SIGMASTAR_OSDRV_INFINITY6E_LIBRARIES
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(SIGMASTAR_OSDRV_INFINITY6E_PKGDIR)/files/lib/*
