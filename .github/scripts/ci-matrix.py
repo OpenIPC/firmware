@@ -190,7 +190,7 @@ UNBUILT_BOARDS = {
     # ALL_BOARDS once it streams and has run on a camera.
     "gm8126_lite": "no streamer, not run on a camera yet",
     # NT9832x DVR/NVR dies (NA51068): the SDK's 4.9.118 kernel, no streamer
-    # and no media modules yet, run only under qemu-bench. Their toolchain,
+    # (the SDK's media modules only), run only under qemu-bench. Their toolchain,
     # toolchain.novatek-nt9832x (headers 4.9), has to be published before
     # they can build here.
     "nt98321_lite": "no streamer, toolchain not published, not run on a board yet",
