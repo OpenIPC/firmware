@@ -478,4 +478,13 @@ if [ "$1" = "atbm603x-xm530" ]; then
 	exit $?
 fi
 
+# Fullhan FH8852V200: nothing else loads the dwc2 USB host on this SoC. The
+# false overcurrent its VBUS sense causes is handled in the kernel
+# (CONFIG_USB_DWC2_VBVALIDOVEN).
+if [ "$1" = "rtl8733bu-fh8852v200" ]; then
+	modprobe dwc2
+	modprobe 8733bu
+	exit 0
+fi
+
 exit 1
