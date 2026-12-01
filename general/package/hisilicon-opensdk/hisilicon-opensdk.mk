@@ -382,6 +382,13 @@ ifeq ($(OPENIPC_SOC_MODEL),gk7201v200)
 HISILICON_OPENSDK_SENSORS += superpix_sp2308/libsns_sp2308
 endif
 
+# GK7201V300 (XM72010300) robot cameras (IPC_GK7201V300_G2-WR-V) carry a
+# JX-H63P on I2C0 at 0x80, one MIPI lane, 1280x720 from 27 MHz -- the mode
+# soi_h63 drives.
+ifeq ($(OPENIPC_SOC_MODEL),gk7201v300)
+HISILICON_OPENSDK_SENSORS += soi_h63/libsns_h63
+endif
+
 # hi3516cv6xx_lite is an 8 MB NOR part with a 5120 KB squashfs slot, and master
 # already fills 5119.32 KB of it (CI run 39116182919: "0KB left"). The IMX335
 # module is ~20 KB compressed and does not fit; 5 MP also needs osmem=64M, which
