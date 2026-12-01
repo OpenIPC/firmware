@@ -28,6 +28,14 @@ on:
 permissions:
   contents: read
 
+# One run per PR: a new commit cancels the run it supersedes, and pr-merged.yml
+# joins this group to cancel what is left once the PR merges. Every other event
+# gets a group of its own, so a push, schedule or dispatch is never cancelled --
+# and a shared group would let a third run cancel a pending second.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Same guard the jobs in shell-tests.yml and build.yml carry. A clone pushed
   # to a new repository inherits this file, and on a private mirror every master
