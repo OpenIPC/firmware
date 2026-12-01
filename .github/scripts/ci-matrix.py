@@ -136,7 +136,7 @@ ALL_BOARDS = [
     # Grainmedia
     "gm8135_lite", "gm8136_lite",
     # Novatek
-    "nt98562_lite", "nt98566_lite",
+    "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
     # Rockchip
     "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1126_lite",
     # Xiongmai
@@ -189,12 +189,6 @@ UNBUILT_BOARDS = {
     # Mainline kernel, no streamer yet, run only under qemu-bench. It joins
     # ALL_BOARDS once it streams and has run on a camera.
     "gm8126_lite": "no streamer, not run on a camera yet",
-    # NT9832x DVR/NVR dies (NA51068): the SDK's 4.9.118 kernel, no streamer
-    # (the SDK's media modules only), run only under qemu-bench. Their toolchain,
-    # toolchain.novatek-nt9832x (headers 4.9), has to be published before
-    # they can build here.
-    "nt98321_lite": "no streamer, toolchain not published, not run on a board yet",
-    "nt98323_lite": "no streamer, toolchain not published, not run on a board yet",
 
     # Not firmware images at all: no BR2_OPENIPC_VARIANT, so nothing the repack
     # step or the manifest knows how to name.
@@ -332,7 +326,6 @@ WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 UNBUILT_FAMILIES = {
     ("br-ext-chip-grainmedia", "gm8126"),
     ("br-ext-chip-ti", "dm36x"),
-    ("br-ext-chip-novatek", "nt9832x"),
 }
 
 # Packages no board in ALL_BOARDS builds: enabled only by the defconfigs the
@@ -387,8 +380,7 @@ NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
     "faceter-detector", "fdk-aac-openipc", "ffmpeg-openipc", "gdbserver-lite",
-    "go2rtc", "grainmedia-osdrv-gm8126", "herald",
-    "novatek-osdrv-nt9832x", "hisi-gpio", "i2c-telemetry",
+    "go2rtc", "grainmedia-osdrv-gm8126", "herald", "hisi-gpio", "i2c-telemetry",
     "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
