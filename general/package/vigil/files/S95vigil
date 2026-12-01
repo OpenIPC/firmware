@@ -144,7 +144,9 @@ supervising() {
 	pid=$(cat "$SUPERVISOR" 2>/dev/null)
 	[ -n "$pid" ] || return 1
 	# This script, run as `supervise`: its last two arguments.
-	set -- $(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+	# Braced: a pidfile left by a supervisor that was killed names no
+	# process, and the failed `<` would print past a plain 2>/dev/null.
+	set -- $({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2>/dev/null)
 	[ $# -ge 2 ] || return 1
 	eval "script=\${$(($# - 1))} last=\${$#}"
 	[ "$last" = supervise ] && [ "${script##*/}" = "${0##*/}" ]
@@ -154,13 +156,12 @@ supervising() {
 # armed, feeding it (on fd 9, opened by the caller) every second. Closed
 # without the magic close: it counts on into the start of vigild, which
 # takes it over. `sleep` is not given fd 9, so a wait killed by a stop
-# lets the device go at once.
+# lets the device go at once. $fed counts the seconds done.
 wdog_feed() {
-	i=0
-	while [ "$i" -lt "$1" ]; do
+	while [ "$fed" -lt "$1" ]; do
 		printf . >&9 || return 1
 		sleep 1 9>&-
-		i=$((i + 1))
+		fed=$((fed + 1))
 	done
 }
 wdog_wait() {
@@ -168,22 +169,30 @@ wdog_wait() {
 		# Not `exec 9>`: a redirection a special builtin cannot satisfy
 		# ends the shell. Without the mark, a plain wait: opening the
 		# device would arm a dog nobody asked for.
-		wdog_feed "$1" 9>"$WDOG" 2>/dev/null || sleep "$1"
+		fed=0
+		wdog_feed "$1" 9>"$WDOG" 2>/dev/null && return 0
+		# It could not be opened, or a feed failed (and the close left it
+		# counting): the rest of the wait is unfed, and may outlast the
+		# timeout, so disarm it rather than let it reset the board.
+		wdog_release "feeding failed"
+		sleep $(($1 - fed))
 	else
 		sleep "$1"
 	fi
 }
 
-# vigil: disarm the watchdog vigild left armed: open it, 'V', close.
+# vigil: disarm the watchdog vigild left armed: open it, 'V', close. One
+# that cannot be disarmed keeps its mark and fails: it is still counting,
+# and a stop must not report it gone.
 wdog_release() {
 	[ -f "$WDOG_MARK" ] || return 0
 	if [ -c "$WDOG" ] && (exec 9>"$WDOG" && printf V >&9) 2>/dev/null; then
 		logger -t vigil "$1: the watchdog vigild left armed is disarmed" 2>/dev/null
-	else
-		logger -t vigil "$1: the watchdog vigild left armed cannot be opened to disarm it" 2>/dev/null
+		rm -f "$WDOG_MARK"
+		return 0
 	fi
-	rm -f "$WDOG_MARK"
-	return 0
+	logger -t vigil "$1: the watchdog vigild left armed cannot be disarmed; it is still counting" 2>/dev/null
+	return 1
 }
 
 # The signals a fault ends vigild with: SIGILL, SIGABRT, SIGBUS (7, and 10
@@ -279,7 +288,9 @@ supervise() {
 	while :; do
 		# An upgrade has the board: it reboots it when done. Asked
 		# before every start, the first and each one after a wait.
-		[ -f "$UPGRADE_LOCK" ] && break
+		# vigil: a watchdog the last vigild left armed is disarmed first,
+		# or it resets the board in the middle of the upgrade's flash.
+		[ -f "$UPGRADE_LOCK" ] && { wdog_release "upgrade"; break; }
 		# vigil: vigild records only onto a mounted disk, and waits for one
 		# by itself (OpenIPC/vigil#14), so the file is all it needs.
 		set -- -s -f "$CONFIG"
@@ -291,12 +302,13 @@ supervise() {
 			[ "$rc" -ne 0 ] && [ "$rc" -le 128 ] &&
 				logger -t vigil "vigild exited with status $rc; not starting it again" 2>/dev/null
 			# A stop disarms the watchdog itself; this is for an exit that
-			# did not (a signal not counted as a crash).
-			[ -f "$UPGRADE_LOCK" ] || wdog_release "vigild ended"
+			# did not (a signal not counted as a crash), under an upgrade's
+			# lock too: nothing else would disarm it before the flash.
+			wdog_release "vigild ended"
 			break
 		fi
 		sig=$((rc - 128))
-		[ -f "$UPGRADE_LOCK" ] && break
+		[ -f "$UPGRADE_LOCK" ] && { wdog_release "upgrade"; break; }
 		now=$(cut -d. -f1 /proc/uptime)
 		recent=
 		n=0
@@ -373,7 +385,14 @@ stop() {
 	# waiting to start again, left the watchdog armed: disarmed, so that
 	# what the stop is for (sysupgrade's flash) is not reset under it.
 	# The supervisor's feeding child goes with it.
-	[ -f "$WDOG_MARK" ] && sleep 1 && wdog_release "stopped"
+	# One that cannot be disarmed fails the stop: sysupgrade must not write
+	# the flash under it.
+	if [ -f "$WDOG_MARK" ] && sleep 1 && ! wdog_release "stopped"; then
+		rm -f "/var/run/$DAEMON.pid" "$SUPERVISOR"
+		unlock
+		echo "FAIL"
+		return 1
+	fi
 	rm -f "/var/run/$DAEMON.pid" "$SUPERVISOR"
 	unlock
 	echo "OK"
