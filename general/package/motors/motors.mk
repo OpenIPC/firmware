@@ -21,6 +21,7 @@ define MOTORS_BUILD_CMDS
 	(cd $(@D)/i2c-motor; $(TARGET_CC) -Os -s main.c -o i2c-motor)
 	(cd $(@D)/xm-kmotor; $(TARGET_CC) -Os -s main.c -o xm-kmotor)
 	(cd $(@D)/ingenic-motor; $(TARGET_CC) -Os -s main.c -o ingenic-motor)
+	(cd $(@D)/xm-mx2208a; $(TARGET_CC) -Os -s main.c -o mx2208a)
 endef
 
 define MOTORS_INSTALL_TARGET_CMDS
@@ -28,6 +29,7 @@ define MOTORS_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0755 -D $(@D)/i2c-motor/i2c-motor $(TARGET_DIR)/usr/bin/i2c-motor
 	$(INSTALL) -m 0755 -D $(@D)/xm-kmotor/xm-kmotor $(TARGET_DIR)/usr/bin/xm-kmotor
 	$(INSTALL) -m 0755 -D $(@D)/ingenic-motor/ingenic-motor $(TARGET_DIR)/usr/bin/ingenic-motor
+	$(INSTALL) -m 0755 -D $(@D)/xm-mx2208a/mx2208a $(TARGET_DIR)/usr/bin/mx2208a
 endef
 
 $(eval $(generic-package))
