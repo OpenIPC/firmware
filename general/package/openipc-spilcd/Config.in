@@ -19,14 +19,13 @@ config BR2_PACKAGE_OPENIPC_SPILCD
 	  work on a camera ships with this package, under
 	  /usr/share/spilcd/panels/; each carries its board's pins next to
 	  the panel's init sequence, and a board picks its own with
-	  BR2_PACKAGE_OPENIPC_SPILCD_PANEL.
+	  BR2_PACKAGE_OPENIPC_SPILCD_PANEL (empty by default: no panel).
 
 	  spilcd init | fill RRGGBB | show FILE|- | backlight 0-100 | off | info
 
 config BR2_PACKAGE_OPENIPC_SPILCD_PANEL
 	string "panel table"
 	depends on BR2_PACKAGE_OPENIPC_SPILCD
-	default "gk7201v300-g2-wr-v-nv3030b" if BR2_OPENIPC_SOC_MODEL = "gk7201v300"
 	help
 	  The board's panel: the name of a table in the package's
 	  files/panels/ (without .json). /etc/lcd_cfg.json links to it, so

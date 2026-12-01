@@ -8,8 +8,6 @@ config BR2_PACKAGE_MOTORS
 config BR2_PACKAGE_MOTORS_MX2208A
 	bool "mx2208a"
 	depends on BR2_PACKAGE_MOTORS
-	# the GK7201V300 boards seen so far are XM PTZ heads with one
-	default y if BR2_OPENIPC_SOC_MODEL = "gk7201v300"
 	help
 	  mx2208a (xm-mx2208a in OpenIPC/motors): pan/tilt steppers and
 	  IR-cut behind an MX2208A clocked over three GPIOs, as on XM's
