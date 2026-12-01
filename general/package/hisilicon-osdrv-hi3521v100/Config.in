@@ -1,0 +1,12 @@
+config BR2_PACKAGE_HISILICON_OSDRV_HI3521V100
+	bool "hisilicon-osdrv-hi3521v100"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_HISILICON_OPENSDK
+	select BR2_PACKAGE_UCLIBC_COMPAT
+	help
+	  hisilicon-osdrv-hi3521v100 - the vendor MPP kernel modules and
+	  libraries of the Hi3521 SDK V1.0.8.1, and the load_hisilicon script.
+	  mmz.ko and hiuser.ko come from hisilicon-opensdk, which this
+	  selects.
+
+	  https://openipc.org

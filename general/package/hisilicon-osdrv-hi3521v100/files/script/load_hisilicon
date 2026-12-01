@@ -1,0 +1,182 @@
+#!/bin/sh
+#
+# This is part of OpenIPC.org project
+#
+# Hi3521 V100 / Hi3520A (godarm) DVR: the MPP modules of Hi3521_SDK_V1.0.8.1
+# (load3521, clkcfg_hi3521.sh, sysctl_hi3521.sh), with the media memory taken
+# from what the bootloader leaves Linux. The VI pads and the analog video
+# decoder are the board's (the SDK's pinmux_hi3521_*.sh rewrite every pad for
+# its demo board) and are not set here; U-Boot sets the ones the console,
+# flash and Ethernet need.
+
+mem_start=0x80000000
+mem_total=$(fw_printenv -n totalmem | tr -d 'M')
+mem_total=${mem_total:=256}
+
+os_mem_size=$(awk 'BEGIN{RS=" "} /^mem=[0-9]+M/{gsub(/^mem=|M.*$/,""); print; exit}' /proc/cmdline)
+if [ -n "$os_mem_size" ] && [ "$os_mem_size" -ge "$mem_total" ]; then
+	os_mem_size=""
+fi
+if [ -z "$os_mem_size" ]; then
+	os_mem_size=$(fw_printenv -n osmem | tr -d 'M')
+fi
+os_mem_size=${os_mem_size:=64}
+
+mmz_start=$(printf "0x%x" $((mem_start + os_mem_size * 1024 * 1024)))
+mmz_size=$((mem_total - os_mem_size))M
+
+report_error() {
+	echo "******* Error: There's something wrong, please check! *****"
+	exit 1
+}
+
+apply_crgctrl() {
+	devmem 0x2003002c 32 0xf0f00000   # VICAP, no reset
+	devmem 0x20030030 32 0xe4255000   # VICAP 16xD1, MUX4
+	devmem 0x20030034 32 0x00006f30   # VO
+	devmem 0x2003003c 32 0x0000000c   # HDMI
+	devmem 0x20030040 32 0x00000802   # VEDU & SED
+	devmem 0x20030048 32 0x00000002   # VPSS
+	devmem 0x20030050 32 0x00000002   # VDH
+	devmem 0x200300d4 32 0x00000008   # SCD
+	devmem 0x20030058 32 0x00000002   # TDE
+	devmem 0x20030060 32 0x00000002   # JPGE
+	devmem 0x20030064 32 0x00000002   # JPGD
+	devmem 0x20030068 32 0x00000002   # MD
+	devmem 0x2003006c 32 0x00000002   # IVE/VAPU
+	devmem 0x20030070 32 0x00000002   # VOIE/AENC
+	devmem 0x20030074 32 0x00000002   # VCMP
+	devmem 0x2003007c 32 0x00000002   # CIPHER
+	devmem 0x200300e0 32 0x00000002   # DMA
+	devmem 0x20030080 32 0x00218def   # SIO0/1 MCLK
+	devmem 0x20030084 32 0x00218def   # SIO2 MCLK
+	devmem 0x20030088 32 0x00218def   # SIO3 MCLK
+	devmem 0x2003008c 32 0x000015c2   # SIO0 clock
+	devmem 0x20030090 32 0x000015c2   # SIO1 clock
+	devmem 0x20030094 32 0x000015d2   # SIO2 clock
+	devmem 0x20030098 32 0x000015d2   # SIO3 clock
+}
+
+apply_sysctl() {
+	# DDR priority per master; set before the modules, or VO starts starved
+	devmem 0x20110150 32 0x03ff6      # DMA1 DMA2
+	devmem 0x20110154 32 0x03ff6      # ETH TOE
+	devmem 0x20110158 32 0x03ff6      # SCD CIPHER
+	devmem 0x2011015c 32 0x03ff6      # SDIO NANDC
+	devmem 0x20110160 32 0x03ff6      # PCIE
+	devmem 0x20110164 32 0x03ff6      # SATA USB
+	devmem 0x20110168 32 0x03ff2      # A9 (16D1)
+	devmem 0x2011016c 32 0x03ff6      # JPGD JPGE
+	devmem 0x20110170 32 0x03ff6      # IVE MD DDR_TEST
+	devmem 0x20110174 32 0x03ff6      # VOIE
+	devmem 0x20110178 32 0x03ff3      # VDH
+	devmem 0x2011017c 32 0x10c02      # VEDU
+	devmem 0x20110180 32 0x03ff4      # VCMP TDE0 TDE1
+	devmem 0x20110184 32 0x03ff2      # VPSS
+	devmem 0x20110188 32 0x10101      # VICAP
+	devmem 0x2011018c 32 0x10200      # VDP
+	devmem 0x20110100 32 0x6b         # MDDRC order, idmap mode
+	devmem 0x200500d8 32 0x3          # DDR0 for VICAP/VDP only
+
+	# Outstanding requests
+	devmem 0x206b0004 32 0x11         # VCMP
+	devmem 0x20610844 32 0x80220000   # TDE
+	devmem 0x20611844 32 0x80220000   # TDE
+	devmem 0x20580004 32 0xf0f00002   # VICAP
+	devmem 0x205cce00 32 0x80021220   # VOU
+	devmem 0x20600314 32 0x01640011   # VPSS
+	devmem 0x206200a4 32 0x3          # VEDU
+	devmem 0x206600a4 32 0x1          # JPGE
+	devmem 0x20640014 32 0x2          # VOIE
+	devmem 0x206c002c 32 0x7          # MDU
+}
+
+insert_audio() {
+	insmod hidmac.ko
+	insmod tlv_320aic31.ko >/dev/null 2>&1
+	insmod hi3521_sio.ko
+	insmod hi3521_ai.ko
+	insmod hi3521_ao.ko
+	insmod hi3521_aenc.ko
+	insmod hi3521_adec.ko
+}
+
+remove_audio() {
+	rmmod hi3521_adec
+	rmmod hi3521_aenc
+	rmmod hi3521_ao
+	rmmod hi3521_ai
+	rmmod hi3521_sio
+	rmmod tlv_320aic31 2>/dev/null
+	rmmod hidmac
+}
+
+insert_ko() {
+	apply_crgctrl
+	apply_sysctl
+
+	insmod mmz.ko mmz=anonymous,0,$mmz_start,$mmz_size anony=1 || report_error
+	insmod hiuser.ko
+	insmod hi3521_base.ko
+	insmod hi3521_sys.ko
+	insmod hi3521_tde.ko g_u32TdeTmpBufW=0 g_u32TdeTmpBufH=0
+	insmod hi3521_dsu.ko
+	insmod hi3521_venc.ko
+	insmod hi3521_group.ko
+	insmod hi3521_chnl.ko
+	insmod hi3521_h264e.ko
+	insmod hi3521_rc.ko
+	insmod hi3521_jpege.ko
+	insmod hi3521_viu.ko
+	insmod hi3521_vou.ko
+	insmod hi3521_vpss.ko
+	insmod hi3521_ive.ko
+	insmod hi3521_vda.ko
+	insmod hi3521_region.ko
+	insmod vcmp.ko
+	insmod hifb.ko video="hifb:vram0_size:8100,vram1_size:1620,vram2_size:1620,vram3_size:32" softcursor="off" u32VcmpBufNum=2
+	insmod hi3521_vdec.ko
+	insmod hi3521_vfmw.ko
+	insmod hi3521_hdmi.ko
+	insmod hi3521_jpegd.ko
+	insmod gpioi2c.ko
+
+	insert_audio
+}
+
+remove_ko() {
+	remove_audio
+	rmmod gpioi2c
+	rmmod hi3521_jpegd
+	rmmod hi3521_hdmi
+	rmmod hi3521_vfmw
+	rmmod hi3521_vdec
+	rmmod hifb
+	rmmod vcmp
+	rmmod hi3521_region
+	rmmod hi3521_vda
+	rmmod hi3521_ive
+	rmmod hi3521_vpss
+	rmmod hi3521_vou
+	rmmod hi3521_viu
+	rmmod hi3521_jpege
+	rmmod hi3521_rc
+	rmmod hi3521_h264e
+	rmmod hi3521_chnl
+	rmmod hi3521_group
+	rmmod hi3521_venc
+	rmmod hi3521_dsu
+	rmmod hi3521_tde
+	rmmod hi3521_sys
+	rmmod hi3521_base
+	rmmod hiuser
+	rmmod mmz
+}
+
+cd /lib/modules/3.0.8/hisilicon || exit 1
+
+case "$1" in
+-i) insert_ko ;;
+-r) remove_ko ;;
+*)  remove_ko 2>/dev/null; insert_ko ;;
+esac

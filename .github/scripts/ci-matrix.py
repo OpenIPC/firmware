@@ -90,8 +90,8 @@ ALL_BOARDS = [
     # Hisilicon [HI3521A]
     "hi3520dv300_lite", "hi3521a_lite",
     # Hisilicon [misc]
-    "hi3520dv200_lite", "hi3520dv200_neo", "hi3535_lite", "hi3536cv100_lite",
-    "hi3536dv100_lite",
+    "hi3520dv200_lite", "hi3520dv200_neo", "hi3521v100_lite", "hi3535_lite",
+    "hi3536cv100_lite", "hi3536dv100_lite",
     "hi3536v100_lite",
     # Hisilicon [HI3521DV100]
     "hi3520dv400_lite", "hi3521dv100_lite",
@@ -1078,16 +1078,16 @@ def self_test():
         (["general/package/hisilicon-osdrv-hi3516ev200/files/script/load_hisilicon"],
          8, "osdrv narrows to its family"),
         (["general/package/hisilicon-opensdk/hisilicon-opensdk.mk"],
-         55, "opensdk spans HiSilicon and Goke"),
+         56, "opensdk spans HiSilicon and Goke"),
         (["general/package/goke-osdrv-gk7205v200/Config.in"], 7, "goke osdrv"),
         (["general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon"],
          1, "single-board osdrv"),
         # The two edge kinds the closure depends on. uclibc-compat is reached
         # through a .mk _DEPENDENCIES line from the three hi3516cv100 boards
-        # (gk7206v100 selects it too, the fourth), and sigmastar-osdrv-sensors
+        # and hi3521v100 (gk7206v100 selects it too, the fifth), and sigmastar-osdrv-sensors
         # only through a Config.in select; either kind missing drops the count.
         (["general/package/uclibc-compat/src/uclibc-compat-static.c"],
-         4, "reached via .mk _DEPENDENCIES"),
+         5, "reached via .mk _DEPENDENCIES"),
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
          25, "reached via Config.in select"),
         # Shared packages narrow too, just barely.
