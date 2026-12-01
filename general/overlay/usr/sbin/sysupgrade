@@ -1564,6 +1564,21 @@ majestic_short_for_archive() {
 	majestic_short_kb=$((need - ram_kb))
 }
 
+# Whether this run's output is a pipe that an ssh session reads: the other
+# end is held by dropbear (`ssh camera sysupgrade ...`, no pty). Anything
+# else -- a terminal, a file, majestic, a CGI -- is not.
+output_to_ssh() {
+	local o p f
+	o=$(readlink /proc/$$/fd/1 2>&3) || return 1
+	case "$o" in pipe:*) ;; *) return 1 ;; esac
+	for p in $(pidof dropbear sshd 2>&3); do
+		for f in /proc/$p/fd/*; do
+			[ "$(readlink "$f" 2>&3)" = "$o" ] && return 0
+		done
+	done
+	return 1
+}
+
 # Stop majestic to give the upgrade the memory it holds, when the upgrade is
 # short of it. $1 is the shortfall in KB, for the log.
 #
@@ -1611,8 +1626,12 @@ stop_majestic_for_memory() {
 	# enter_ramfs, past that point, and an interrupt that reached die() from
 	# there on could reboot the camera halfway through the erase (#2024). And
 	# a reader of this output that went with majestic must not take the run
-	# down with a SIGPIPE.
-	trap '' PIPE
+	# down with a SIGPIPE: the WebUI's, with --web or through an older page's
+	# CGI without it. An ssh session's is not majestic's to take, so it keeps
+	# free_resources' refusal on a dropped session (#3011).
+	if [ "1" = "$signals_ignored" ] || ! output_to_ssh; then
+		trap '' PIPE
+	fi
 	[ "1" = "$signals_ignored" ] ||
 		trap 'die "Interrupted, with majestic stopped for the upgrade."' INT TERM HUP
 	if ! /etc/init.d/S95majestic stop >/dev/null 2>&1; then
