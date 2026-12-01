@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.88
+scr_version=1.0.89
 
 args="$@"
 LOCK_FILE=/tmp/sysupgrade.lock
@@ -245,9 +245,91 @@ ubifs_rootfs_room() {
 	echo $(((ebs + debs - UBIFS_OVERLAY_MIN_LEBS) * usable - keep))
 }
 
+# The UBI volume a squashfs rootfs lives in, when it is one: the ubiblock
+# layout's, or that of a camera whose root is the rootfs volume's gluebi mtd
+# (root=/dev/mtdblockN, mtdN of type "ubi") -- the SigmaStar NAND images, as
+# their U-Boot boots them. Nothing for anything else.
+rootfs_ubi_volume() {
+	[ "$ubi_layout" = "ubiblock" ] && { echo "$ubi_rootfs_dev"; return 0; }
+	[ -z "$ubi_layout" ] || return 0
+	local m=$(get_device rootfs)
+	[ "$m" != "/dev/" ] && [ "$(cat "$MTD_SYS/${m#/dev/}/type" 2>&3)" = ubi ] ||
+		return 0
+	ubi_volume rootfs
+}
+
+# Such a rootfs volume grows when an image outgrows it. The SigmaStar NAND
+# image is kernel, rootfs, rootfs_data and `other`, which ubinize gives the
+# rest of the chip and nothing in the image uses, so the blocks come from the
+# device's free ones first and then from `other` -- kept at one LEB, so the
+# volume table is as the image made it -- and never from rootfs_data, which
+# holds the settings. Bytes volume $1 can reach, or nothing when sysfs cannot
+# say.
+rootfs_volume_room() {
+	local r="$UBI_SYS/${1#/dev/}" ubi=${1%_*} usable ebs free o oebs=0
+	usable=$(cat "$r/usable_eb_size" 2>&3) && ebs=$(cat "$r/reserved_ebs" 2>&3) || return 0
+	free=$(cat "$UBI_SYS/${ubi#/dev/}/avail_eraseblocks" 2>&3 || echo 0)
+	o=$(ubi_volume other) && oebs=$(($(cat "$UBI_SYS/${o#/dev/}/reserved_ebs" 2>&3 || echo 1) - 1))
+	[ "$oebs" -ge 0 ] || oebs=0
+	echo $(((ebs + free + oebs) * usable))
+}
+
+# Whether image $1 needs rootfs volume $2 to grow first.
+rootfs_volume_short() {
+	local size have
+	size=$(stat -c %s "$1" 2>/dev/null) && have=$(partition_size "$2") || return 1
+	[ -n "$size" ] && [ -n "$have" ] && [ "$size" -gt "$have" ]
+}
+
+# Grow rootfs volume $2 to take image $1, when it does not already: to the
+# image plus ROOTFS_HEADROOM where the device has the room, else to the image.
+# From the RAM root only, with the old root let go of: UBI resizes a volume
+# nothing else has open, and the root's ubiblock or gluebi mtdblock holds it
+# for as long as it is mounted. gluebi follows the resize, so its mtd is then
+# the new size.
+grow_rootfs_volume() {
+	local x=$1 dev=$2 ubi=${2%_*} rid=${2##*_}
+	local r="$UBI_SYS/${2#/dev/}" size have usable ebs free room o oebs want short
+	rootfs_volume_short "$x" "$dev" || return 0
+	size=$(stat -c %s "$x") have=$(partition_size "$dev")
+	usable=$(cat "$r/usable_eb_size" 2>&3) && ebs=$(cat "$r/reserved_ebs" 2>&3) ||
+		die "Cannot read the size of $dev to grow it."
+	free=$(cat "$UBI_SYS/${ubi#/dev/}/avail_eraseblocks" 2>&3 || echo 0)
+	room=$(rootfs_volume_room "$dev")
+	[ -n "$room" ] && [ "$size" -le "$room" ] ||
+		die "The rootfs image does not fit: $x is $((size / 1024)) KB, the UBI device has $((${room:-0} / 1024)) KB for it beside the settings. Nothing was written."
+	want=$(((size + ROOTFS_HEADROOM + usable - 1) / usable))
+	[ $((want * usable)) -le "$room" ] || want=$(((size + usable - 1) / usable))
+	short=$((want - ebs - free))
+	if [ "$short" -gt 0 ]; then
+		o=$(ubi_volume other) && oebs=$(cat "$UBI_SYS/${o#/dev/}/reserved_ebs" 2>&3) ||
+			die "No room to grow $dev, and no other volume to take it from. Nothing was written."
+	fi
+	# Resizing keeps what the volume holds, so the old rootfs still boots if
+	# a step after this fails; it is flash all the same.
+	mark_live_flash_dirty
+	if [ "$short" -gt 0 ]; then
+		echo "Giving $((short * usable / 1024)) KB of the unused volume \"other\" to the rootfs"
+		# By id: busybox ubirsvol takes no volume name (measured).
+		set_progress ubirsvol "$ubi" -n "${o##*_}" -s $(((oebs - short) * usable)) ||
+			die "Shrinking the volume \"other\" failed. The rootfs was not written."
+	fi
+	echo "Growing the rootfs volume from $((have / 1024)) KB to $((want * usable / 1024)) KB"
+	set_progress ubirsvol "$ubi" -n "$rid" -s $((want * usable)) ||
+		die "Growing $dev to $((want * usable / 1024)) KB failed. The rootfs was not written."
+}
+
 # Refuse a rootfs that cannot fit where it is going, before anything is written.
 check_rootfs_fits() {
-	local x=$1 room
+	local x=$1 room vol
+	vol=$(rootfs_ubi_volume)
+	if [ -n "$vol" ] && [ -f "$x" ]; then
+		room=$(rootfs_volume_room "$vol")
+		if [ -n "$room" ]; then
+			[ "$(stat -c %s "$x" 2>/dev/null || echo 0)" -le "$room" ] && return 0
+			die "The rootfs image does not fit: $x is $(($(stat -c %s "$x") / 1024)) KB, the UBI device has $((room / 1024)) KB for it beside the settings. Nothing was written."
+		fi
+	fi
 	if [ "$ubi_layout" = "ubifs" ]; then
 		[ -f "$x" ] || return 0
 		room=$(ubifs_rootfs_room)
@@ -816,6 +898,8 @@ do_update_rootfs() {
 		echo_c 32 "RootFS updated to ${rootfs_version:-unknown}"
 		return 0
 	fi
+	local vol=$(rootfs_ubi_volume)
+	[ -n "$vol" ] && grow_rootfs_volume "$x" "$vol"
 	check_image_fits "$x" "$dev" rootfs
 	mark_live_flash_dirty
 	# ${rootfs_version} is what verify_rootfs read out of the CANDIDATE FILE, so
@@ -2713,6 +2797,13 @@ ramfs_unwind() {
 #
 # The kernel volume is never mounted, so a kernel-only run needs none of this.
 need_handoff() {
+	# A rootfs volume behind gluebi that has to grow: UBI resizes it only once
+	# the root mounted from it is let go of.
+	local vol
+	if [ -z "$ubi_layout" ] && [ "1" = "$update_rootfs" ]; then
+		vol=$(rootfs_ubi_volume)
+		[ -n "$vol" ] && rootfs_volume_short "$(rootfs_image)" "$vol" && return 0
+	fi
 	[ -n "$ubi_layout" ] || return 1
 	[ "1" = "$update_rootfs" ] && return 0
 	[ "1" = "$clear_overlay" ] &&
