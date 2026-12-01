@@ -102,6 +102,9 @@ insert_ko() {
     insmod hdal/kflow_audioout/unit/kflow_audioout.ko
     insmod hdal/kdrv_audioio/audlib_aac/nvt_audlib_aac.ko
     insmod hdal/kdrv_audioio/audlib_g711/nvt_audlib_g711.ko
+    insmod hdal/kdrv_audioio/audlib_aec/nvt_audlib_aec.ko
+    insmod hdal/kdrv_audioio/audlib_anr/nvt_audlib_anr.ko
+    insmod hdal/kdrv_audioio/audlib_agc/nvt_audlib_agc.ko
 
     # isf audenc
     insmod hdal/kflow_audioenc/unit/kflow_audioenc.ko
