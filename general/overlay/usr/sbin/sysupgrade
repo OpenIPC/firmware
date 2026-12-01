@@ -2352,16 +2352,22 @@ release_vm_for_flash() {
 
 # Stop vigil (the NVR application) through its init script, remembering
 # whether it ran so that restore_resources() starts it again when nothing is
-# written. Once: a second call is a no-op.
+# written. Once: a second call is a no-op. A vigild that died with the hardware
+# watchdog armed leaves /var/run/vigild.watchdog: the stop is run for that too,
+# as it disarms it, and one that cannot be disarmed refuses the upgrade -- it
+# would reset the board inside the write.
 stop_vigil() {
 	[ "1" = "$vigil_stopped" ] || [ "1" = "$vigil_stop_failed" ] && return 0
 	vigil_sup=$(cat /var/run/vigil-supervise.pid 2>/dev/null)
 	if [ -x /etc/init.d/S95vigil ] && { pidof vigild >/dev/null 2>&1 ||
-		{ [ -n "$vigil_sup" ] && kill -0 "$vigil_sup" 2>/dev/null; }; }; then
+		{ [ -n "$vigil_sup" ] && kill -0 "$vigil_sup" 2>/dev/null; } ||
+		[ -f /var/run/vigild.watchdog ]; }; then
 		if /etc/init.d/S95vigil stop >/dev/null 2>&1; then
 			vigil_stopped=1
 		else
 			vigil_stop_failed=1
+			[ -f /var/run/vigild.watchdog ] &&
+				die "vigil left the hardware watchdog armed and it cannot be disarmed; nothing was written."
 			echo_c 33 "vigil did not stop; carrying on, it is restarted if nothing is written."
 		fi
 	fi

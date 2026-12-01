@@ -206,9 +206,14 @@ insert_ko() {
 
 	insert_audio
 	apply_sysctl
+	# The watchdog, on vigil images (hisilicon-opensdk installs wdt.ko only
+	# there): vigild feeds /dev/watchdog; the driver's kernel thread feeds
+	# it until vigild opens it.
+	[ -f wdt.ko ] && insmod wdt.ko
 }
 
 remove_ko() {
+	rmmod wdt 2>/dev/null
 	remove_audio
 	rmmod nvp6134_ex 2>/dev/null
 	rmmod nvp6114_ex 2>/dev/null

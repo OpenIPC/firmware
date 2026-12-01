@@ -796,7 +796,18 @@ define HISILICON_OPENSDK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 $(@D)/kernel/open_hi_user.ko       $(HISILICON_OPENSDK_KMOD_DST)/hiuser.ko
 	$(INSTALL) -m 644 $(@D)/kernel/open_gpioi2c.ko       $(HISILICON_OPENSDK_KMOD_DST)/gpioi2c.ko
 	$(INSTALL) -m 644 $(@D)/kernel/open_nvp6134_ex.ko    $(HISILICON_OPENSDK_KMOD_DST)/nvp6134_ex.ko
+	$(HISILICON_OPENSDK_HI3520DV200_WDT)
 endef
+
+# The watchdog, for vigil: vigild feeds /dev/watchdog while its threads
+# turn, and load_hisilicon loads wdt.ko when it is there. The fixed driver
+# (magic close, a real timeout, the kernel thread feeding only until the
+# first open); other hi3520dv200 images keep going without one.
+ifeq ($(BR2_PACKAGE_VIGIL),y)
+define HISILICON_OPENSDK_HI3520DV200_WDT
+	$(INSTALL) -m 644 $(@D)/kernel/open_wdt.ko $(HISILICON_OPENSDK_KMOD_DST)/wdt.ko
+endef
+endif
 
 # hi3536dv100: the NVR's whole module set comes from openhisilicon -- OSAL and
 # wdt from the SDK's source, the MPP modules relinked from the SDK's .ko files
