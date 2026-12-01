@@ -13,6 +13,7 @@ define NOVATEK_OSDRV_NT9856X_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/sensor/config/sen_sc*.cfg
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/sensor/config/sen_imx415.cfg
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/sensor/config/sen_os05a10.cfg
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/sensor/*.yaml
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors/profiles

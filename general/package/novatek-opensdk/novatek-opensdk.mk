@@ -24,7 +24,7 @@ NOVATEK_OPENSDK_SENSOR_DIR = $(@D)/libraries/sensor/$(NOVATEK_OPENSDK_CHIPARCH)
 
 # Sensors built for each family, by directory under libraries/sensor/: the
 # ones load_novatek can start. Each builds nvt_sen_<model>.ko.
-NOVATEK_OPENSDK_SENSORS_nt9856x = sony_imx415 smart_sc401ai smart_sc430ai smart_sc500ai smart_sc501ai
+NOVATEK_OPENSDK_SENSORS_nt9856x = sony_imx415 smart_sc401ai smart_sc430ai smart_sc500ai smart_sc501ai omnivision_os05a10
 NOVATEK_OPENSDK_SENSORS = $(NOVATEK_OPENSDK_SENSORS_$(OPENIPC_SOC_FAMILY))
 
 # Plain kbuild calls rather than the kernel-module infrastructure: that would
