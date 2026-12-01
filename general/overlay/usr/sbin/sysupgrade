@@ -2373,8 +2373,8 @@ free_resources() {
 	# sysupgrade ...` has no pty, so a dropped session sends no HUP: dropbear
 	# exits, and the next write is a SIGPIPE, which dropbear restores to its
 	# default for the command it runs. That killed the shell with the lock
-	# held, the VM settings held, majestic without its video and nothing put
-	# back (#3011). Caught, it refuses through die() as HUP does. Not ignored:
+	# held, the VM settings held, the video stopped and nothing put back
+	# (#3011). Caught, it refuses through die() as HUP does. Not ignored:
 	# a write that fails instead reads as a failed check wherever a line is
 	# printed with && ("SoC OK" && return 0) and refuses for the wrong reason.
 	# Ignored in die() itself, which writes to the same place. Set before the
