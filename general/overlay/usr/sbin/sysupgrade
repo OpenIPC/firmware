@@ -64,6 +64,8 @@ MTD_SYS=${MTD_SYS:-/sys/class/mtd}
 # for the same reason.
 NET_SYS=${NET_SYS:-/sys/class/net}
 NET_ROUTE=${NET_ROUTE:-/proc/net/route}
+# Whether ZeroTier is on, which check_zerotier reads. Overridable, as above.
+ZEROTIER_CONF=${ZEROTIER_CONF:-/etc/zerotier.conf}
 # The NOR layout this run found before its first write (nor_split_devs), never
 # one handed in from outside: a stale value would decide where the image goes.
 nor_split_layout=
@@ -252,10 +254,27 @@ ubifs_rootfs_room() {
 rootfs_ubi_volume() {
 	[ "$ubi_layout" = "ubiblock" ] && { echo "$ubi_rootfs_dev"; return 0; }
 	[ -z "$ubi_layout" ] || return 0
-	local m=$(get_device rootfs)
+	local m=$(get_device rootfs) d v= n=0
 	[ "$m" != "/dev/" ] && [ "$(cat "$MTD_SYS/${m#/dev/}/type" 2>&3)" = ubi ] ||
 		return 0
-	ubi_volume rootfs
+	# gluebi names its mtd after the volume and nothing more, so the volume is
+	# found by that name -- which only says which one it is when a single UBI
+	# device has it. Two, and nothing is grown: the size check then refuses
+	# an image the mtd cannot take, as it always did.
+	for d in "$UBI_SYS"/ubi[0-9]*_[0-9]*; do
+		[ "$(cat "$d/name" 2>&3)" = rootfs ] && { v=/dev/${d##*/}; n=$((n + 1)); }
+	done
+	[ "$n" = 1 ] && echo "$v"
+	return 0
+}
+
+# Volume $2 on UBI device $1 (/dev/ubiN), by name.
+ubi_volume_on() {
+	local d
+	for d in "$UBI_SYS/${1#/dev/}"_[0-9]*; do
+		[ "$(cat "$d/name" 2>&3)" = "$2" ] && { echo "/dev/${d##*/}"; return 0; }
+	done
+	return 1
 }
 
 # Such a rootfs volume grows when an image outgrows it. The SigmaStar NAND
@@ -269,7 +288,7 @@ rootfs_volume_room() {
 	local r="$UBI_SYS/${1#/dev/}" ubi=${1%_*} usable ebs free o oebs=0
 	usable=$(cat "$r/usable_eb_size" 2>&3) && ebs=$(cat "$r/reserved_ebs" 2>&3) || return 0
 	free=$(cat "$UBI_SYS/${ubi#/dev/}/avail_eraseblocks" 2>&3 || echo 0)
-	o=$(ubi_volume other) && oebs=$(($(cat "$UBI_SYS/${o#/dev/}/reserved_ebs" 2>&3 || echo 1) - 1))
+	o=$(ubi_volume_on "$ubi" other) && oebs=$(($(cat "$UBI_SYS/${o#/dev/}/reserved_ebs" 2>&3 || echo 1) - 1))
 	[ "$oebs" -ge 0 ] || oebs=0
 	echo $(((ebs + free + oebs) * usable))
 }
@@ -302,7 +321,7 @@ grow_rootfs_volume() {
 	[ $((want * usable)) -le "$room" ] || want=$(((size + usable - 1) / usable))
 	short=$((want - ebs - free))
 	if [ "$short" -gt 0 ]; then
-		o=$(ubi_volume other) && oebs=$(cat "$UBI_SYS/${o#/dev/}/reserved_ebs" 2>&3) ||
+		o=$(ubi_volume_on "$ubi" other) && oebs=$(cat "$UBI_SYS/${o#/dev/}/reserved_ebs" 2>&3) ||
 			die "No room to grow $dev, and no other volume to take it from. Nothing was written."
 	fi
 	# Resizing keeps what the volume holds, so the old rootfs still boots if
@@ -2902,7 +2921,10 @@ check_handoff() {
 		die "--no_ramfs: this run must rewrite a mounted UBI volume, which cannot be done from the running system. Nothing was written."
 	command -v pivot_root >/dev/null 2>&1 ||
 		die "No pivot_root: this run must rewrite a mounted UBI volume, which needs it. Nothing was written."
-	inittab_hands_off ||
+	# A gluebi rootfs that has to grow is the one case here where the image
+	# may predate the entry (the UBI layouts all brought it): init is taught
+	# it as on NOR, never beside a mounted ubiblock root (gluebi_fallback).
+	inittab_hands_off || { [ -z "$ubi_layout" ] && teach_init_restart; } ||
 		die "This run must rewrite a mounted UBI volume, and only PID 1 can let go of it: $INITTAB has no '::restart:/sbin/init' entry to hand it off with. Nothing was written."
 	# release_old_root lets go of everything behind /mnt before the first
 	# write, an SD card included, so only an image in /tmp is still there to
@@ -3840,6 +3862,19 @@ Install the camera's device profile from OpenIPC/builder, or pass --force_soc to
 	return 1
 }
 
+# The same for ZeroTier: a camera that has it on may be reached through it
+# alone, and an image without zerotier-one would leave it reachable only from
+# its own LAN.
+check_zerotier() {
+	grep -qE '^[[:space:]]*enabled="?true"?[[:space:]]*$' "$ZEROTIER_CONF" 2>&3 || return 0
+	[ -e "$1/usr/sbin/zerotier-one" ] && echo "ZeroTier OK" && return 0
+	[ "1" = "$skip_soc" ] && echo "Skip ZeroTier validation (the image has no zerotier-one)" && return 0
+	echo "No ZeroTier! It is on in $ZEROTIER_CONF, and the image carries no zerotier-one.
+A camera reached through ZeroTier would be reachable only from its own network. Nothing was written.
+Pass --force_soc to flash it anyway."
+	return 1
+}
+
 # The build this camera is running now. Beside get_system_build rather than
 # spelled a third way at each call site: --list-builds had its own grep|cut and
 # free_resources nearly grew another, which is two places to find when the
@@ -3974,6 +4009,10 @@ read_candidate_build() {
 		verdict=$(check_platform "$y") || refusal=$verdict
 		if [ -z "$refusal" ]; then
 			verdict=$(check_wifi_driver "$y") || refusal=$verdict
+			[ -z "$refusal" ] && [ -n "$verdict" ] && echo "$verdict"
+		fi
+		if [ -z "$refusal" ]; then
+			verdict=$(check_zerotier "$y") || refusal=$verdict
 			[ -z "$refusal" ] && [ -n "$verdict" ] && echo "$verdict"
 		fi
 		umount "$y"

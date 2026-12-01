@@ -494,7 +494,11 @@ case "${STUB_MOUNT:-ok}" in
         # /lib/modules with nothing in it. Unset leaves no /lib/modules. The
         # stub writes into the mount point itself, so files from an earlier run
         # are cleared first: a real mount shows the image alone.
-        rm -rf "$target/lib/modules"
+        rm -rf "$target/lib/modules" "$target/usr/sbin/zerotier-one"
+        # STUB_IMG_ZEROTIER=1: the image carries zerotier-one.
+        if [ "${STUB_IMG_ZEROTIER:-}" = 1 ]; then
+            mkdir -p "$target/usr/sbin"; : > "$target/usr/sbin/zerotier-one"
+        fi
         if [ -n "${STUB_IMG_MODULES:-}" ]; then
             mkdir -p "$target/lib/modules/4.4/extra"
             for m in $STUB_IMG_MODULES; do
@@ -651,7 +655,9 @@ run() {
         STUB_IMG_VERSION="${STUB_IMG_VERSION:-2026.07.11}" \
         STUB_IMG_PLATFORM="${STUB_IMG_PLATFORM:-}" \
         STUB_IMG_MODULES="${STUB_IMG_MODULES:-}" \
+        STUB_IMG_ZEROTIER="${STUB_IMG_ZEROTIER:-}" \
         NET_SYS="$SB/sys/class/net" NET_ROUTE="$SB/proc/net/route" \
+        ZEROTIER_CONF="$SB/etc/zerotier.conf" \
         STUB_IMG_BUILD_ID="${STUB_IMG_BUILD_ID:-}" \
         HISTORY_FILE="$SB/etc/sysupgrade.history" \
         STUB_UPGRADE="${STUB_UPGRADE:-}" \
@@ -698,8 +704,8 @@ at() { printf '%s\n' "$OUT" | grep -n -- "$1" | head -1 | cut -d: -f1; }
 reset_env() {
     unset STUB_MOUNT STUB_VENDOR STUB_SOC STUB_IMG_SOC STUB_IMG_VERSION MOUNT_WAIT
     unset STUB_UPGRADE STUB_IMG_PLATFORM STUB_IMG_BUILD_ID STUB_DL_FILE
-    unset STUB_IMG_MODULES
-    rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route"
+    unset STUB_IMG_MODULES STUB_IMG_ZEROTIER
+    rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route" "$SB/etc/zerotier.conf"
     set_platform ssc338q_lite
     unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC
     unset STUB_BIND_RC
@@ -1387,6 +1393,41 @@ if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "Wi-Fi d
     ok "on Wi-Fi + image carrying its driver -> flashed"
 else
     bad "on Wi-Fi + image carrying its driver -> expected to flash, rc=$RC out='$OUT'"
+fi
+
+# ZeroTier the same way: a camera with it on may be reached through it alone.
+reset_env
+echo enabled=true > "$SB/etc/zerotier.conf"
+run -z --rootfs="$R"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -q "No ZeroTier"; then
+    ok "ZeroTier on + image without zerotier-one -> refused, nothing written"
+else
+    bad "ZeroTier on + image without it -> expected refusal, rc=$RC out='$OUT'"
+fi
+reset_env
+echo enabled=true > "$SB/etc/zerotier.conf"
+run -z -f --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "Skip ZeroTier validation"; then
+    ok "ZeroTier on + image without it + -f -> flashed, and says so"
+else
+    bad "ZeroTier on + image without it + -f -> expected to flash, rc=$RC out='$OUT'"
+fi
+reset_env
+echo enabled=true > "$SB/etc/zerotier.conf"
+STUB_IMG_ZEROTIER=1
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "ZeroTier OK"; then
+    ok "ZeroTier on + image carrying it -> flashed"
+else
+    bad "ZeroTier on + image carrying it -> expected to flash, rc=$RC out='$OUT'"
+fi
+reset_env
+echo enabled=false > "$SB/etc/zerotier.conf"
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && ! printf '%s' "$OUT" | grep -q "ZeroTier"; then
+    ok "ZeroTier off + image without it -> flashed, nothing said"
+else
+    bad "ZeroTier off -> expected to flash quietly, rc=$RC out='$OUT'"
 fi
 
 # On a cable the radio's driver is not what keeps the camera reachable.
@@ -2973,6 +3014,40 @@ if [ "$RC" -eq 0 ] && flashed "/dev/mtd5" && ! handed_off && ! grep -q ubirsvol 
     ok "gluebi: an image that fits writes the mtd as it always did, no hand-off, no resize"
 else
     bad "gluebi fitting image, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# Two UBI devices with a "rootfs" volume: gluebi does not say which one the
+# root is, so nothing is grown and the image is refused as it was before.
+gluebi_setup 0 100
+for v in 0 1; do
+    d="$SB/sys/class/ubi/ubi1_$v"; mkdir -p "$d"
+    echo $([ $v = 0 ] && echo rootfs || echo other) > "$d/name"
+    echo 200 > "$d/reserved_ebs"; echo $LEB > "$d/usable_eb_size"
+done
+make_squashfs "$US" 400000
+STUB_PIVOT_RC=0
+RUN_ENV="MTD_SYS=$SB/sys/class/mtd" run -z --rootfs="$US"
+if [ "$RC" -ne 0 ] && ! handed_off && ! grep -qE "ubirsvol|flashcp" "$SB/tmp/flash.log" &&
+    printf '%s' "$OUT" | grep -q "does not fit"; then
+    ok "gluebi: a rootfs volume on two UBI devices is grown on neither; refused, nothing written"
+else
+    bad "gluebi two devices, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+rm -rf "$SB/sys/class/ubi/ubi1_0" "$SB/sys/class/ubi/ubi1_1"
+# An image without ::restart: whose gluebi rootfs must grow: init is taught
+# the entry, as on NOR, and hands off before anything is written.
+gluebi_setup 0 100
+printf '::sysinit:/etc/init.d/rcS\n::shutdown:/bin/umount -a -f\n' > "$SB/etc/inittab"
+make_squashfs "$US" 400000
+STUB_PIVOT_RC=0
+RUN_ENV="MTD_SYS=$SB/sys/class/mtd" run -z --rootfs="$US"
+bline=$(grep -n "^mount bind .*inittab" "$SB/tmp/flash.log" | head -1 | cut -d: -f1)
+qline=$(grep -n "^kill -QUIT 1" "$SB/tmp/flash.log" | head -1 | cut -d: -f1)
+if [ -n "$bline" ] && [ -n "$qline" ] && [ "$bline" -lt "$qline" ] && handed_off &&
+    ! grep -qE "ubirsvol|flashcp" "$SB/tmp/flash.log"; then
+    ok "gluebi without ::restart: teaches init the entry, then hands off before any write"
+else
+    bad "gluebi without ::restart:, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
 
 # A hand-off lets go of the old root -- an SD card behind it included -- before
