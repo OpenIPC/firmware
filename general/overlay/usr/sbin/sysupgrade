@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.88
+scr_version=1.0.89
 
 args="$@"
 LOCK_FILE=/tmp/sysupgrade.lock
@@ -2350,6 +2350,17 @@ stop_vigil() {
 }
 
 free_resources() {
+	# A reader of this output that goes away is a hangup too. `ssh camera
+	# sysupgrade ...` has no pty, so a dropped session sends no HUP: dropbear
+	# exits, and the next write is a SIGPIPE, which dropbear restores to its
+	# default for the command it runs. That killed the shell with the lock
+	# held, the VM settings held, majestic without its video and nothing put
+	# back (#3011). Caught, it refuses through die() as HUP does. Not ignored:
+	# a write that fails instead reads as a failed check wherever a line is
+	# printed with && ("SoC OK" && return 0) and refuses for the wrong reason.
+	# Ignored in die() itself, which writes to the same place. Set before the
+	# first line: create_lock already holds the lock.
+	trap 'trap "" PIPE; die "Lost the output (a dropped session?) before the first write; nothing was written."' PIPE
 	echo_c 37 "\nStop services, sync files, free up memory"
 	# From here until the flash takes the signals away, an interrupt is a
 	# refusal with nothing written: die() then restarts what this stops and
