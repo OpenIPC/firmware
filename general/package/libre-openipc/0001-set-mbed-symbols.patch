@@ -66,37 +66,23 @@ index 59ec123..f2a7ea2 100644
 diff --git a/src/hmac/hmac_sha1.c b/src/hmac/hmac_sha1.c
 --- a/src/hmac/hmac_sha1.c
 +++ b/src/hmac/hmac_sha1.c
-@@ -117,14 +117,10 @@ void hmac_sha1(const uint8_t *k,  /* secret key */
- 	compute_hash(CALG_SHA1, d, ld,
- 		     out, (DWORD)t, k, lk);
- #elif defined (MBEDTLS_MD_C)
--	int err;
- 	(void)t;
- 
--	err = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1),
--			      k, lk, d, ld, out);
--	if (err)
+@@ -123,8 +123,7 @@ void hmac_sha1(const uint8_t *k,  /* secret key */
+ 	err = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1),
+ 			      k, lk, d, ld, out);
+ 	if (err)
 -		DEBUG_WARNING("mbedtls_md_hmac: %s\n",
 -			      mbedtls_high_level_strerr(err));
-+	mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA1),
-+			k, lk, d, ld, out);
++		DEBUG_WARNING("mbedtls_md_hmac: -0x%04x\n", -err);
  
  #else
  	(void)k;
-@@ -161,14 +157,10 @@ void hmac_sha256(const uint8_t *key, size_t key_len,
- 	compute_hash(CALG_SHA_256, data, data_len,
- 		     out, (DWORD)out_len, key, key_len);
- #elif defined (MBEDTLS_MD_C)
--	int err;
- 	(void)out_len;
- 
--	err = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
--			      key, key_len, data, data_len, out);
--	if (err)
+@@ -167,8 +166,7 @@ void hmac_sha256(const uint8_t *key, size_t key_len,
+ 	err = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+ 			      key, key_len, data, data_len, out);
+ 	if (err)
 -		DEBUG_WARNING("mbedtls_md_hmac: %s\n",
 -			      mbedtls_high_level_strerr(err));
-+	mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-+			key, key_len, data, data_len, out);
++		DEBUG_WARNING("mbedtls_md_hmac: -0x%04x\n", -err);
  #else
  	(void)key;
  	(void)key_len;
