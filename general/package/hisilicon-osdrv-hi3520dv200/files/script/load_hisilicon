@@ -183,7 +183,8 @@ nvp6134_found() {
 # (only nvp6134_mode): given the NVP6114's, it does not load. Xiongmai DVRs
 # hold the NVP6134 in reset on GPIO1_2 (pin 72, muxctrl_reg48) until
 # software drives it high, as their own driver does; where nothing answers
-# then either, the pin is put back as it was. The NVP6134 is clocked from
+# then either, the pin is put back as it was: its level, direction and
+# function. (Elsewhere the pin is TEMPER_DQ, a 1-wire line that idles high.) The NVP6134 is clocked from
 # the SoC's VI_ADC_CLK, which must be 27 MHz (PERI_CRG11 bits 19:18 = 01):
 # at the 54 MHz of the 8D1 setting it sees no camera. Its driver is loaded
 # again after that, to set the chip up at its clock. Without an NVP6134,
@@ -193,11 +194,13 @@ load_decoder() {
 	if ! nvp6134_found; then
 		mux=$(devmem 0x200f00c0 32)
 		dir=$(devmem 0x20160400 32)
+		lvl=$(devmem 0x20160010 32)
 		devmem 0x200f00c0 32 0
 		devmem 0x20160400 32 $((dir | 0x04))
 		devmem 0x20160010 32 0xff
 		sleep 1
 		if ! nvp6134_found; then
+			devmem 0x20160010 32 "$lvl"
 			devmem 0x20160400 32 "$dir"
 			devmem 0x200f00c0 32 "$mux"
 			insmod nvp6114_ex.ko vdec_mode=1 outmode=3
