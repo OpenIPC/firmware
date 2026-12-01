@@ -97,9 +97,10 @@ endif
 
 # XMedia (gk7205v500 family): the SDK ships two prebuilt module sets that are
 # not interchangeable. GK7201V200 is a V200-class die (chip id 0x72010200);
-# the V500 set gets it as far as the ISP and no further (#2464).
+# the V500 set gets it as far as the ISP and no further (#2464). GK7201V300
+# (0x72010300) is the same die under another version code.
 ifeq ($(OPENIPC_SOC_FAMILY),gk7205v500)
-ifeq ($(OPENIPC_SOC_MODEL),gk7201v200)
+ifneq ($(filter gk7201v200 gk7201v300,$(OPENIPC_SOC_MODEL)),)
 HISILICON_OPENSDK_MODULE_MAKE_OPTS += XM_SET=V200
 else
 HISILICON_OPENSDK_MODULE_MAKE_OPTS += XM_SET=V500
@@ -689,10 +690,10 @@ HISILICON_OPENSDK_XM_MODS = acodec adec aenc ai aio ao base chnl h264e h265e \
 	isp isp_sensor_i2c isp_sensor_spi ive jpege mipi_rx osal rc rgn sys \
 	sysconfig vedu venc vgs vi vpss wdt
 # Every V500-set die (GK7205V500/V510/V530, GK7202V330) has the NPU, which
-# GK7201V200 lacks. Its driver (open_npu) and libxmedia_npu.so are built from
+# GK7201V200/V300 lack. Its driver (open_npu) and libxmedia_npu.so are built from
 # source; ultimate images get the library, beside the SDK's libxmedia_cl.so
 # and libxmedia_ai.so that goke-osdrv-gk7205v500 installs.
-ifneq ($(OPENIPC_SOC_MODEL),gk7201v200)
+ifeq ($(filter gk7201v200 gk7201v300,$(OPENIPC_SOC_MODEL)),)
 HISILICON_OPENSDK_XM_MODS += npu
 ifeq ($(OPENIPC_VARIANT),ultimate)
 define HISILICON_OPENSDK_INSTALL_NPU_LIB

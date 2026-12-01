@@ -104,14 +104,17 @@ endif
 # source/gmp/obj_ko_lib/V200/linux-4.9.y/lib_nolog/share/, copied unmodified.
 # files/lib/v200/SHA256SUMS pins them and the install checks it, so a
 # swapped or truncated blob fails the build instead of shipping.
-ifeq ($(OPENIPC_SOC_MODEL),gk7201v200)
+# GK7201V300 takes the same set: it is the GK7201V200 die under another
+# version code (see openhisilicon's sys_config.c chip_alias).
+ifneq ($(filter gk7201v200 gk7201v300,$(OPENIPC_SOC_MODEL)),)
 define GOKE_OSDRV_GK7205V500_INSTALL_V200_LIBS
 	cd $(GOKE_OSDRV_GK7205V500_PKGDIR)/files/lib/v200 && sha256sum -c --quiet SHA256SUMS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(GOKE_OSDRV_GK7205V500_PKGDIR)/files/lib/v200/*.so
-	# Sensor profiles only GK7201V200 boards carry (SP2308, see
-	# hisilicon-opensdk), kept out of the family-wide *.ini glob above so the
-	# other dies' rootfs do not pay for them.
-	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK7205V500_PKGDIR)/files/sensor/config/gk7201v200/*.ini
+	# Sensor profiles only these dies' boards carry (SP2308 on GK7201V200,
+	# JX-H63P on GK7201V300; see hisilicon-opensdk), kept out of the
+	# family-wide *.ini glob above so the other dies' rootfs do not pay for
+	# them.
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK7205V500_PKGDIR)/files/sensor/config/$(OPENIPC_SOC_MODEL)/*.ini
 endef
 endif
 
@@ -123,7 +126,7 @@ endif
 # Nothing in the image calls them yet, so the lite boards skip the 300KB;
 # ultimate gets them for user programs.
 ifeq ($(BR2_PACKAGE_HISILICON_OPENSDK)$(OPENIPC_VARIANT),yultimate)
-ifneq ($(OPENIPC_SOC_MODEL),gk7201v200)
+ifeq ($(filter gk7201v200 gk7201v300,$(OPENIPC_SOC_MODEL)),)
 define GOKE_OSDRV_GK7205V500_INSTALL_NPU_LIBS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(GOKE_OSDRV_GK7205V500_PKGDIR)/files/lib/libxmedia_cl.so
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(GOKE_OSDRV_GK7205V500_PKGDIR)/files/lib/libxmedia_ai.so
