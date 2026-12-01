@@ -169,6 +169,50 @@ remove_audio() {
 	rmmod hi3520D_sio
 }
 
+# A Nextchip NVP6134 answered the driver just loaded (it logs "ID OK" for
+# each chip it finds); when none did, the driver is taken out again.
+nvp6134_found() {
+	before=$(dmesg | grep -c "ID OK")
+	insmod nvp6134_ex.ko 2>/dev/null || return 1
+	[ "$(dmesg | grep -c "ID OK")" -gt "$before" ] && return 0
+	rmmod open_nvp6134_ex 2>/dev/null || rmmod nvp6134_ex 2>/dev/null
+	return 1
+}
+
+# The analog video decoder. The NVP6134's driver takes no mode parameters
+# (only nvp6134_mode): given the NVP6114's, it does not load. Xiongmai DVRs
+# hold the NVP6134 in reset on GPIO1_2 (pin 72, muxctrl_reg48) until
+# software drives it high, as their own driver does; where nothing answers
+# then either, the pin is put back as it was: its level, direction and
+# function. (Elsewhere the pin is TEMPER_DQ, a 1-wire line that idles high.) The NVP6134 is clocked from
+# the SoC's VI_ADC_CLK, which must be 27 MHz (PERI_CRG11 bits 19:18 = 01):
+# at the 54 MHz of the 8D1 setting it sees no camera. Its driver is loaded
+# again after that, to set the chip up at its clock. Without an NVP6134,
+# the NVP6114's driver as before.
+load_decoder() {
+	insmod gpioi2c.ko
+	if ! nvp6134_found; then
+		mux=$(devmem 0x200f00c0 32)
+		dir=$(devmem 0x20160400 32)
+		lvl=$(devmem 0x20160010 32)
+		devmem 0x200f00c0 32 0
+		devmem 0x20160400 32 $((dir | 0x04))
+		devmem 0x20160010 32 0xff
+		sleep 1
+		if ! nvp6134_found; then
+			devmem 0x20160010 32 "$lvl"
+			devmem 0x20160400 32 "$dir"
+			devmem 0x200f00c0 32 "$mux"
+			insmod nvp6114_ex.ko vdec_mode=1 outmode=3
+			return
+		fi
+	fi
+	crg=$(devmem 0x2003002c 32)
+	devmem 0x2003002c 32 $(((crg & ~0xc0000) | 0x40000))
+	rmmod open_nvp6134_ex 2>/dev/null || rmmod nvp6134_ex 2>/dev/null
+	insmod nvp6134_ex.ko
+}
+
 insert_ko() {
 	apply_pinmux
 	apply_crgctrl
@@ -198,11 +242,7 @@ insert_ko() {
 	insmod hi3520D_hdmi.ko
 	insmod hi3520D_jpegd.ko
 
-	# External video decoder (NVP6134C, falls back to NVP6114 if 6134C .ko unavailable)
-	insmod gpioi2c.ko
-	if ! insmod nvp6134_ex.ko vdec_mode=1 outmode=3 2>/dev/null; then
-		insmod nvp6114_ex.ko vdec_mode=1 outmode=3
-	fi
+	load_decoder
 
 	insert_audio
 	apply_sysctl
@@ -215,7 +255,7 @@ insert_ko() {
 remove_ko() {
 	rmmod wdt 2>/dev/null
 	remove_audio
-	rmmod nvp6134_ex 2>/dev/null
+	rmmod open_nvp6134_ex 2>/dev/null || rmmod nvp6134_ex 2>/dev/null
 	rmmod nvp6114_ex 2>/dev/null
 	rmmod gpioi2c
 	rmmod hi3520D_jpegd

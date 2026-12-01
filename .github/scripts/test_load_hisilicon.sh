@@ -256,6 +256,65 @@ T "[] writes=0 regs=0x5a/0x3c loaded=" "$(vo none '0x17 0x02')" \
 T "[vo_intf=mipi_tx] writes=0 regs=0x5a/0x3c loaded=open_vo_dev open_vo open_mipi_tx" "$(vo mipi_tx '')" \
    "vo_intf=mipi_tx -> taken as given, MIPI TX loaded, no probe"
 
+
+# ----- Part 7: hi3520dv200 analog decoder -----
+# The NVP6134's driver is loaded without the NVP6114's parameters. When no
+# chip answers, the Xiongmai reset (GPIO1_2) is released and the driver tried
+# again; when one answers, VI_ADC_CLK is set to 27 MHz and the driver loaded
+# again at that clock. With no NVP6134 either way, GPIO1_2 is put back and
+# the NVP6114's driver loaded as before: its level, direction and function
+# as they were. The functions are taken from the script itself, with
+# insmod, rmmod, dmesg, devmem and sleep stubbed.
+echo
+echo "=== Part 7: hi3520dv200 analog decoder ==="
+dv200=general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon
+fn7() { sed -n "/^$1() {/,/^}/p" "$dv200"; }
+eval "$(fn7 nvp6134_found)"
+eval "$(fn7 load_decoder)"
+dec() {   # $1: when the chip answers: now | reset | never; $2: GPIO1_2 an output at this level
+    when="$1"; ids=0; reset=0; mods=""
+    r_mux=0x00000001; r_dir=0x000000C0; r_crg=0x5520FF02
+    [ -n "${2:-}" ] && r_dir=0x000000C4
+    lvl="${2:-0}"
+    # devmem and dmesg run inside $(...), so state lives in a file.
+    printf '%s %s %s %s %s\n' "$r_mux" "$r_dir" "$r_crg" 0 "$lvl" > "$probe_log"
+    st() { read -r r_mux r_dir r_crg reset lvl < "$probe_log"; }
+    put() { printf '%s %s %s %s %s\n' "$r_mux" "$r_dir" "$r_crg" "$reset" "$lvl" > "$probe_log"; }
+    devmem() {
+        st
+        if [ $# -eq 2 ]; then
+            case $1 in 0x200f00c0) echo "$r_mux" ;; 0x20160400) echo "$r_dir" ;; 0x2003002c) echo "$r_crg" ;;
+                0x20160010) printf '0x%08X\n' $((lvl ? 4 : 0)) ;; esac
+            return
+        fi
+        case $1 in 0x200f00c0) r_mux=$3 ;; 0x20160400) r_dir=$3 ;; 0x2003002c) r_crg=$3 ;;
+            0x20160010) lvl=$((($3 & 4) != 0)); [ "$lvl" = 1 ] && reset=1 ;; esac
+        put
+    }
+    dmesg() { i=0; while [ $i -lt "$ids" ]; do echo "Device (0x60) ID OK... 90"; i=$((i + 1)); done; }
+    insmod() {
+        mods="$mods $1"
+        st
+        case $1 in nvp6134_ex.ko)
+            [ "$when" = now ] || { [ "$when" = reset ] && [ "$reset" = 1 ]; } && ids=$((ids + 1)) ;;
+        esac
+        return 0
+    }
+    rmmod() { mods="$mods -$1"; return 0; }
+    sleep() { :; }
+    load_decoder
+    st
+    printf 'mods=%s mux=%s dir=%s crg=%s lvl=%s\n' "${mods# }" "$r_mux" "$(printf 0x%x "$r_dir")" "$(printf 0x%x "$r_crg")" "$lvl"
+}
+T "mods=gpioi2c.ko nvp6134_ex.ko -open_nvp6134_ex nvp6134_ex.ko mux=0x00000001 dir=0xc0 crg=0x5524ff02 lvl=0" "$(dec now)" \
+   "NVP6134 answers -> 27 MHz, its driver again, GPIO1_2 untouched"
+T "mods=gpioi2c.ko nvp6134_ex.ko -open_nvp6134_ex nvp6134_ex.ko -open_nvp6134_ex nvp6134_ex.ko mux=0 dir=0xc4 crg=0x5524ff02 lvl=1" "$(dec reset)" \
+   "NVP6134 answers after GPIO1_2 -> reset released, 27 MHz, its driver again"
+T "mods=gpioi2c.ko nvp6134_ex.ko -open_nvp6134_ex nvp6134_ex.ko -open_nvp6134_ex nvp6114_ex.ko mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0" "$(dec never)" \
+   "no NVP6134 -> GPIO1_2 put back, the NVP6114's driver, the clock untouched"
+T "mods=gpioi2c.ko nvp6134_ex.ko -open_nvp6134_ex nvp6134_ex.ko -open_nvp6134_ex nvp6114_ex.ko mux=0x00000001 dir=0xc4 crg=0x5520ff02 lvl=0" "$(dec never 0)" \
+   "no NVP6134, GPIO1_2 an output driven low -> low again, not left high"
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "All load_hisilicon regression checks passed."
