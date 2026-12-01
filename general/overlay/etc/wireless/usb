@@ -478,13 +478,22 @@ if [ "$1" = "atbm603x-xm530" ]; then
 	exit $?
 fi
 
-# Fullhan FH8852V200: nothing else loads the dwc2 USB host on this SoC. The
-# false overcurrent its VBUS sense causes is handled in the kernel
-# (CONFIG_USB_DWC2_VBVALIDOVEN).
+# FH8852V200 RTL8733BU (USB 0bda:f72b). Nothing else loads the dwc2 USB host
+# on this SoC; the false overcurrent from its VBUS sense is handled in the
+# kernel (CONFIG_USB_DWC2_VBVALIDOVEN). A failure here sends S40network to the
+# wired port instead of an ifup of a wlan0 that does not exist.
 if [ "$1" = "rtl8733bu-fh8852v200" ]; then
-	modprobe dwc2
-	modprobe 8733bu
-	exit 0
+	modprobe dwc2 || exit 1
+	modprobe 8733bu || exit 1
+	# wlan0 appears once the dongle has enumerated and taken its firmware
+	i=0
+	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -e /sys/class/net/wlan0 ]
+	exit $?
 fi
+
 
 exit 1
