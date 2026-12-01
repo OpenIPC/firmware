@@ -139,6 +139,8 @@ ALL_BOARDS = [
     "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
     # Rockchip
     "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1126_lite",
+    # rk3588_lite and rk3568_lite (Orange Pi 5 Plus, NanoPi R5C) are in
+    # WEEKLY_BOARDS
     # Xiongmai
     # xm550 is firmware-identical to xm530 --- built once and served via
     # xm530's BR2_OPENIPC_SOC_ALIASES (manifest @alias).
@@ -201,6 +203,8 @@ UNBUILT_BOARDS = {
     # T41 publishes its toolchain ahead of its boards (#2877), whose build
     # needs toolchain.ingenic-t41 to exist.
     "t41_toolchain": "toolchain config, produces no firmware image",
+    # Publishes toolchain.rockchip-rk35xx for rk3588_lite and rk3568_lite.
+    "rk35xx_toolchain": "toolchain config, produces no firmware image",
     "s2l22m_lite": "no variant set; Ambarella S2L has no board directory",
     "s2l33m_lite": "no variant set; Ambarella S2L has no board directory",
 
@@ -303,7 +307,8 @@ SMOKE_BOARDS = [
 # pair compile their own gcc and musl before the firmware, and change rarely.
 # The Axera boards are new and not yet run on a camera, so a weekly image is
 # enough until they are (#2670); ax630c_lite (Sipeed MaixCAM2, an SD card
-# image) has been booted only in QEMU.
+# image) has been booted only in QEMU. rk3588_lite and rk3568_lite (SD-card and
+# eMMC images, about half an hour each) have run on no board yet.
 #
 # A pull request builds them only for a change nothing else covers: their own
 # defconfigs, their board directory, or a package no nightly board builds. A
@@ -316,7 +321,7 @@ SMOKE_BOARDS = [
 # nightly that skips because HEAD has not moved skips them too; they wait for the
 # next WEEKLY_DAY with a new commit.
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
-                 "ax630c_lite"]
+                 "ax630c_lite", "rk3588_lite", "rk3568_lite"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
@@ -325,10 +330,6 @@ WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 # matrix fails --self-test instead of quietly skipping CI.
 UNBUILT_FAMILIES = {
     ("br-ext-chip-grainmedia", "gm8126"),
-    # rk3588_lite and rk3568_lite download toolchain.rockchip-rk35xx, which
-    # rk35xx_toolchain (toolchain.yml) has not published yet. They move to
-    # ALL_BOARDS once it is.
-    ("br-ext-chip-rockchip", "rk35xx"),
     ("br-ext-chip-ti", "dm36x"),
 }
 
