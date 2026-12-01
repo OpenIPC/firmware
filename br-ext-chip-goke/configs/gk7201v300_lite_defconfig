@@ -77,5 +77,9 @@ BR2_PACKAGE_ATBM603X_COMB_OPENIPC=y
 # SPI TFT support for the boards that have one (the XM G2-WR-V robot); inert
 # without /etc/lcd_cfg.json
 BR2_PACKAGE_OPENIPC_SPILCD=y
+
+# Pan/tilt and IR-cut behind the MX2208A serial driver XM's PTZ boards of this
+# die carry (the G2-WR-V robot); inert without /etc/mx2208a.conf
+BR2_PACKAGE_OPENIPC_MX2208A=y
 BR2_PACKAGE_YAML_CLI=y
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"

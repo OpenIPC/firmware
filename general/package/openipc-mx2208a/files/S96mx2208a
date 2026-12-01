@@ -1,0 +1,30 @@
+#!/bin/sh
+#
+# MX2208A pan/tilt and IR-cut, for boards that have /etc/mx2208a.conf.
+# The coils are released first: the chip powers up with whatever word it
+# last latched. The head is homed only when the config asks for it, since
+# homing runs it into both stops. The follower keeps the IR-cut filter in
+# step with majestic's day/night decision.
+
+CONF=/etc/mx2208a.conf
+PID=/var/run/mx2208a.pid
+
+case "$1" in
+	start)
+		[ -e "$CONF" ] || exit 0
+		mx2208a off
+		grep -q '^home_at_boot=1' "$CONF" && mx2208a home
+		start-stop-daemon -S -b -m -p "$PID" -x /usr/bin/mx2208a -- follow
+		;;
+
+	stop)
+		[ -e "$PID" ] && start-stop-daemon -K -p "$PID" -s TERM
+		rm -f "$PID"
+		mx2208a off 2>/dev/null
+		;;
+
+	*)
+		echo "Usage: $0 {start|stop}"
+		exit 1
+		;;
+esac
