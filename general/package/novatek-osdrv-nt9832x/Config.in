@@ -1,0 +1,10 @@
+config BR2_PACKAGE_NOVATEK_OSDRV_NT9832X
+	bool "novatek-osdrv-nt9832x"
+	depends on BR2_LINUX_KERNEL
+	depends on BR2_OPENIPC_SOC_FAMILY = "nt9832x"
+	help
+	  novatek-osdrv-nt9832x - the NT9832x SDK's HDAL kernel modules
+	  (display, video processing, codecs, OSD, 2D, audio, capture) for
+	  the NT98321 and NT98323, and load_novatek to insert them.
+
+	  https://openipc.org

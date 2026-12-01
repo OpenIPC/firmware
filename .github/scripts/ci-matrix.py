@@ -136,7 +136,7 @@ ALL_BOARDS = [
     # Grainmedia
     "gm8135_lite", "gm8136_lite",
     # Novatek
-    "nt98562_lite", "nt98566_lite",
+    "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
     # Rockchip
     "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1126_lite",
     # Xiongmai
