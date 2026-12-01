@@ -139,6 +139,8 @@ ALL_BOARDS = [
     "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
     # Rockchip
     "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1126_lite",
+    # rk3588_lite and rk3568_lite (Orange Pi 5 Plus, NanoPi R5C) are in
+    # WEEKLY_BOARDS
     # Xiongmai
     # xm550 is firmware-identical to xm530 --- built once and served via
     # xm530's BR2_OPENIPC_SOC_ALIASES (manifest @alias).
@@ -201,6 +203,8 @@ UNBUILT_BOARDS = {
     # T41 publishes its toolchain ahead of its boards (#2877), whose build
     # needs toolchain.ingenic-t41 to exist.
     "t41_toolchain": "toolchain config, produces no firmware image",
+    # Publishes toolchain.rockchip-rk35xx for rk3588_lite and rk3568_lite.
+    "rk35xx_toolchain": "toolchain config, produces no firmware image",
     "s2l22m_lite": "no variant set; Ambarella S2L has no board directory",
     "s2l33m_lite": "no variant set; Ambarella S2L has no board directory",
 
@@ -303,7 +307,8 @@ SMOKE_BOARDS = [
 # pair compile their own gcc and musl before the firmware, and change rarely.
 # The Axera boards are new and not yet run on a camera, so a weekly image is
 # enough until they are (#2670); ax630c_lite (Sipeed MaixCAM2, an SD card
-# image) has been booted only in QEMU.
+# image) has been booted only in QEMU. rk3588_lite and rk3568_lite (SD-card and
+# eMMC images, about half an hour each) have run on no board yet.
 #
 # A pull request builds them only for a change nothing else covers: their own
 # defconfigs, their board directory, or a package no nightly board builds. A
@@ -316,7 +321,7 @@ SMOKE_BOARDS = [
 # nightly that skips because HEAD has not moved skips them too; they wait for the
 # next WEEKLY_DAY with a new commit.
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
-                 "ax630c_lite"]
+                 "ax630c_lite", "rk3588_lite", "rk3568_lite"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
@@ -402,7 +407,13 @@ NOT_BUILT = {
 # Buildroot by `make toolchain`, and legacy nests another package tree. None has
 # a Config.in, so the "no symbols -> widen" rule already covers them;
 # --self-test pins that so a Config.in appearing in one is noticed.
-PACKAGE_NON_PACKAGES = {"all-patches", "all-patches-neo", "busybox", "gcc", "legacy"}
+# all-patches-nokernel is all-patches without linux/, as symlinks, for boards
+# whose kernel is not an OpenIPC/linux tree (rk35xx: Rockchip's 6.1, where
+# linux/0010's scripts/mkcompile_h hunk does not apply), and its own linux/
+# with that kernel tarball's hash; --self-test keeps it in step with
+# all-patches.
+PACKAGE_NON_PACKAGES = {"all-patches", "all-patches-neo", "all-patches-nokernel",
+                        "busybox", "gcc", "legacy"}
 
 # LICENSE and README are anchored to a whole filename. Unanchored they would
 # also match LICENSES/vendor.txt and READMEgenerator.c, dropping real code into
@@ -955,6 +966,27 @@ def self_test():
                 f"{board} is in UNBUILT_BOARDS but ALL_BOARDS builds it; drop it")
         elif not reason.strip():
             problems.append(f"{board} is in UNBUILT_BOARDS with no reason given")
+
+    # 2c. all-patches-nokernel links every all-patches/<pkg> but linux.
+    base = f"{REPO_ROOT}/general/package"
+    want = {d for d in os.listdir(f"{base}/all-patches")
+            if d != "linux" and os.path.isdir(f"{base}/all-patches/{d}")}
+    #     Its own linux/ holds the kernel tarball's hash only, no patch.
+    have, odd = set(), []
+    for d in os.listdir(f"{base}/all-patches-nokernel"):
+        p = f"{base}/all-patches-nokernel/{d}"
+        if os.path.islink(p) and os.readlink(p) == f"../all-patches/{d}":
+            have.add(d)
+        elif d == "linux" and not os.path.islink(p) and os.path.isdir(p) and \
+                os.listdir(p) == ["linux.hash"]:
+            continue
+        else:
+            odd.append(d)
+    if want != have or odd:
+        problems.append(
+            f"general/package/all-patches-nokernel/ must link ../all-patches/<pkg> for "
+            f"every package but linux (linux/ holds linux.hash only): missing "
+            f"{sorted(want - have)}, extra {sorted((have - want) | set(odd))}")
 
     # 3. Same contract for packages. This is the check that catches a defconfig
     #    or a _DEPENDENCIES edit quietly taking a package out of the matrix.

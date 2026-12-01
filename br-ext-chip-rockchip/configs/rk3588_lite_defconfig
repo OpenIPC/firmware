@@ -1,0 +1,90 @@
+# OpenIPC
+#
+# Rockchip RK3588 (4x Cortex-A76 + 4x Cortex-A55, aarch64), Orange Pi 5 Plus:
+# an NVR board booted from its eMMC or an SD card, ext4 root, no squashfs.
+# The kernel and toolchain are shared with the other rk35xx board
+# (SOC_FAMILY rk35xx). Layouts, and what U-Boot has to provide:
+# board/rk35xx/post-image.sh and rk3588-genimage.cfg.
+#
+BR2_OPENIPC_SOC_VENDOR="rockchip"
+BR2_OPENIPC_SOC_MODEL="rk3588"
+BR2_OPENIPC_SOC_FAMILY="rk35xx"
+BR2_OPENIPC_VARIANT="lite"
+
+# Architecture
+BR2_aarch64=y
+BR2_cortex_a76_a55=y
+
+# Toolchain -- aarch64 musl, 6.1 kernel headers: toolchain.rockchip-rk35xx,
+# built by rk35xx_toolchain_defconfig
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
+BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
+BR2_TOOLCHAIN_EXTERNAL_URL="https://github.com/openipc/firmware/releases/download/$(OPENIPC_TOOLCHAIN).tgz"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="aarch64-openipc-linux-musl"
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_6_1=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_MUSL=y
+BR2_GCC_VERSION_13_X=y
+BR2_TOOLCHAIN_EXTERNAL_CXX=y
+
+# Kernel -- Rockchip's 6.1 vendor kernel (6.1.115) as Armbian carries it,
+# branch rk-6.1-rkr5.1, pinned. OpenIPC/linux has no rk35xx branch yet.
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github.com/armbian/linux-rockchip/archive/372ce582b94a3360a29727c3c49c88bb7509da22.tar.gz"
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/rk35xx.generic.config"
+# Image for the SD card's FAT; post-image.sh makes it and the DTB the
+# eMMC's FIT (fitImage.<soc>), loaded and run at 0x02200000, with the host
+# mkimage.
+BR2_LINUX_KERNEL_IMAGE=y
+BR2_LINUX_KERNEL_UIMAGE_LOADADDR="0x02200000"
+BR2_PACKAGE_HOST_UBOOT_TOOLS=y
+BR2_PACKAGE_HOST_UBOOT_TOOLS_FIT_SUPPORT=y
+BR2_LINUX_KERNEL_DTS_SUPPORT=y
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="rockchip/rk3588-orangepi-5-plus"
+# Every patch the tree applies but the kernel ones: those are made for the
+# OpenIPC/linux trees (linux/0010 does not apply to a 6.1 scripts/mkcompile_h).
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL)/package/all-patches-nokernel"
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/post-image.sh"
+
+# ext4 root, read-write: mmcblk0p4 on the eMMC, mmcblk1p2 on the SD card
+BR2_TARGET_ROOTFS_EXT2=y
+BR2_TARGET_ROOTFS_EXT2_4=y
+BR2_TARGET_ROOTFS_EXT2_LABEL="rootfs"
+BR2_TARGET_ROOTFS_EXT2_SIZE="128M"
+BR2_PACKAGE_HOST_DOSFSTOOLS=y
+BR2_PACKAGE_HOST_GENIMAGE=y
+BR2_PACKAGE_HOST_MTOOLS=y
+
+# Filesystem
+BR2_PACKAGE_BUSYBOX_CONFIG="$(BR2_EXTERNAL)/package/busybox/busybox.config"
+BR2_PACKAGE_E2FSPROGS=y
+# BR2_PACKAGE_E2FSPROGS_FSCK is not set
+BR2_PACKAGE_EXFATPROGS=y
+BR2_PACKAGE_LINUX_FIRMWARE=y
+# RTL8125B: both Ethernet ports, r8169
+BR2_PACKAGE_LINUX_FIRMWARE_RTL_8169=y
+BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7601U=y
+BR2_PACKAGE_LINUX_FIRMWARE_RALINK_RT2XX=y
+BR2_PACKAGE_UBOOT_TOOLS=y
+BR2_PACKAGE_ZLIB=y
+# BR2_PACKAGE_IFUPDOWN_SCRIPTS is not set
+
+# Packages
+BR2_PACKAGE_DROPBEAR_OPENIPC=y
+BR2_PACKAGE_IPCTOOL=y
+BR2_PACKAGE_IW=y
+BR2_PACKAGE_LIBCURL_OPENIPC=y
+BR2_PACKAGE_LIBCURL_OPENIPC_CURL=y
+# BR2_PACKAGE_LIBCURL_OPENIPC_PROXY_SUPPORT is not set
+# BR2_PACKAGE_LIBCURL_OPENIPC_COOKIES_SUPPORT is not set
+# BR2_PACKAGE_LIBCURL_OPENIPC_EXTRA_PROTOCOLS_FEATURES is not set
+BR2_PACKAGE_LIBEVENT_OPENIPC=y
+BR2_PACKAGE_MBEDTLS_OPENIPC=y
+BR2_PACKAGE_VTUND_OPENIPC=y
+BR2_PACKAGE_WIREGUARD_TOOLS=y
+BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC=y
+# BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC_CLI is not set
+BR2_PACKAGE_USB_MODESWITCH_DATA=y
+BR2_PACKAGE_YAML_CLI=y

@@ -1,0 +1,33 @@
+# OpenIPC
+#
+# TOOLCHAIN-ONLY config for Rockchip RK3588/RK3568 (aarch64).
+#
+# Bootstraps the aarch64 musl toolchain published as
+# toolchain.rockchip-rk35xx.tgz (consumed by rk3588_lite and rk3568_lite),
+# DECOUPLED from the firmware package set -- see
+# hi3519dv500_toolchain_defconfig for why this exists as its own config.
+# Used only by .github/workflows/toolchain.yml.
+#
+BR2_OPENIPC_SOC_VENDOR="rockchip"
+BR2_OPENIPC_SOC_MODEL="rk35xx"
+BR2_OPENIPC_SOC_FAMILY="rk35xx"
+
+# Architecture: Cortex-A55, which both SoCs have (RK3588 adds Cortex-A76
+# cores, same ARMv8.2-A), so its code runs on either.
+BR2_aarch64=y
+BR2_cortex_a55=y
+
+# Toolchain -- aarch64 musl, 6.1 kernel headers (the vendor kernel the
+# boards run). Same block as the lite defconfigs so the produced toolchain
+# matches what the firmware expects.
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
+BR2_TOOLCHAIN_EXTERNAL_URL="https://github.com/openipc/firmware/releases/download/$(OPENIPC_TOOLCHAIN).tgz"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="aarch64-openipc-linux-musl"
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_6_1=y
+# This config builds no kernel, so the BR2_KERNEL_HEADERS choice would fall
+# back to its newest-series default. Pin it to 6.1 to match the target.
+BR2_KERNEL_HEADERS_6_1=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_MUSL=y
+BR2_GCC_VERSION_13_X=y
+BR2_TOOLCHAIN_EXTERNAL_CXX=y
