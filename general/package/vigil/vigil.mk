@@ -58,6 +58,37 @@ VIGIL_DEPENDENCIES += mbedtls-openipc
 # Camera sound: AAC (faad2, GPL-2.0-or-later) and Opus (libopus, BSD).
 VIGIL_DEPENDENCIES += faad2 opus
 
+# RAID: md and its personalities as modules (none of them in the kernel's
+# image, which the bootloaders of these boards read only 2 MB of), and
+# mdadm, which vigild runs to make, assemble and repair the arrays. vigild
+# loads the modules itself before it runs mdadm. RAID 6 is left out: it
+# needs four disks for two disks' worth of room, and these boards have one
+# SATA port. mdmon, which mdadm's install-bin adds, serves only external
+# (IMSM, DDF) metadata, which vigild never makes.
+ifeq ($(BR2_PACKAGE_VIGIL_RAID),y)
+VIGIL_DEPENDENCIES += mdadm
+define VIGIL_LINUX_CONFIG_FIXUPS
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MD)
+	$(call KCONFIG_SET_OPT,CONFIG_BLK_DEV_MD,m)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MD_LINEAR)
+	$(call KCONFIG_SET_OPT,CONFIG_MD_RAID0,m)
+	$(call KCONFIG_SET_OPT,CONFIG_MD_RAID1,m)
+	$(call KCONFIG_SET_OPT,CONFIG_MD_RAID10,m)
+	$(call KCONFIG_SET_OPT,CONFIG_MD_RAID456,m)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MD_MULTIPATH)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MD_FAULTY)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MD_CLUSTER)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_BCACHE)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_BLK_DEV_DM)
+endef
+# At the end: with per-package directories mdadm's own copy would bring it
+# back.
+define VIGIL_REMOVE_MDMON
+	rm -f $(TARGET_DIR)/sbin/mdmon
+endef
+VIGIL_TARGET_FINALIZE_HOOKS += VIGIL_REMOVE_MDMON
+endif
+
 # No /etc/vigil.yaml in the image: S95vigil has the vigild built here write
 # its defaults there at the first start (vigild -f /dev/null -K 0 -w), so the
 # file always matches the vigild of the image, whatever main was when it was
