@@ -260,6 +260,12 @@ ifeq ($(BR2_TARGET_ROOTFS_EXT2),y)
 ifneq ($(wildcard $(TARGET)/images/sdcard.img),)
 	@$(call REPACK_SD)
 endif
+# An eMMC board (rk35xx) also gets the two files U-Boot's recovery writes to
+# the eMMC: the kernel FIT and the ext4 rootfs (board's post-image.sh).
+ifneq ($(wildcard $(TARGET)/images/fitImage.$(subst ",,$(BR2_OPENIPC_SOC_MODEL))),)
+	@$(call CHECK_SIZE,fitImage.$(BR2_OPENIPC_SOC_MODEL),32768)
+	@$(call REPACK_EMMC)
+endif
 endif
 endif
 
@@ -430,6 +436,20 @@ define REPACK_SD
 	# Checksums first, as in REPACK_FIRMWARE.
 	cd $(TARGET)/images && tar -czf openipc.$(BR2_OPENIPC_SOC_MODEL)-sd-$(BR2_OPENIPC_VARIANT).tgz \
 		sdcard.img.$(BR2_OPENIPC_SOC_MODEL).md5sum sdcard.img.$(BR2_OPENIPC_SOC_MODEL)
+	rm -f $(TARGET)/images/*.md5sum
+endef
+
+# The eMMC package: the kernel FIT and the ext4 rootfs that U-Boot's
+# recovery fetches and writes to the eMMC's kernel and root partitions
+# (rk35xx: post-image.sh made them under these names).
+define REPACK_EMMC
+	cd $(TARGET)/images && \
+		md5sum fitImage.$(BR2_OPENIPC_SOC_MODEL) > fitImage.$(BR2_OPENIPC_SOC_MODEL).md5sum && \
+		md5sum rootfs.ext4.$(BR2_OPENIPC_SOC_MODEL) > rootfs.ext4.$(BR2_OPENIPC_SOC_MODEL).md5sum
+	# Checksums first, as in REPACK_FIRMWARE.
+	cd $(TARGET)/images && tar -czf openipc.$(BR2_OPENIPC_SOC_MODEL)-emmc-$(BR2_OPENIPC_VARIANT).tgz \
+		fitImage.$(BR2_OPENIPC_SOC_MODEL).md5sum rootfs.ext4.$(BR2_OPENIPC_SOC_MODEL).md5sum \
+		fitImage.$(BR2_OPENIPC_SOC_MODEL) rootfs.ext4.$(BR2_OPENIPC_SOC_MODEL)
 	rm -f $(TARGET)/images/*.md5sum
 endef
 
