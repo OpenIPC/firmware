@@ -74,9 +74,10 @@ IPCTOOL_HISI_hi3536dv100 = 3536d
 # route is a HiSilicon UART0 base in chipid.c's dispatch. Dropping it takes
 # hal_hisi.c and ispreg.c out of the library altogether.
 #
-# hi3520dv200 and gk710x are deliberately absent from the table above. The
-# 3520DV200 ID sets no chip_generation at all, and no ID in ipctool's table
-# matches a GK7101/GK7102, so neither has a generation to name -- they keep
+# hi3520dv200, hi3521dv100 and gk710x are deliberately absent from the table
+# above. The 3520DV200 ID, and the 0xBDA9D100 one that names 3521DV100 and
+# 3520DV400, set no chip_generation at all, and no ID in ipctool's table
+# matches a GK7101/GK7102, so none has a generation to name -- they keep
 # every one rather than be trimmed on a guess.
 IPCTOOL_HISI_VENDOR_allwinner  = none
 IPCTOOL_HISI_VENDOR_anyka      = none
