@@ -24,6 +24,16 @@ mmz_size=$((mem_total - os_mem_size))M
 SDK_TYPE=$(fw_printenv -n sdktype 2>/dev/null)
 SDK_TYPE=${SDK_TYPE:=8d1}
 
+# The board's analog video decoder, from the environment. A Xiongmai DVR
+# holds its Nextchip NVP6134 in reset on GPIO1_2 (pin 72, muxctrl_reg48)
+# until software drives it high, so nothing answers on gpioi2c before that,
+# and no probe can tell that board from one without a decoder. On an NVR
+# the same pin is TEMPER_DQ, the temperature sensor's 1-wire line, which
+# must not be driven. So the pin is touched only on a board that says it
+# has the chip:
+#   fw_setenv decoder nvp6134
+DECODER=$(fw_printenv -n decoder 2>/dev/null)
+
 report_error() {
 	echo "******* Error: There's something wrong, please check! *****"
 	exit 1
@@ -179,38 +189,54 @@ nvp6134_found() {
 	return 1
 }
 
-# The analog video decoder. The NVP6134's driver takes no mode parameters
-# (only nvp6134_mode): given the NVP6114's, it does not load. Xiongmai DVRs
-# hold the NVP6134 in reset on GPIO1_2 (pin 72, muxctrl_reg48) until
-# software drives it high, as their own driver does; where nothing answers
-# then either, the pin is put back as it was: its level, direction and
-# function. (Elsewhere the pin is TEMPER_DQ, a 1-wire line that idles high.) The NVP6134 is clocked from
-# the SoC's VI_ADC_CLK, which must be 27 MHz (PERI_CRG11 bits 19:18 = 01):
-# at the 54 MHz of the 8D1 setting it sees no camera. Its driver is loaded
-# again after that, to set the chip up at its clock. Without an NVP6134,
-# the NVP6114's driver as before.
-load_decoder() {
-	insmod gpioi2c.ko
-	if ! nvp6134_found; then
-		mux=$(devmem 0x200f00c0 32)
-		dir=$(devmem 0x20160400 32)
-		lvl=$(devmem 0x20160010 32)
-		devmem 0x200f00c0 32 0
-		devmem 0x20160400 32 $((dir | 0x04))
-		devmem 0x20160010 32 0xff
-		sleep 1
-		if ! nvp6134_found; then
-			devmem 0x20160010 32 "$lvl"
-			devmem 0x20160400 32 "$dir"
-			devmem 0x200f00c0 32 "$mux"
-			insmod nvp6114_ex.ko vdec_mode=1 outmode=3
-			return
-		fi
-	fi
+# The NVP6134 is clocked from the SoC's VI_ADC_CLK, which must be 27 MHz
+# (PERI_CRG11 bits 19:18 = 01): at the 54 MHz of the 8D1 setting it sees
+# no camera.
+nvp6134_clock() {
 	crg=$(devmem 0x2003002c 32)
 	devmem 0x2003002c 32 $(((crg & ~0xc0000) | 0x40000))
-	rmmod open_nvp6134_ex 2>/dev/null || rmmod nvp6134_ex 2>/dev/null
-	insmod nvp6134_ex.ko
+}
+
+# The Xiongmai reset: GPIO1_2 as a GPIO, an output, high. Only bit 2 of the
+# data register is written (its address masks the others).
+nvp6134_release() {
+	devmem 0x200f00c0 32 0
+	dir=$(devmem 0x20160400 32)
+	devmem 0x20160400 32 $((dir | 0x04))
+	devmem 0x20160010 32 0xff
+}
+
+# vigil drives the decoder itself, over /dev/gpioi2c (its AFE layer), so on
+# its images (vigild is in them) no vendor decoder driver is loaded: two
+# drivers would fight over the chip's bank register (0xFF). The board's own
+# part -- gpioi2c, the reset, the clock -- is done here all the same.
+vigil_image() {
+	[ -x /usr/bin/vigild ]
+}
+
+# The analog video decoder. The NVP6134's driver takes no mode parameters
+# (only nvp6134_mode): given the NVP6114's, it does not load. A board with
+# decoder=nvp6134 gets its clock, then its reset released, before anything
+# talks to the chip. Elsewhere GPIO1_2 is left alone; without vigil, an
+# NVP6134 that answers anyway gets 27 MHz and its driver loaded again at
+# that clock, and without one the NVP6114's driver is loaded as before.
+load_decoder() {
+	insmod gpioi2c.ko
+	if [ "$DECODER" = nvp6134 ]; then
+		nvp6134_clock
+		nvp6134_release
+	fi
+	vigil_image && return
+	if [ "$DECODER" = nvp6134 ]; then
+		sleep 1
+		insmod nvp6134_ex.ko
+	elif nvp6134_found; then
+		nvp6134_clock
+		rmmod open_nvp6134_ex 2>/dev/null || rmmod nvp6134_ex 2>/dev/null
+		insmod nvp6134_ex.ko
+	else
+		insmod nvp6114_ex.ko vdec_mode=1 outmode=3
+	fi
 }
 
 insert_ko() {
