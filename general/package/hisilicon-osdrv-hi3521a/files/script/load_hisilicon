@@ -179,7 +179,20 @@ remove_audio() {
 	rmmod open_aio
 }
 
+# vigil drives the decoder itself over /dev/i2c-0 (its AFE layer: the
+# NVP6124, NVP6124B and TP2823), so on its images (vigild is in them) no
+# vendor decoder driver is loaded: two drivers would fight over the chip's
+# bank register (0xFF on the NVP6124, the page register 0x40 on the
+# TP2823), and the vendor's would hold the bus address as its client.
+vigil_image() {
+	[ -x /usr/bin/vigild ]
+}
+
 insert_ad() {
+	if vigil_image; then
+		echo "vigil drives the decoder: no vendor driver for ad_type '$AD_TYPE'"
+		return
+	fi
 	case $AD_TYPE in
 	nvp6124|6124)
 		load open_nvp6124
