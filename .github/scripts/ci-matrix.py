@@ -397,7 +397,7 @@ NOT_BUILT = {
     # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi
     # drivers beside it are.
     "rtl8733bu-openipc", "rtl8811cu-openipc",
-    "rtl8812au", "rtl8812au-openipc", "rtl88x2eu-openipc", "rtw-hostapd", "rubyfpv",
+    "rtl8812au", "rtl8812au-openipc", "rtl88x2cu-openipc", "rtl88x2eu-openipc", "rtw-hostapd", "rubyfpv",
     "siproxd-openipc", "ssv615x-openipc", "ssv635x-openipc", "txw8301-openipc",
     "uqmi-openipc", "usb-dual-role", "vdec-openipc", "venc-openipc",
     "w1-ds18b20", "waybeam",
