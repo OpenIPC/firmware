@@ -1856,7 +1856,7 @@ mtd_stage_tried=
 # cannot, the reason is left in $mtd_stage_why, which stays empty where no
 # board asked for a stage.
 mtd_stage_usable() {
-	local need=${1:-0} dev n flags size peb io cap magic
+	local need=${1:-0} dev n flags size peb io cap bad w ubi= odd=0 first= vols i=0
 	mtd_stage_why= mtd_stage_mtd=
 	mtd_stage_name=$(sed -n 's/^STAGE_MTD=//p' "$SYSUPGRADE_CONF" 2>&3 | tail -1 | tr -d "\"' ")
 	[ -n "$mtd_stage_name" ] || return 1
@@ -1913,26 +1913,51 @@ mtd_stage_usable() {
 	# A boot loader may look in a spare partition for an update of its own and
 	# apply whatever it finds there on the next boot, so erasing one would drop
 	# a pending update. Only a blank partition, or one an earlier run left a UBI
-	# stage on, is taken.
-	magic=$(xxd -p -l 4 "$MTDCHR$n" 2>&3)
-	case "$magic" in
-		ffffffff) ;;
-		55424923)
-			# Any UBI image starts so. Only one holding the single volume
-			# a stage makes is an earlier stage; one attached already is
-			# left to stage_on_mtd, which refuses it.
-			if ! mtd_stage_ubi_of "$n" >&3 && [ "$(mtd_ubi_volumes "$n")" != sysupgrade ]; then
+	# stage on, is taken. The first word of every eraseblock is read: a vendor
+	# file system can start with an erased block, and UBI puts an erase-counter
+	# header in each block it has used.
+	#
+	# A factory-bad block reads as whatever the chip returns, and busybox has no
+	# way to ask which blocks are bad. The kernel counts them in sysfs, so that
+	# many blocks that are neither erased nor UBI are let through, and the UBI
+	# headers are read from the first block that has one.
+	bad=$(cat "$MTD_SYS/$dev/bad_blocks" 2>&3)
+	case "$bad" in "" | *[!0-9]*) bad=0 ;; esac
+	[ "$peb" -gt 0 ] && [ -n "$size" ] || size=1 peb=1
+	while [ $((i * peb)) -lt "$size" ]; do
+		w=$(dd if="$MTDCHR$n" bs=4 skip=$((i * peb / 4)) count=1 2>&3 | xxd -p)
+		case "$w" in
+			ffffffff) ;;
+			55424923) [ -n "$ubi" ] || ubi=$i ;;
+			*)
+				odd=$((odd + 1))
+				[ -n "$first" ] || first="eraseblock $i starts with 0x$w"
+				[ -n "$w" ] || first="eraseblock $i cannot be read" ;;
+		esac
+		i=$((i + 1))
+	done
+	if [ "$odd" -gt "$bad" ]; then
+		mtd_stage_why="it holds data that is not an earlier stage ($first)"
+		return 1
+	fi
+	# Only a UBI image holding the single volume a stage makes, or none at all,
+	# is a stage. An attach on erased flash writes the volume table at once, so
+	# a run stopped before ubimkvol leaves an image with no volumes. One
+	# attached already is left to stage_on_mtd, which refuses it.
+	if [ -n "$ubi" ] && ! mtd_stage_ubi_of "$n" >&3; then
+		vols=$(mtd_ubi_volumes "$n" "$ubi") || vols=" none found"
+		case "$vols" in
+			"" | sysupgrade) ;;
+			*)
 				mtd_stage_why="it holds a UBI image that is not an earlier stage"
-				return 1
-			fi ;;
-		"") mtd_stage_why="it cannot be read"; return 1 ;;
-		*) mtd_stage_why="it holds data that is not an earlier stage (starts with 0x$magic)"; return 1 ;;
-	esac
+				return 1 ;;
+		esac
+	fi
 	mtd_stage_mtd=$dev
 }
 
 # The names of the volumes in the UBI image on mtd number $1, one a line, read
-# off the flash with dd. Attaching an image this run did not make would not be
+# off the flash with dd. $2 is an eraseblock with a UBI header, 0 by default. Attaching an image this run did not make would not be
 # read-only: UBI may scrub or erase eraseblocks as it attaches, and a kernel
 # with gluebi adds an MTD for every volume.
 #
@@ -1948,7 +1973,7 @@ mtd_ubi_volumes() {
 	case "$peb:$size" in *[!0-9a-f:]* | :* | *:) return 1 ;; esac
 	peb=$((0x$peb)) size=$((0x$size))
 	[ "$peb" -gt 0 ] || return 1
-	h=$(dd if="$dev" bs=64 count=1 2>&3 | xxd -p | tr -d '\n')
+	h=$(dd if="$dev" bs=64 skip=$((${2:-0} * peb / 64)) count=1 2>&3 | xxd -p | tr -d '\n')
 	case "$h" in 55424923*) ;; *) return 1 ;; esac
 	[ "${#h}" -eq 128 ] || return 1
 	vid=$((0x$(echo "$h" | cut -c33-40))) data=$((0x$(echo "$h" | cut -c41-48)))
@@ -2531,7 +2556,7 @@ download_firmware() {
 	# marked as being updated.
 	if [ "$stage_dir" != /tmp ]; then
 		sync
-		echo 3 > /proc/sys/vm/drop_caches 2>&3
+		echo 3 2>&3 > /proc/sys/vm/drop_caches
 	fi
 	pick_image_soc
 	if [ "1" != "$skip_md5" ]; then
@@ -3438,7 +3463,7 @@ release_old_root() {
 	busybox umount -l /mnt 2>&3 ||
 		die "Could not let go of the old root; nothing was written."
 	sync
-	echo 3 > /proc/sys/vm/drop_caches 2>&3
+	echo 3 2>&3 > /proc/sys/vm/drop_caches
 }
 
 # A local image path as the RAM phase will see it. pivot_root parks the old

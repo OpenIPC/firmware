@@ -79,7 +79,7 @@ sed -e 's|"$1/etc/os-release"|"${1:-@SB@}@OSRELEASE@"|g' \
     -e "s|/proc/mounts|@SB@/proc/mounts|g" \
     -e "s|/proc/meminfo|@SB@/proc/meminfo|g" \
     -e "s|/proc/sys/vm/min_free_kbytes|@SB@/proc/min_free_kbytes|g" \
-    -e "s|echo 3 > /proc/sys/vm/drop_caches|echo drop_caches >> \"\$FLASH_LOG\"; echo 3 > @SB@/tmp/drop_caches|g" \
+    -e "s|echo 3 \(2>&3 \)\{0,1\}> /proc/sys/vm/drop_caches|echo drop_caches >> \"\$FLASH_LOG\"; echo 3 \1> @SB@/tmp/drop_caches|g" \
     -e "s|/proc/sys/vm/drop_caches|@SB@/tmp/drop_caches|g" \
     -e "s|/proc/sys/vm\\b|@SB@/proc/sys/vm|g" \
     -e "s|/etc/init.d/|@SB@/etc/init.d/|g" \
@@ -3351,12 +3351,16 @@ fi
 STAGE_CONF="$SB/etc/default/sysupgrade"
 STAGE_ENV="SYSUPGRADE_CONF=$STAGE_CONF MTD_SYS=$SB/sys/class/mtd MTDCHR=$SB/dev/mtd"
 # stage_setup <partition size, hex as /proc/mtd prints it> <first bytes, printf format> [mtd flags]
+BLANK_MTD="$SB/blank-mtd"
+head -c $((0x01b80000)) /dev/zero | tr '\0' '\377' > "$BLANK_MTD"
 stage_setup() {
     reset_env; ubi_setup ubifs
     mkdir -p "$SB/etc/default" "$SB/dev" "$SB/sys/class/mtd/mtd3"
     printf '# a comment\nSTAGE_MTD=download\n' > "$STAGE_CONF"
     printf 'mtd3: %s 00020000 "download"\n' "$1" >> "$SB/proc/mtd"
-    { printf "$2"; head -c 4096 /dev/zero | tr '\0' '\377'; } > "$SB/dev/mtd3"
+    # Every eraseblock is read, so the partition is there in full, erased.
+    head -c $((0x$1)) "$BLANK_MTD" > "$SB/dev/mtd3"
+    printf "$2" | dd of="$SB/dev/mtd3" conv=notrunc 2>/dev/null
     echo "${3:-0xc00}" > "$SB/sys/class/mtd/mtd3/flags"
     rm -rf "$SB/tmp/stage"
     # Big enough that RAM and the stage are told apart: 4 MB of image.
@@ -3371,7 +3375,8 @@ stage_released() {
     a=$(logged_at "ubiattach -m 3 -d 1"); d=$(logged_at "ubidetach -d 1")
     [ -n "$a" ] && [ -n "$d" ] && [ "$a" -lt "$d" ] && [ ! -d "$SB/tmp/stage" ] && [ ! -d "$SB/sys/class/ubi/ubi1" ]
 }
-# ubi_image <file> <volume>...: a partition as UBI leaves it, in 128 KiB
+# ubi_image <file> <volume>...: written over the partition from eraseblock
+# $UBI_AT (0 when unset), two eraseblocks as UBI leaves them, in 128 KiB
 # eraseblocks with the volume-ID header at 2048 and the data at 4096. The first
 # eraseblock is free and the second holds the volume table, listing the volumes
 # named, so a reader has to look past the first.
@@ -3393,7 +3398,7 @@ ubi_image() {
         printf %s "$ec" | xxd -r -p; ff $((2048 - 64))
         printf %s "$vid" | xxd -r -p; ff $((4096 - 2048 - 64))
         printf %s "$tbl" | xxd -r -p; ff $((131072 - 4096 - 22016))
-    } > "$f"
+    } | dd of="$f" bs=131072 seek="${UBI_AT:-0}" conv=notrunc 2>/dev/null
 }
 # The checksum of the staged image is taken after a drop_caches that follows
 # the stage's mount, so it reads the image back from flash.
@@ -3460,7 +3465,7 @@ STUB_PIVOT_RC=0
 RUN_ENV="$STAGE_ENV"
 run -z -f --archive="$SB/tmp/fw.tgz"
 if ! grep -q "mtd3\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
-    printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": it holds data that is not an earlier stage (starts with 0x53505542)' &&
+    printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": it holds data that is not an earlier stage (eraseblock 0 starts with 0x53505542)' &&
     [ ! -e "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ]; then
     ok "stage: a partition holding a pending boot-loader update is never erased; the image goes to RAM"
 else
@@ -3495,6 +3500,55 @@ for vols in rootfs "sysupgrade rootfs_data" "rootfs rootfs_data"; do
         ok "stage: a UBI image holding '$vols' is never attached or erased; the image goes to RAM"
     else
         bad "stage: a UBI image holding '$vols' must be left alone, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+done
+
+# An attach on erased flash writes the volume table at once, so a run stopped
+# between ubiattach and ubimkvol leaves a UBI image with no volumes. That holds
+# nothing, and is taken.
+stage_setup 01b80000 '\377\377\377\377'
+ubi_image "$SB/dev/mtd3"
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if staged_on_mtd && handed_off && ! printf '%s' "$OUT" | grep -q "Not staging"; then
+    ok "stage: a UBI image with no volumes, left by a run stopped before ubimkvol, is taken"
+else
+    bad "stage: an empty UBI image should be taken, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A vendor file system whose first eraseblock happens to be erased: found by
+# the word at the start of a later block (a JFFS2 node, 0x1985), never erased.
+stage_setup 01b80000 '\377\377\377\377'
+printf '\205\031\003\340' | dd of="$SB/dev/mtd3" bs=131072 seek=5 conv=notrunc 2>/dev/null
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if ! staged_on_mtd && handed_off &&
+    printf '%s' "$OUT" | grep -q 'it holds data that is not an earlier stage (eraseblock 5 starts with 0x851903e0)'; then
+    ok "stage: data past an erased first eraseblock is found, and nothing is erased"
+else
+    bad "stage: a partition with data in eraseblock 5 must be refused, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A factory-bad first eraseblock reads as junk. With the kernel counting one
+# bad block, that one block is let through, and the earlier stage behind it,
+# whose headers start in eraseblock 1, is found and taken. Without the count
+# the same partition is refused.
+for badn in 1 0; do
+    stage_setup 01b80000 '\000\000\000\000'
+    UBI_AT=1 ubi_image "$SB/dev/mtd3" sysupgrade
+    echo "$badn" > "$SB/sys/class/mtd/mtd3/bad_blocks"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if [ "$badn" = 1 ] && staged_on_mtd && handed_off; then
+        ok "stage: a bad first eraseblock the kernel counts is passed over, and the stage behind it is taken"
+    elif [ "$badn" = 0 ] && ! staged_on_mtd && handed_off &&
+        printf '%s' "$OUT" | grep -q 'eraseblock 0 starts with 0x00000000'; then
+        ok "...and the same partition with no bad block counted is refused"
+    else
+        bad "stage: bad_blocks=$badn, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
     fi
 done
 
@@ -3642,7 +3696,7 @@ if [ -n "$OUTSIDE" ]; then
     mkdir -p "$SB/etc/default" "$SB/dev" "$SB/sys/class/mtd/mtd3"
     printf 'STAGE_MTD=download\n' > "$STAGE_CONF"
     printf 'mtd3: 01b80000 00020000 "download"\n' >> "$SB/proc/mtd"
-    head -c 4096 /dev/zero | tr '\0' '\377' > "$SB/dev/mtd3"
+    cp "$BLANK_MTD" "$SB/dev/mtd3"
     echo 0xc00 > "$SB/sys/class/mtd/mtd3/flags"
     rm -rf "$SB/tmp/stage"
     mkdir -p "$OUTSIDE/k" "$OUTSIDE/r"
