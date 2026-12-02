@@ -25,6 +25,7 @@ define BARESIP_OPENIPC_INSTALL_CONF
 #	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/baresip $(BARESIP_OPENIPC_PKGDIR)/files/config
 #	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/baresip $(BARESIP_OPENIPC_PKGDIR)/files/contacts
 
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/baresip
 	cp $(@D)/docs/examples/accounts $(TARGET_DIR)/etc/baresip/accounts.orig
 	cp $(@D)/docs/examples/config $(TARGET_DIR)/etc/baresip/config.orig
 	cp $(@D)/docs/examples/contacts $(TARGET_DIR)/etc/baresip/contacts.orig
