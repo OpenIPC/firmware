@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 9a97dac01989b6fa328c7555a6233027aa672602
+HISILICON_OPENSDK_VERSION = 0efa8a6654999edf9e3f8a355ddc7d9f45200339
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
@@ -34,6 +34,9 @@ HISILICON_OPENSDK_DEPENDENCIES += hisilicon-osdrv-hi3520dv200
 endif
 ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3521A),y)
 HISILICON_OPENSDK_DEPENDENCIES += hisilicon-osdrv-hi3521a
+endif
+ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3531A),y)
+HISILICON_OPENSDK_DEPENDENCIES += hisilicon-osdrv-hi3531a
 endif
 ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3536DV100),y)
 HISILICON_OPENSDK_DEPENDENCIES += hisilicon-osdrv-hi3536dv100
@@ -105,6 +108,13 @@ HISILICON_OPENSDK_MODULE_MAKE_OPTS += XM_SET=V200
 else
 HISILICON_OPENSDK_MODULE_MAKE_OPTS += XM_SET=V500
 endif
+endif
+
+# hi3521a family: the Hi3531A builds on its kernel, but is a die of its own;
+# hi3521a.kbuild gives it only the source drivers that fit it, and none of
+# the Hi3521A's relinked MPP modules.
+ifeq ($(OPENIPC_SOC_FAMILY),hi3521a)
+HISILICON_OPENSDK_MODULE_MAKE_OPTS += HI3521A_DIE=$(if $(filter hi3531a,$(OPENIPC_SOC_MODEL)),hi3531a,hi3521a)
 endif
 
 ifeq ($(OPENIPC_SOC_FAMILY),hi3516ev200)
@@ -872,9 +882,14 @@ endef
 # load_hisilicon's `modprobe open_<m>`. Only the ones it loads ship.
 else ifeq ($(OPENIPC_SOC_FAMILY),hi3521a)
 HISILICON_OPENSDK_KMOD_DST = $(TARGET_DIR)/lib/modules/3.10.0/hisilicon
+ifeq ($(OPENIPC_SOC_MODEL),hi3531a)
+# The Hi3531A (HI3521A_DIE=hi3531a): what its load_hisilicon loads.
+HISILICON_OPENSDK_HI3521A_KO = mmz hiuser hi_media nvp6124 tp2823
+else
 HISILICON_OPENSDK_HI3521A_KO = mmz hiuser hi_media base sys vdec vfmw jpegd \
 	tde region vgs viu vpss vou hifb hdmi rc venc chnl h264e jpege vda ive \
 	nvp6124 tp2823 aio ai ao aenc adec
+endif
 define HISILICON_OPENSDK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(HISILICON_OPENSDK_KMOD_DST)
 	for m in $(HISILICON_OPENSDK_HI3521A_KO); do \
