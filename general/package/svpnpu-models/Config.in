@@ -1,0 +1,16 @@
+config BR2_PACKAGE_SVPNPU_MODELS
+	bool "svpnpu-models"
+	default n
+	help
+	  YOLOv8n object detector compiled for the NPU of HiSilicon's
+	  Hi3516CV610, CV613 and CV608 (the SVP NPU AIBNR also uses), for
+	  majestic's object detection. Eight classes: person, bicycle, car,
+	  motorcycle, bus, truck, cat and dog (majestic reports them as
+	  human, vehicle and animal), and the licence-plate models majestic
+	  reads plates with (lpr.enabled): three NPU networks and their
+	  decoder. The CV610's build, which the CV608 runs too, with the
+	  same outputs; majestic uses them only on a board with more than
+	  64 MB of DRAM. 2.5 MB in a squashfs for the detector, 4.1 MB for
+	  the plates. AGPL-3.0.
+
+	  https://github.com/OpenIPC/svpnpu-models

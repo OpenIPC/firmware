@@ -47,6 +47,14 @@ if ! grep -qP ${CONF} ${BR2_CONFIG}; then
 	fi
 fi
 
+# mosquitto builds its C++ binding wherever the toolchain has C++, and the
+# binding cannot load once libstdc++ is gone above. Nothing here links it, and
+# it is the last thing naming libgcc_s on a C++-free image (hi3516cv6xx
+# ultimate without zerotier-one), which keeps that alive below too.
+if [ ! -e "${TARGET_DIR}/usr/lib/libstdc++.so.6" ]; then
+	rm -f "${TARGET_DIR}"/usr/lib/libmosquittopp*
+fi
+
 if grep -q "USES_MUSL=y" ${BR2_CONFIG}; then
 	ln -sf libc.so ${TARGET_DIR}/lib/ld-uClibc.so.0
 	ln -sf ../../lib/libc.so ${TARGET_DIR}/usr/bin/ldd
