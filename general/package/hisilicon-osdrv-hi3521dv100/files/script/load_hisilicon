@@ -66,7 +66,13 @@ insert_ko() {
     exit 1;
   fi
 
-  modprobe open_vdec
+  # VBSource=0: decoded pictures come from the common VB pool the
+  # application configures. vigil instead gives each decoder a private
+  # pool sized from that camera's SPS (VBSource=1,
+  # HI_MPI_VDEC_SetChnVBCnt), as on hi3536dv100.
+  vdec_vb=0
+  [ -x /usr/bin/vigild ] && vdec_vb=1
+  modprobe open_vdec VBSource=$vdec_vb
   modprobe open_vfmw
   modprobe open_jpegd
   modprobe open_tde
@@ -78,8 +84,10 @@ insert_ko() {
   modprobe open_vou
   # fb0 (G0) at 1080p ARGB8888 and fb1 (G4), as on hi3536dv100: the SDK
   # EVB's five layers and 4K buffers (about 42 MB) do not fit the MMZ of a
-  # 128 MB board
-  modprobe open_hifb video="hifb:vram0_size:8100,vram1_size:128" softcursor="off"
+  # 128 MB board. vigil draws the pointer on the cursor layer (HC0, fb3).
+  hifb_vram="vram0_size:8100,vram1_size:128"
+  [ -x /usr/bin/vigild ] && hifb_vram="$hifb_vram,vram3_size:128"
+  modprobe open_hifb video="hifb:$hifb_vram" softcursor="off"
   modprobe open_hdmi
 
   modprobe open_rc
