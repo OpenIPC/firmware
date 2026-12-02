@@ -1,11 +1,13 @@
 #!/bin/sh
 # load_fullhan (FH885xV200/V210): where it puts the media pool.
 #
-# vmm.ko's mmz has to start where the kernel's memory (mem=) ends and may run
-# to the end of the DDR. Every V200/V210 camera runs this script, on 64 MB and
-# 128 MB chips, booted by OpenIPC's U-Boot (mem=32M) or with a vendor
-# environment left behind (mem=36M), so each of those is a case below -- and
-# the 64 MB, mem=32M case must stay exactly the layout it always was.
+# vmm.ko's mmz has to start where the kernel's memory (mem=) ends and stop a
+# megabyte short of the end of the DDR, which holds the ARC625's firmware.
+# Every V200/V210 camera runs this script, on 64 MB and 128 MB chips, booted
+# by OpenIPC's U-Boot (mem=32M) or with a vendor environment left behind
+# (mem=36M), so each of those is a case below. Where the pool would come out
+# under 32M on a 64 MB chip, the script lowers mem= in U-Boot's bootargs and
+# reboots, once: the environment is a file here, and reboot a function.
 #
 # Runs the real script under busybox sh, as on the camera, from a wrapper that
 # defines insmod, logger and the GPIO writes away as shell functions -- busybox
@@ -34,18 +36,29 @@ insmod() { echo "insmod $*" >>"$CALLS"; }
 logger() { echo "logger $*" >>"$CALLS"; }
 set_gpio() { :; }
 cd() { :; }
+reboot() { echo "reboot" >>"$CALLS"; }
+fw_printenv() {
+	[ "$1" = -n ] && [ -f "$ENVF" ] || return 1
+	sed -n "s/^$2=//p" "$ENVF" | grep . || return 1
+}
+fw_setenv() {
+	[ -f "$ENVF" ] && [ -z "${ENV_RO:-}" ] || return 1
+	grep -v "^$1=" "$ENVF" >"$ENVF.new"; echo "$1=$2" >>"$ENVF.new"
+	mv "$ENVF.new" "$ENVF"
+}
 # the script defines set_gpio itself; run it with that definition replaced
 sed 's/^set_gpio()$/real_set_gpio()/' "$SCRIPT" >"$WORK/script"
 . "$WORK/script"
 EOF
 
-# run CMDLINE CHIP-FILE-CONTENT
+# run CMDLINE CHIP-FILE-CONTENT [BOOTARGS]: no BOOTARGS, no environment
 run() {
 	printf '%s\n' "$1" >"$work/cmdline"
+	if [ $# -ge 3 ]; then printf 'bootargs=%s\n' "$3" >"$work/env"; else rm -f "$work/env"; fi
 	if [ -n "$2" ]; then printf '%b' "$2" >"$work/chip"; else rm -f "$work/chip"; fi
 	: >"$work/calls"
 	rc=0
-	(SCRIPT="$script" CALLS="$work/calls" WORK="$work" \
+	(SCRIPT="$script" CALLS="$work/calls" WORK="$work" ENVF="$work/env" \
 		LOAD_FULLHAN_CMDLINE="$work/cmdline" LOAD_FULLHAN_CHIP="$work/chip" \
 		busybox sh "$work/wrapper" >"$work/out" 2>&1) || rc=$?
 }
@@ -63,6 +76,20 @@ pool() {
 logged() {
 	if grep -q "^logger .*$1" "$work/calls"; then ok "$2"; else bad "$2 -- no log matching '$1'"; fi
 }
+rebooted() {
+	if [ "$rc" = 0 ] && grep -qx reboot "$work/calls" && ! grep -q '^insmod' "$work/calls"; then
+		ok "$1"
+	else
+		bad "$1 -- exit $rc, calls: $(tr '\n' ';' <"$work/calls")"
+	fi
+}
+bootargs() {
+	got=$(sed -n 's/^bootargs=//p' "$work/env")
+	if [ "$got" = "$1" ]; then ok "$2"; else bad "$2 -- bootargs '$got', want '$1'"; fi
+}
+not_rebooted() {
+	if grep -qx reboot "$work/calls"; then bad "$1 -- rebooted"; else ok "$1"; fi
+}
 quiet() {
 	if grep -q '^logger' "$work/calls"; then bad "$1 -- logged: $(grep '^logger' "$work/calls" | tr '\n' ';')"; else ok "$1"; fi
 }
@@ -72,13 +99,45 @@ boot='console=ttyS0,115200 panic=20 root=/dev/mtdblock3 rootfstype=squashfs init
 
 echo "=== OpenIPC U-Boot, mem=32M ==="
 
-run "mem=32M $boot" "$(chip FH8852V200 512)"
-pool "0xA2000000,32M" "64 MB: the layout it always had"
-quiet "... and says nothing"
+run "mem=32M $boot" "$(chip FH8852V200 512)" "mem=32M $boot"
+rebooted "64 MB: mem= lowered and the camera rebooted, before any module"
+bootargs "mem=31M $boot" "... to mem=31M, the rest of the bootargs as they were"
+logged "mem=32M -> mem=31M" "... and says so"
 
-run "mem=32M $boot" "$(chip FH8856V200 1024)"
+run "mem=31M $boot" "$(chip FH8852V200 512)" "mem=31M $boot"
+pool "0xA1F00000,32M" "64 MB after that reboot: 32M, a megabyte short of the ARC"
+quiet "... and says nothing"
+not_rebooted "... and is not rebooted again"
+
+run "mem=32M $boot" "$(chip FH8852V200 512)" "mem=31M $boot"
+pool "0xA2000000,31M" "64 MB, bootargs already lowered but not what booted: no second reboot"
+not_rebooted "... none"
+logged "boot with mem=31M" "... and says what to boot with"
+
+run "mem=32M $boot" "$(chip FH8852V200 512)"
+pool "0xA2000000,31M" "64 MB, no U-Boot environment: the pool stays clear of the ARC"
+logged "boot with mem=31M" "... and says what to boot with"
+
+ENV_RO=1 run "mem=32M $boot" "$(chip FH8852V200 512)" "mem=32M $boot"
+pool "0xA2000000,31M" "64 MB, an environment that cannot be written: no reboot"
+not_rebooted "... none"
+
+run "$boot mem=32M" "$(chip FH8852V200 512)" "$boot mem=32M"
+rebooted "64 MB, mem= last in the bootargs: lowered too"
+bootargs "$boot mem=31M" "... in place"
+
+run "mem=32M $boot" "$(chip FH8852V200 512)" "mem=320M $boot"
+pool "0xA2000000,31M" "bootargs whose mem= only starts like this one: left alone"
+not_rebooted "... no reboot"
+
+run "mem=32M $boot" "$(chip FH8856V200 1024)" "mem=32M $boot"
 pool "0xA2000000,64M" "128 MB: 64M, the largest pool seen streaming there"
 quiet "... and says nothing"
+not_rebooted "... nor reboots"
+
+run "mem=64M $boot" "$(chip FH8856V200 1024)" "mem=64M $boot"
+pool "0xA4000000,63M" "128 MB, mem=64M: 63M, a megabyte short of the ARC"
+not_rebooted "... no reboot: 63M is room enough"
 
 run "$boot mem=32M" "$(chip FH8856V200 1024)"
 pool "0xA2000000,64M" "mem= as the last argument"
@@ -95,8 +154,12 @@ run "mem=36M@0xA0000000 $boot" "$(chip FH8856V200 1024)"
 pool "0xA2400000,64M" "mem=36M at the DDR's own address: the same"
 
 run "mem=36M $boot" "$(chip FH8852V200 512)"
-pool "0xA2400000,28M" "64 MB: the pool starts above the kernel"
-logged "the ISP may not start" "... and says the pool is small"
+pool "0xA2400000,27M" "64 MB, no environment: the pool starts above the kernel"
+logged "the ISP or snapshots may not start" "... and says the pool is small"
+
+run "mem=36M $boot" "$(chip FH8852V200 512)" "mem=36M $boot"
+rebooted "64 MB with that environment: mem= lowered and rebooted"
+bootargs "mem=31M $boot" "... to mem=31M"
 
 echo "=== nothing to go on: the fixed layout ==="
 
