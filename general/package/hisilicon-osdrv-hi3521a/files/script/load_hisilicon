@@ -217,7 +217,13 @@ insert_ko() {
 	modprobe open_hi_media || report_error
 	modprobe open_base || report_error
 	modprobe open_sys || report_error
-	load open_vdec
+	# VBSource=0: decoded pictures come from the common VB pool the
+	# application configures. vigil instead gives each decoder a private
+	# pool sized from that camera's SPS (VBSource=1,
+	# HI_MPI_VDEC_SetChnVBCnt), as on hi3536dv100.
+	vdec_vb=0
+	[ -x /usr/bin/vigild ] && vdec_vb=1
+	load open_vdec VBSource=$vdec_vb
 	load open_vfmw
 	load open_jpegd
 	load open_tde
