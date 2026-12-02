@@ -233,7 +233,7 @@ NO_BUILD_WORKFLOWS = {
     "build-one.yml", "cleanup.yml", "gcc-compat.yml", "image.yml",
     "issue-labeler.yml", "lint.yml", "manifest.yml", "pr-merged.yml",
     "qodo-gate.yml", "shell-tests.yml", "stale-approvals.yml", "toolchain-asan.yml",
-    "toolchain.yml", "uboot.yml", "vendor-abi.yml",
+    "toolchain-aarch64.yml", "toolchain.yml", "uboot.yml", "vendor-abi.yml",
 }
 
 # Same for .github/scripts/.
@@ -1184,6 +1184,7 @@ def self_test():
         ([".github/scripts/test_network_failover.sh"], 0, "shell-tests: network failover"),
         ([".github/scripts/test_init_overlay.sh"], 0, "shell-tests: init overlay"),
         ([".github/workflows/toolchain-asan.yml"], 0, "ASan toolchain is dispatch-only"),
+        ([".github/workflows/toolchain-aarch64.yml"], 0, "aarch64 toolchain is dispatch-only"),
         ([".github/workflows/vendor-abi.yml"], 0, "the advisory ABI audit"),
         ([".github/workflows/lint.yml"], 0, "the workflow linter never builds"),
         ([".github/scripts/lint-workflow-shell.py"], 0, "its script"),
