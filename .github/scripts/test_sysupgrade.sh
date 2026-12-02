@@ -79,6 +79,7 @@ sed -e 's|"$1/etc/os-release"|"${1:-@SB@}@OSRELEASE@"|g' \
     -e "s|/proc/mounts|@SB@/proc/mounts|g" \
     -e "s|/proc/meminfo|@SB@/proc/meminfo|g" \
     -e "s|/proc/sys/vm/min_free_kbytes|@SB@/proc/min_free_kbytes|g" \
+    -e "s|echo 3 > /proc/sys/vm/drop_caches|echo drop_caches >> \"\$FLASH_LOG\"; echo 3 > @SB@/tmp/drop_caches|g" \
     -e "s|/proc/sys/vm/drop_caches|@SB@/tmp/drop_caches|g" \
     -e "s|/proc/sys/vm\\b|@SB@/proc/sys/vm|g" \
     -e "s|/etc/init.d/|@SB@/etc/init.d/|g" \
@@ -348,6 +349,10 @@ cat > "$SB/bin/md5sum" <<EOF
 a=(); s=0
 for x in "\$@"; do
     case "\$x" in -s) s=1 ;; *) a+=("\$x") ;; esac
+done
+# A check is logged, so a test can tell what came before it.
+for x in "\$@"; do
+    [ "\$x" = -c ] && [ -n "\$FLASH_LOG" ] && echo "md5sum -c" >> "\$FLASH_LOG"
 done
 [ \$s -eq 1 ] && exec "$REAL_MD5" --status "\${a[@]}"
 exec "$REAL_MD5" "\${a[@]}"
@@ -3359,6 +3364,16 @@ stage_released() {
     a=$(logged_at "ubiattach -m 3"); d=$(logged_at "ubidetach -d 9")
     [ -n "$a" ] && [ -n "$d" ] && [ "$a" -lt "$d" ] && [ ! -d "$SB/tmp/stage" ]
 }
+# The checksum of the staged image is taken after a drop_caches that follows
+# the stage's mount, so it reads the image back from flash.
+md5_from_flash() {
+    awk -v m="mount ubifs rw $SB/tmp/stage" '
+        $0 == m { mounted = NR }
+        /^drop_caches$/ && mounted && !checked { dropped = NR }
+        /^md5sum -c$/ && !checked { checked = NR }
+        END { exit !(mounted && dropped > mounted && checked > dropped) }' "$SB/tmp/flash.log"
+}
+drops_before_md5() { awk '/^md5sum -c$/ { exit } /^drop_caches$/ { n++ } END { print n + 0 }' "$SB/tmp/flash.log"; }
 
 # What this archive needs in RAM, and what the RAM root takes, from a refusal.
 stage_setup 01b80000 '\377\377\377\377'
@@ -3557,6 +3572,32 @@ if [ -n "$OUTSIDE" ]; then
         bad "stage: same-named --kernel and --rootfs must not overwrite each other, rc=$RC env='$(cat "$SB/ram/sysupgrade.env" 2>/dev/null)' out='$OUT'"
     fi
     rm -rf "$OUTSIDE"
+fi
+
+# The checksum of a staged image is read back from flash: the pages tar left
+# in the cache are dropped between the unpack and the check. An unpack into
+# /tmp has nothing on flash to read, and drops nothing after free_resources.
+# The kernel names its SoC, so these runs need no -f, which skips the checksum.
+stage_setup 01b80000 '\377\377\377\377'
+make_fit_soc "$UFIT" gk7205v500; make_archive "$UFIT" "$UFS"
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z --archive="$SB/tmp/fw.tgz"
+if staged_on_mtd && handed_off && md5_from_flash; then
+    ok "stage: the staged image is checksummed after the page cache is dropped"
+else
+    bad "stage: expected drop_caches between the stage mount and md5sum, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+stage_setup 01b80000 '\377\377\377\377'
+make_fit_soc "$UFIT" gk7205v500; make_archive "$UFIT" "$UFS"
+rm -f "$STAGE_CONF"
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z --archive="$SB/tmp/fw.tgz"
+if ! staged_on_mtd && handed_off && grep -q "^md5sum -c$" "$SB/tmp/flash.log" && [ "$(drops_before_md5)" = 1 ]; then
+    ok "...and an image unpacked into /tmp is checksummed with no drop after free_resources"
+else
+    bad "/tmp unpack: expected one drop_caches (free_resources) before md5sum, got $(drops_before_md5), log='$(cat "$SB/tmp/flash.log")'"
 fi
 
 # Stage 2 takes the stage only where it really is the UBIFS mount: the images

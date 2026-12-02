@@ -2433,7 +2433,15 @@ download_firmware() {
 	fi
 	# Written back now, the stage's pages are cache that check_flash_ram may
 	# count as free. Left dirty, they are memory nothing can reclaim yet.
-	[ "$stage_dir" = /tmp ] || sync
+	# Dropped as well, so the checksum below reads the image back from the
+	# stage. From the page cache it would pass on what tar wrote, and an
+	# ECC or UBIFS CRC error in the copy on flash would surface only in the
+	# flash phase, part-way into ubiupdatevol, with the rootfs volume left
+	# marked as being updated.
+	if [ "$stage_dir" != /tmp ]; then
+		sync
+		echo 3 > /proc/sys/vm/drop_caches 2>&3
+	fi
 	pick_image_soc
 	if [ "1" != "$skip_md5" ]; then
 		(cd "$stage_dir" && md5sum -s -c *.md5sum) || die "Wrong checksum!"
