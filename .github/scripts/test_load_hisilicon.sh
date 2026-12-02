@@ -258,16 +258,16 @@ T "[vo_intf=mipi_tx] writes=0 regs=0x5a/0x3c loaded=open_vo_dev open_vo open_mip
 
 
 # ----- Part 7: hi3520dv200 analog decoder -----
-# GPIO1_2 (the Xiongmai NVP6134's reset, an NVR's TEMPER_DQ) is touched only
-# with decoder=nvp6134 in the environment: then VI_ADC_CLK is set to 27 MHz
-# first and the reset released after, the pin's other GPIO1 bits kept. On a
-# vigil image (vigild in it) no vendor decoder driver is loaded, as vigil
-# drives the chip itself; gpioi2c, the clock and the reset are still done.
-# Without vigil, decoder=nvp6134 loads its driver once; without the
-# variable, an NVP6134 that answers gets 27 MHz and its driver again, and
-# none gets the NVP6114's driver, with GPIO1_2 untouched either way. The
-# functions are taken from the script itself, with insmod, rmmod, dmesg,
-# devmem, sleep and the vigild test stubbed.
+# The NVP6134 is probed by loading its driver ("ID OK" in dmesg). A Xiongmai
+# DVR holds it in reset on GPIO1_2, so when nothing answers the pin is
+# released and the chip probed again; when still nothing answers, the pin is
+# put back as it was (its function, direction and level: on an NVR it is
+# TEMPER_DQ). A chip found gets VI_ADC_CLK at 27 MHz. On a vigil image
+# (vigild in it) vigil drives the chip itself: the driver the probe loaded is
+# taken out again and no vendor decoder driver stays loaded; elsewhere the
+# NVP6134's driver is loaded again at the chip's clock, or the NVP6114's
+# when there is no NVP6134. The functions are taken from the script itself,
+# with insmod, rmmod, dmesg, devmem, sleep and the vigild test stubbed.
 echo
 echo "=== Part 7: hi3520dv200 analog decoder ==="
 dv200=general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon
@@ -276,31 +276,29 @@ eval "$(fn7 nvp6134_found)"
 eval "$(fn7 nvp6134_clock)"
 eval "$(fn7 nvp6134_release)"
 eval "$(fn7 load_decoder)"
-grep -q '^DECODER=$(fw_printenv -n decoder 2>/dev/null)$' "$dv200" \
-    && ok "decoder read from the environment" || bad "decoder read from the environment"
 grep -q '^	\[ -x /usr/bin/vigild \]$' "$dv200" \
     && ok "a vigil image is one with vigild" || bad "a vigil image is one with vigild"
-dec() {   # $1: decoder in the environment; $2: vigil | -; $3: when the chip answers: now | reset | never
-    DECODER="$1"; vigil="$2"; when="$3"; ids=0; mods=""
+dec() {   # $1: vigil | -; $2: when the chip answers: now | reset | never
+    vigil="$1"; when="$2"; ids=0; mods=""
     # The pin starts as an NVR leaves it (another function, an input); the
-    # clock as 8D1 sets it.
-    r_mux=0x00000001; r_dir=0x000000C0; r_crg=0x5520FF02; reset=0; lvl=0; clk=-
+    # clock as 8D1 sets it. (r_lvl, not lvl: load_decoder keeps its own.)
+    r_mux=0x00000001; r_dir=0x000000C0; r_crg=0x5520FF02; reset=0; r_lvl=0; clk=-
     # devmem and dmesg run inside $(...), so state lives in a file.
-    put() { printf '%s %s %s %s %s %s\n' "$r_mux" "$r_dir" "$r_crg" "$reset" "$lvl" "$clk" > "$probe_log"; }
-    st() { read -r r_mux r_dir r_crg reset lvl clk < "$probe_log"; }
+    put() { printf '%s %s %s %s %s %s\n' "$r_mux" "$r_dir" "$r_crg" "$reset" "$r_lvl" "$clk" > "$probe_log"; }
+    st() { read -r r_mux r_dir r_crg reset r_lvl clk < "$probe_log"; }
     put
     vigil_image() { [ "$vigil" = vigil ]; }
     devmem() {
         st
         if [ $# -eq 2 ]; then
             case $1 in 0x200f00c0) echo "$r_mux" ;; 0x20160400) echo "$r_dir" ;; 0x2003002c) echo "$r_crg" ;;
-                0x20160010) printf '0x%08X\n' $((lvl ? 4 : 0)) ;; esac
+                0x20160010) printf '0x%08X\n' $((r_lvl ? 4 : 0)) ;; esac
             return
         fi
         case $1 in 0x200f00c0) r_mux=$3 ;; 0x20160400) r_dir=$3 ;; 0x2003002c) r_crg=$3 ;;
-            0x20160010) lvl=$((($3 & 4) != 0))
+            0x20160010) r_lvl=$((($3 & 4) != 0))
                 # The chip leaves reset at the clock it has then.
-                [ "$lvl" = 1 ] && { reset=1; clk=$(((r_crg >> 18) & 3)); } ;;
+                [ "$r_lvl" = 1 ] && [ "$reset" = 0 ] && { reset=1; clk=$(((r_crg >> 18) & 3)); } ;;
         esac
         put
     }
@@ -318,24 +316,21 @@ dec() {   # $1: decoder in the environment; $2: vigil | -; $3: when the chip ans
     load_decoder
     st
     printf 'mods=%s mux=%s dir=%s crg=%s lvl=%s clk_at_reset=%s\n' "${mods# }" "$r_mux" \
-        "$(printf 0x%x "$r_dir")" "$(printf 0x%x "$r_crg")" "$lvl" "$clk"
+        "$(printf 0x%x "$r_dir")" "$(printf 0x%x "$r_crg")" "$r_lvl" "$clk"
 }
-T "mods=gpioi2c.ko mux=0 dir=0xc4 crg=0x5524ff02 lvl=1 clk_at_reset=1" "$(dec nvp6134 vigil reset)" \
-   "vigil, decoder=nvp6134 -> 27 MHz, then the reset released, no vendor driver"
-T "mods=gpioi2c.ko mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0 clk_at_reset=-" "$(dec '' vigil never)" \
-   "vigil, no decoder (an NVR) -> gpioi2c only, GPIO1_2 and the clock untouched"
-T "mods=gpioi2c.ko mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0 clk_at_reset=-" "$(dec '' vigil now)" \
-   "vigil, no decoder, a chip that answers -> no vendor driver loaded to find it"
-T "mods=gpioi2c.ko nvp6134_ex.ko mux=0 dir=0xc4 crg=0x5524ff02 lvl=1 clk_at_reset=1" "$(dec nvp6134 - reset)" \
-   "no vigil, decoder=nvp6134 -> 27 MHz, the reset released, its driver once"
-T "mods=gpioi2c.ko nvp6134_ex.ko -open_nvp6134_ex nvp6134_ex.ko mux=0x00000001 dir=0xc0 crg=0x5524ff02 lvl=0 clk_at_reset=-" "$(dec '' - now)" \
-   "no vigil, no decoder, NVP6134 answers -> 27 MHz, its driver again, GPIO1_2 untouched"
-T "mods=gpioi2c.ko nvp6134_ex.ko -open_nvp6134_ex nvp6114_ex.ko mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0 clk_at_reset=-" "$(dec '' - never)" \
-   "no vigil, no decoder, no NVP6134 -> the NVP6114's driver, GPIO1_2 and the clock untouched"
-T "mods=gpioi2c.ko nvp6134_ex.ko -open_nvp6134_ex nvp6114_ex.ko mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0 clk_at_reset=-" "$(dec '' - reset)" \
-   "no vigil, no decoder, a chip held in reset -> GPIO1_2 still never driven"
-T "mods=gpioi2c.ko mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0 clk_at_reset=-" "$(dec nvp6114 vigil never)" \
-   "vigil, decoder another value -> GPIO1_2 and the clock untouched"
+P="nvp6134_ex.ko -open_nvp6134_ex"
+T "mods=gpioi2c.ko $P mux=0x00000001 dir=0xc0 crg=0x5524ff02 lvl=0 clk_at_reset=-" "$(dec vigil now)" \
+   "vigil, NVP6134 answers -> 27 MHz, the probe's driver taken out, GPIO1_2 untouched"
+T "mods=gpioi2c.ko $P $P mux=0 dir=0xc4 crg=0x5524ff02 lvl=1 clk_at_reset=0" "$(dec vigil reset)" \
+   "vigil, NVP6134 in reset -> released, 27 MHz, no vendor driver left loaded"
+T "mods=gpioi2c.ko $P $P mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0 clk_at_reset=0" "$(dec vigil never)" \
+   "vigil, no decoder (an NVR) -> GPIO1_2 put back as it was, no NVP6114 driver, the clock untouched"
+T "mods=gpioi2c.ko $P nvp6134_ex.ko mux=0x00000001 dir=0xc0 crg=0x5524ff02 lvl=0 clk_at_reset=-" "$(dec - now)" \
+   "no vigil, NVP6134 answers -> 27 MHz, its driver again, GPIO1_2 untouched"
+T "mods=gpioi2c.ko $P $P nvp6134_ex.ko mux=0 dir=0xc4 crg=0x5524ff02 lvl=1 clk_at_reset=0" "$(dec - reset)" \
+   "no vigil, NVP6134 in reset -> released, 27 MHz, its driver again"
+T "mods=gpioi2c.ko $P $P nvp6114_ex.ko mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0 clk_at_reset=0" "$(dec - never)" \
+   "no vigil, no NVP6134 -> GPIO1_2 put back, the NVP6114's driver, the clock untouched"
 
 echo
 if [ "$fail" -eq 0 ]; then
