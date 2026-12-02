@@ -407,8 +407,13 @@ case "$applet" in
                             while [ $# -gt 0 ]; do
                                 case "$1" in -m) m=$2; shift 2 ;; *) shift ;; esac
                             done
-                            mkdir -p "$UBI_SYS/ubi9"; echo "$m" > "$UBI_SYS/ubi9/mtd_num" ;;
-    ubidetach)              echo "$applet $*" >> "$FLASH_LOG"; rm -rf "$UBI_SYS/ubi9" ;;
+                            mkdir -p "$UBI_SYS/ubi9"; echo "$m" > "$UBI_SYS/ubi9/mtd_num"
+                            # STUB_UBI_VOLS: the volumes already on it, by name.
+                            i=0
+                            for v in $STUB_UBI_VOLS; do
+                                mkdir -p "$UBI_SYS/ubi9_$i"; echo "$v" > "$UBI_SYS/ubi9_$i/name"; i=$((i + 1))
+                            done ;;
+    ubidetach)              echo "$applet $*" >> "$FLASH_LOG"; rm -rf "$UBI_SYS/ubi9" "$UBI_SYS"/ubi9_* ;;
     # UBI resizes the volume, and sysfs and the gluebi mtd of the volume in
     # /proc/mtd follow it, as on a camera.
     ubirsvol)               echo "$applet $*" >> "$FLASH_LOG"
@@ -3416,16 +3421,45 @@ else
     bad "stage: a SPUB partition must be left alone, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
 
-# An earlier stage ("UBI#") is reused.
+# An earlier stage ("UBI#", one volume "sysupgrade") is reused.
 stage_setup 01b80000 'UBI#'
 STUB_PIVOT_RC=0
-RUN_ENV="$STAGE_ENV"
+RUN_ENV="$STAGE_ENV STUB_UBI_VOLS=sysupgrade"
 run -z -f --archive="$SB/tmp/fw.tgz"
 if staged_on_mtd && handed_off; then
     ok "stage: a partition an earlier run left a UBI stage on is taken again"
 else
     bad "stage: a UBI# partition should be reused, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
+
+# Any other UBI image is someone's: attached only to read its volumes,
+# detached again, never erased, and the run goes on in RAM.
+stage_setup 01b80000 'UBI#'
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV STUB_UBI_VOLS=rootfs"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if ! staged_on_mtd && handed_off && grep -q "ubidetach -d 9" "$SB/tmp/flash.log" &&
+    printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": it holds a UBI image that is not an earlier stage' &&
+    [ ! -e "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ]; then
+    ok "stage: a partition holding a UBI image other than a stage is never erased; the image goes to RAM"
+else
+    bad "stage: a foreign UBI image must be left alone, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# The name is compared whole and as written: a pattern matches no partition.
+for name in '.*' 'down.*' 'download.'; do
+    stage_setup 01b80000 '\377\377\377\377'
+    printf 'STAGE_MTD=%s\n' "$name" > "$STAGE_CONF"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if ! grep -q "mtd3\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
+        printf '%s' "$OUT" | grep -q "Not staging the image on flash partition \"$name\": there is no such partition"; then
+        ok "stage: STAGE_MTD=$name names no partition, and nothing is erased"
+    else
+        bad "stage: STAGE_MTD=$name must match no partition, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+done
 
 # Too small for the image: refused before it is erased, and RAM takes it.
 stage_setup 00080000 '\377\377\377\377'
@@ -3496,6 +3530,31 @@ if [ -n "$OUTSIDE" ]; then
         ok "stage: a --rootfs outside /tmp is copied onto the stage, and the hand-off can reach it"
     else
         bad "stage: an outside --rootfs should be staged, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+    rm -rf "$OUTSIDE"
+
+    # A --kernel and a --rootfs of the same file name are both kept: the
+    # kernel goes in a directory of its own on the stage. ubiblock, where the
+    # kernel is written apart from the rootfs.
+    OUTSIDE=$(mktemp -d "${HOME:-/root}/.sysupgrade-test.XXXXXX" 2>/dev/null)
+    reset_env; ubi_setup ubiblock
+    mkdir -p "$SB/etc/default" "$SB/dev" "$SB/sys/class/mtd/mtd3"
+    printf 'STAGE_MTD=download\n' > "$STAGE_CONF"
+    printf 'mtd3: 01b80000 00020000 "download"\n' >> "$SB/proc/mtd"
+    head -c 4096 /dev/zero | tr '\0' '\377' > "$SB/dev/mtd3"
+    echo 0xc00 > "$SB/sys/class/mtd/mtd3/flags"
+    rm -rf "$SB/tmp/stage"
+    mkdir -p "$OUTSIDE/k" "$OUTSIDE/r"
+    cp "$UK" "$OUTSIDE/k/image"; cp "$US" "$OUTSIDE/r/image"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z --kernel="$OUTSIDE/k/image" --rootfs="$OUTSIDE/r/image"
+    if staged_on_mtd && cmp -s "$UK" "$SB/tmp/stage/kernel/image" && cmp -s "$US" "$SB/tmp/stage/image" &&
+        grep -q "ramfs_kernel_file=.$SB/tmp/stage/kernel/image" "$SB/ram/sysupgrade.env" &&
+        grep -q "ramfs_rootfs_file=.$SB/tmp/stage/image" "$SB/ram/sysupgrade.env"; then
+        ok "stage: a --kernel and a --rootfs of the same name are staged apart"
+    else
+        bad "stage: same-named --kernel and --rootfs must not overwrite each other, rc=$RC env='$(cat "$SB/ram/sysupgrade.env" 2>/dev/null)' out='$OUT'"
     fi
     rm -rf "$OUTSIDE"
 fi
