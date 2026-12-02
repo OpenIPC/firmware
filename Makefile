@@ -30,6 +30,8 @@ export CMAKE_POLICY_VERSION_MINIMUM := 3.5
 HOST_CFLAGS ?= -O2 -std=gnu17
 export HOST_CFLAGS
 
+include $(PWD)/general/toolchain-host.mk
+
 CONFIG = $(error variable BOARD not defined)
 TIMER := $(shell date +%s)
 
@@ -52,9 +54,11 @@ endif
 all: repack-final timer
 
 build: defconfig
+	@$(call CHECK_TOOLCHAIN_HOST)
 	@$(BR_MAKE) all -j$(shell nproc)
 
 br-%: defconfig
+	@$(if $(filter %config,$(subst br-,,$@)),true,$(call CHECK_TOOLCHAIN_HOST))
 	@$(BR_MAKE) $(subst br-,,$@) -j$(shell nproc)
 
 defconfig: prepare
@@ -131,7 +135,11 @@ help:
 	- make clean - remove defconfig and target folder\n \
 	- make package - list available packages\n \
 	- make distclean - remove buildroot and output folder\n \
-	- make br-linux - build linux kernel only\n\n"
+	- make br-linux - build linux kernel only\n\n \
+	Toolchains are downloaded for the build host, x86_64 or aarch64, as\n \
+	uname -m reports it. TOOLCHAIN_HOST_ARCH=x86_64 or aarch64 overrides\n \
+	that. Few platforms have an aarch64 toolchain published; for the others\n \
+	the build stops and says how to build one with make toolchain.\n\n"
 
 list:
 	@ls -1 br-ext-chip-*/configs
@@ -140,7 +148,7 @@ package:
 	@find $(PWD)/general/package/* -maxdepth 0 -type d -printf "br-%f\n" | grep -v patch
 
 toolname:
-	@echo toolchain.$(BR2_OPENIPC_SOC_VENDOR)-$(BR2_OPENIPC_SOC_FAMILY)
+	@echo toolchain.$(BR2_OPENIPC_SOC_VENDOR)-$(BR2_OPENIPC_SOC_FAMILY)$(OPENIPC_TOOLCHAIN_SUFFIX)
 
 clean:
 	@rm -rf $(TARGET)/build $(TARGET)/images $(TARGET)/per-package $(TARGET)/target
@@ -348,6 +356,42 @@ define BUNDLE_SDK
 		rm -rf /tmp/sdk-overlay; \
 	fi
 endef
+
+# An aarch64 host can run only an aarch64-hosted toolchain, and the release has
+# one for a few platforms. For the rest Buildroot would download the x86_64
+# compiler, unpack it, and fail on the first compile, after it has spent many
+# minutes building host tools. This stops the build before that, while it is
+# still cheap to say what to do. The release is asked directly, so publishing an
+# archive is all it takes for a platform to pass. An archive already in the
+# download directory passes too, which is how a locally built one gets used.
+# A network failure is left to Buildroot's own download to report.
+# Configuration targets (br-menuconfig, br-linux-savedefconfig and the like)
+# need no compiler, so they skip the check.
+ifeq ($(TOOLCHAIN_HOST_ARCH)$(BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD),aarch64y)
+define CHECK_TOOLCHAIN_HOST
+	eval "$$($(BR_MAKE) -s --no-print-directory printvars QUOTED_VARS=YES \
+		VARS='TOOLCHAIN_EXTERNAL_CUSTOM_SITE TOOLCHAIN_EXTERNAL_CUSTOM_SOURCE TOOLCHAIN_EXTERNAL_CUSTOM_DL_DIR')"; \
+	src=$$TOOLCHAIN_EXTERNAL_CUSTOM_SOURCE; dl=$$TOOLCHAIN_EXTERNAL_CUSTOM_DL_DIR; \
+	test -n "$$src" -a -n "$$dl" || { echo "toolchain check: Buildroot did not report the toolchain archive" >&2; exit 1; }; \
+	test -e "$$dl/$$src" && exit 0; \
+	wget -q --spider "$$TOOLCHAIN_EXTERNAL_CUSTOM_SITE/$$src"; rc=$$?; \
+	test $$rc -ne 8 && exit 0; \
+	{ echo; \
+	echo "No aarch64-hosted toolchain is published for $(BOARD) ($(BR2_OPENIPC_SOC_VENDOR)-$(BR2_OPENIPC_SOC_FAMILY)):"; \
+	echo "$$TOOLCHAIN_EXTERNAL_CUSTOM_SITE/$$src does not exist."; \
+	echo; \
+	echo "Build it on this machine, which takes about an hour, in an output directory of its own:"; \
+	echo; \
+	echo "  make BOARD=$(BOARD) TARGET=$(PWD)/output-toolchain toolchain"; \
+	echo "  mkdir -p $$dl"; \
+	echo "  cp $(PWD)/output-toolchain/images/*_sdk-buildroot.tar.gz $$dl/$$src"; \
+	echo; \
+	echo "Then run this make again; it uses the archive from that directory."; \
+	echo "TOOLCHAIN_HOST_ARCH=x86_64 selects the x86_64 toolchain, which runs only under emulation."; \
+	echo; } >&2; \
+	exit 1
+endef
+endif
 
 define PREPARE_REPACK
 	$(if $(1),$(call CHECK_SIZE,$(1),$(2)))
