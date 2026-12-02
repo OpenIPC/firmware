@@ -65,3 +65,9 @@ BR2_PACKAGE_OPUS_OPENIPC=y
 BR2_PACKAGE_OPUS_OPENIPC_FIXED_POINT=y
 BR2_PACKAGE_VTUND_OPENIPC=y
 BR2_PACKAGE_YAML_CLI=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"
+# OpenIPC's Novatek U-Boot reads the kernel for the size its layout scan
+# finds (the uImage up to the squashfs), not a fixed 2 MiB slot. Its
+# published builds scan only up to 0x400000, so the squashfs, and with it
+# the uImage's end, has to start below that for them to boot the image.
+BR2_OPENIPC_NOR_KERNEL_READ_SIZE=0x3B0000
