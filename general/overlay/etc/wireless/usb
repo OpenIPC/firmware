@@ -237,6 +237,14 @@ if [ "$1" = "rtl8188fu-hi3518ev300-t5810hct-m02" ]; then
 	exit 0
 fi
 
+# NT98566 Reolink E340: an RTL8812CU on USB, powered from GPIO 133, which the
+# board's U-Boot drives low at boot
+if [ "$1" = "rtl88x2cu-nt98566-reolink-e340" ]; then
+	set_gpio 133 1
+	modprobe 88x2cu
+	exit 0
+fi
+
 # SSC325DE IMOU C22EP-S2
 if [ "$1" = "rtl8188fu-ssc325de-imou-c22ep-s2" ]; then
 	set_gpio 62 1
