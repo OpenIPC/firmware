@@ -396,8 +396,24 @@ case "$applet" in
                             [ "1" = "$STUB_FLASHCP_FAIL" ] && exit 1 ;;
     # follow_start: the console tail and the log server, logged, not run.
     tail|nc)                echo "$applet $*" >> "$FLASH_LOG" ;;
-    kill|ubirmvol|ubirsvol|ubimkvol)
+    kill|ubirmvol|ubimkvol)
                             echo "$applet $*" >> "$FLASH_LOG" ;;
+    # UBI resizes the volume, and sysfs and the gluebi mtd of the volume in
+    # /proc/mtd follow it, as on a camera.
+    ubirsvol)               echo "$applet $*" >> "$FLASH_LOG"
+                            [ -n "$UBI_SYS" ] || exit 0
+                            shift; id=; nm=; sz=
+                            while [ $# -gt 0 ]; do
+                                case "$1" in -n) id=$2; shift 2 ;; -N) nm=$2; shift 2 ;; -s) sz=$2; shift 2 ;; *) shift ;; esac
+                            done
+                            for v in "$UBI_SYS"/ubi0_*; do
+                                n=$(cat "$v/name")
+                                [ -n "$nm" ] && [ "$n" != "$nm" ] && continue
+                                [ -n "$id" ] && [ "${v##*_}" != "$id" ] && continue
+                                echo $((sz / $(cat "$v/usable_eb_size"))) > "$v/reserved_ebs"
+                                m="${UBI_SYS%/sys/class/ubi}/proc/mtd"
+                                [ -f "$m" ] && sed -i "s/^\(mtd[0-9]*: \)[0-9a-f]*\( [0-9a-f]* \"$n\"\)\$/\1$(printf %08x "$sz")\2/" "$m"
+                            done ;;
     umount)                 echo "$applet $*" >> "$FLASH_LOG"
                             case "$*" in *overlay.old*) [ "1" = "$STUB_OVL_UMOUNT_FAIL" ] && exit 1 ;; esac
                             exit "${STUB_BB_UMOUNT_RC:-0}" ;;
@@ -478,7 +494,11 @@ case "${STUB_MOUNT:-ok}" in
         # /lib/modules with nothing in it. Unset leaves no /lib/modules. The
         # stub writes into the mount point itself, so files from an earlier run
         # are cleared first: a real mount shows the image alone.
-        rm -rf "$target/lib/modules"
+        rm -rf "$target/lib/modules" "$target/usr/sbin/zerotier-one"
+        # STUB_IMG_ZEROTIER=1: the image carries zerotier-one.
+        if [ "${STUB_IMG_ZEROTIER:-}" = 1 ]; then
+            mkdir -p "$target/usr/sbin"; : > "$target/usr/sbin/zerotier-one"
+        fi
         if [ -n "${STUB_IMG_MODULES:-}" ]; then
             mkdir -p "$target/lib/modules/4.4/extra"
             for m in $STUB_IMG_MODULES; do
@@ -553,9 +573,14 @@ set_ubi() {
         echo 126976 > "$u/ubi0_$i/usable_eb_size"
         ebs=2; [ "$name" = rootfs ] && ebs=${1:-2}
         [ "$name" = rootfs_data ] && ebs=${3:-2}
+        [ "$name" = other ] && ebs=${UBI_OTHER:-2}
         echo "$ebs" > "$u/ubi0_$i/reserved_ebs"
         i=$((i + 1))
     done
+    # The device's own unreserved LEBs (UBI_FREE), which a growing volume
+    # takes first.
+    mkdir -p "$u/ubi0"
+    echo "${UBI_FREE:-0}" > "$u/ubi0/avail_eraseblocks"
 }
 
 # A UBIFS image: superblock node magic at 0 (0x06101831, little-endian), node
@@ -630,7 +655,9 @@ run() {
         STUB_IMG_VERSION="${STUB_IMG_VERSION:-2026.07.11}" \
         STUB_IMG_PLATFORM="${STUB_IMG_PLATFORM:-}" \
         STUB_IMG_MODULES="${STUB_IMG_MODULES:-}" \
+        STUB_IMG_ZEROTIER="${STUB_IMG_ZEROTIER:-}" \
         NET_SYS="$SB/sys/class/net" NET_ROUTE="$SB/proc/net/route" \
+        ZEROTIER_CONF="$SB/etc/zerotier.conf" \
         STUB_IMG_BUILD_ID="${STUB_IMG_BUILD_ID:-}" \
         HISTORY_FILE="$SB/etc/sysupgrade.history" \
         STUB_UPGRADE="${STUB_UPGRADE:-}" \
@@ -677,8 +704,8 @@ at() { printf '%s\n' "$OUT" | grep -n -- "$1" | head -1 | cut -d: -f1; }
 reset_env() {
     unset STUB_MOUNT STUB_VENDOR STUB_SOC STUB_IMG_SOC STUB_IMG_VERSION MOUNT_WAIT
     unset STUB_UPGRADE STUB_IMG_PLATFORM STUB_IMG_BUILD_ID STUB_DL_FILE
-    unset STUB_IMG_MODULES
-    rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route"
+    unset STUB_IMG_MODULES STUB_IMG_ZEROTIER
+    rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route" "$SB/etc/zerotier.conf"
     set_platform ssc338q_lite
     unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC
     unset STUB_BIND_RC
@@ -1366,6 +1393,41 @@ if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "Wi-Fi d
     ok "on Wi-Fi + image carrying its driver -> flashed"
 else
     bad "on Wi-Fi + image carrying its driver -> expected to flash, rc=$RC out='$OUT'"
+fi
+
+# ZeroTier the same way: a camera with it on may be reached through it alone.
+reset_env
+echo enabled=true > "$SB/etc/zerotier.conf"
+run -z --rootfs="$R"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -q "No ZeroTier"; then
+    ok "ZeroTier on + image without zerotier-one -> refused, nothing written"
+else
+    bad "ZeroTier on + image without it -> expected refusal, rc=$RC out='$OUT'"
+fi
+reset_env
+echo enabled=true > "$SB/etc/zerotier.conf"
+run -z -f --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "Skip ZeroTier validation"; then
+    ok "ZeroTier on + image without it + -f -> flashed, and says so"
+else
+    bad "ZeroTier on + image without it + -f -> expected to flash, rc=$RC out='$OUT'"
+fi
+reset_env
+echo enabled=true > "$SB/etc/zerotier.conf"
+STUB_IMG_ZEROTIER=1
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && printf '%s' "$OUT" | grep -q "ZeroTier OK"; then
+    ok "ZeroTier on + image carrying it -> flashed"
+else
+    bad "ZeroTier on + image carrying it -> expected to flash, rc=$RC out='$OUT'"
+fi
+reset_env
+echo enabled=false > "$SB/etc/zerotier.conf"
+run -z --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && ! printf '%s' "$OUT" | grep -q "ZeroTier"; then
+    ok "ZeroTier off + image without it -> flashed, nothing said"
+else
+    bad "ZeroTier off -> expected to flash quietly, rc=$RC out='$OUT'"
 fi
 
 # On a cable the radio's driver is not what keeps the camera reachable.
@@ -2843,6 +2905,149 @@ if [ -n "$u" ] && [ -n "$k" ] && [ -n "$r" ] && [ "$u" -lt "$k" ] && [ "$k" -lt 
     ok "stage 2 (ubiblock): old root released, uImage then squashfs written"
 else
     bad "stage 2 ubiblock order ${u:-none}/${k:-none}/${r:-none} log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# --- ubiblock: an image that outgrows the rootfs volume grows it (the
+# volumes are SigmaStar NAND's -- kernel, rootfs, rootfs_data, and `other`,
+# which nothing uses -- though its U-Boot boots them through gluebi, below). A
+# 2-LEB volume and a 400000-byte image, which needs 4 LEBs, or 37 with the
+# 4 MiB headroom.
+UB2="_ramfs_phase=1 _handoff=1 ubi_layout=ubiblock kernel_device=/dev/ubi0_0 ubi_rootfs_dev=/dev/ubi0_1 ubi_data_dev=/dev/ubi0_2 update_rootfs=1 rootfs_file=$US model=ssc338q skip_soc=1 skip_ver=1 root_on_flash=1 ram_root_shipped=1"
+LEB=126976
+ub_grow() {   # ub_grow <free LEBs> <other LEBs> <image bytes>
+    reset_env; UBI_FREE=$1 UBI_OTHER=$2 ubi_setup ubiblock
+    UBI_FREE=$1 UBI_OTHER=$2 set_ubi 2 "kernel rootfs rootfs_data other"
+    make_squashfs "$US" "$3"
+    RUN_ENV="$UB2 rootfs_file=$US"
+    run
+}
+ub_grow 40 2 400000
+g=$(logged_at "ubirsvol /dev/ubi0 -n 1 -s $((37 * LEB))$"); w=$(logged_at "ubiupdatevol /dev/ubi0_1 $US")
+if [ -n "$g" ] && [ -n "$w" ] && [ "$g" -lt "$w" ] && ! grep -q "ubirsvol /dev/ubi0 -n 3 " "$SB/tmp/flash.log" && rebooted; then
+    ok "ubiblock: a rootfs past its volume grows it from free LEBs, with the headroom, then is written"
+else
+    bad "ubiblock grow from free LEBs: ${g:-none}/${w:-none} log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+ub_grow 0 100 400000
+o=$(logged_at "ubirsvol /dev/ubi0 -n 3 -s $((65 * LEB))$"); g=$(logged_at "ubirsvol /dev/ubi0 -n 1 -s $((37 * LEB))$"); w=$(logged_at "ubiupdatevol /dev/ubi0_1 $US")
+if [ -n "$o" ] && [ -n "$g" ] && [ -n "$w" ] && [ "$o" -lt "$g" ] && [ "$g" -lt "$w" ] &&
+    ! grep -q "ubirsvol .*rootfs_data\|ubirmvol" "$SB/tmp/flash.log" && rebooted; then
+    ok "ubiblock: with no free LEBs the rootfs takes them from \"other\", never from rootfs_data"
+else
+    bad "ubiblock grow from other: ${o:-none}/${g:-none}/${w:-none} log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+ub_grow 0 3 400000
+if grep -q "ubirsvol /dev/ubi0 -n 3 -s $LEB$" "$SB/tmp/flash.log" &&
+    grep -q "ubirsvol /dev/ubi0 -n 1 -s $((4 * LEB))$" "$SB/tmp/flash.log" && ubi_wrote "/dev/ubi0_1 $US"; then
+    ok "ubiblock: without room for the headroom the volume is sized to the image, \"other\" kept at one LEB"
+else
+    bad "ubiblock tight grow, log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+ub_grow 40 2 8192
+if ! grep -q ubirsvol "$SB/tmp/flash.log" && ubi_wrote "/dev/ubi0_1 $US"; then
+    ok "ubiblock: an image that fits its volume leaves the volumes as they are"
+else
+    bad "ubiblock fitting image resized something, log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+# Past everything the device can give it: refused before the hand-off.
+reset_env; UBI_OTHER=3 ubi_setup ubiblock
+UBI_OTHER=3 set_ubi 2 "kernel rootfs rootfs_data other"
+make_squashfs "$US" 700000
+STUB_PIVOT_RC=0
+run -z --rootfs="$US"
+if [ "$RC" -ne 0 ] && nothing_ubi && ! handed_off && ! grep -q ubirsvol "$SB/tmp/flash.log" &&
+    printf '%s' "$OUT" | grep -q "does not fit"; then
+    ok "ubiblock: a rootfs past the device's room is refused before anything happens"
+else
+    bad "ubiblock oversize refusal, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# --- gluebi: the SigmaStar NAND images as their U-Boot boots them, the root
+# the rootfs volume's gluebi mtd (root=/dev/mtdblock5), so sysupgrade knows no
+# UBI layout and writes the mtd. An image past it grows the volume first,
+# which takes the hand-off: UBI resizes it only once the root is let go of.
+CMDLINE_GLUEBI='console=ttyS0,115200 panic=20 root=/dev/mtdblock5 init=/init ubi.mtd=ubi mtdparts=nand0:1024k(boot0),1024k(boot1),256k(env),-(ubi)'
+gluebi_setup() {   # gluebi_setup <free LEBs> <other LEBs>
+    reset_env; ubi_setup ubiblock
+    UBI_FREE=$1 UBI_OTHER=$2 set_ubi 2 "kernel rootfs rootfs_data other"
+    set_mtd <<EOF2
+dev:    size   erasesize  name
+mtd0: 00100000 00020000 "boot0"
+mtd1: 00100000 00020000 "boot1"
+mtd2: 00040000 00020000 "env"
+mtd3: 07dc0000 00020000 "ubi"
+mtd4: 0003e000 0001f000 "kernel"
+mtd5: 0003e000 0001f000 "rootfs"
+mtd6: 0003e000 0001f000 "rootfs_data"
+mtd7: 0003e000 0001f000 "other"
+EOF2
+    rm -rf "$SB/sys/class/mtd"
+    for i in 4 5 6 7; do mkdir -p "$SB/sys/class/mtd/mtd$i"; echo ubi > "$SB/sys/class/mtd/mtd$i/type"; done
+    set_cmdline "$CMDLINE_GLUEBI"
+}
+gluebi_setup 0 100
+make_squashfs "$US" 400000
+STUB_PIVOT_RC=0
+RUN_ENV="MTD_SYS=$SB/sys/class/mtd" run -z --rootfs="$US"
+if handed_off && ! grep -qE "ubirsvol|flashcp|ubiupdatevol" "$SB/tmp/flash.log"; then
+    ok "gluebi: a rootfs past its volume takes the hand-off before anything is written"
+else
+    bad "gluebi: expected the hand-off, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+gluebi_setup 0 100
+make_squashfs "$US" 400000
+RUN_ENV="MTD_SYS=$SB/sys/class/mtd _ramfs_phase=1 _handoff=1 update_rootfs=1 rootfs_file=$US model=ssc338q skip_soc=1 skip_ver=1 root_on_flash=1 ram_root_shipped=1"
+run
+u=$(logged_at "umount -l /mnt"); o=$(logged_at "ubirsvol /dev/ubi0 -n 3 -s $((65 * LEB))$")
+g=$(logged_at "ubirsvol /dev/ubi0 -n 1 -s $((37 * LEB))$"); w=$(logged_at "flashcp .*$US /dev/mtd5")
+if [ -n "$u" ] && [ -n "$o" ] && [ -n "$g" ] && [ -n "$w" ] && [ "$u" -lt "$o" ] && [ "$o" -lt "$g" ] &&
+    [ "$g" -lt "$w" ] && rebooted; then
+    ok "gluebi stage 2: old root released, \"other\" shrunk, rootfs grown, then the mtd written"
+else
+    bad "gluebi stage 2 ${u:-none}/${o:-none}/${g:-none}/${w:-none} log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+gluebi_setup 0 100
+make_squashfs "$US" 8192
+STUB_PIVOT_RC=1
+RUN_ENV="MTD_SYS=$SB/sys/class/mtd" run -z --rootfs="$US"
+if [ "$RC" -eq 0 ] && flashed "/dev/mtd5" && ! handed_off && ! grep -q ubirsvol "$SB/tmp/flash.log"; then
+    ok "gluebi: an image that fits writes the mtd as it always did, no hand-off, no resize"
+else
+    bad "gluebi fitting image, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# Two UBI devices with a "rootfs" volume: gluebi does not say which one the
+# root is, so nothing is grown and the image is refused as it was before.
+gluebi_setup 0 100
+for v in 0 1; do
+    d="$SB/sys/class/ubi/ubi1_$v"; mkdir -p "$d"
+    echo $([ $v = 0 ] && echo rootfs || echo other) > "$d/name"
+    echo 200 > "$d/reserved_ebs"; echo $LEB > "$d/usable_eb_size"
+done
+make_squashfs "$US" 400000
+STUB_PIVOT_RC=0
+RUN_ENV="MTD_SYS=$SB/sys/class/mtd" run -z --rootfs="$US"
+if [ "$RC" -ne 0 ] && ! handed_off && ! grep -qE "ubirsvol|flashcp" "$SB/tmp/flash.log" &&
+    printf '%s' "$OUT" | grep -q "does not fit"; then
+    ok "gluebi: a rootfs volume on two UBI devices is grown on neither; refused, nothing written"
+else
+    bad "gluebi two devices, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+rm -rf "$SB/sys/class/ubi/ubi1_0" "$SB/sys/class/ubi/ubi1_1"
+# An image without ::restart: whose gluebi rootfs must grow: init is taught
+# the entry, as on NOR, and hands off before anything is written.
+gluebi_setup 0 100
+printf '::sysinit:/etc/init.d/rcS\n::shutdown:/bin/umount -a -f\n' > "$SB/etc/inittab"
+make_squashfs "$US" 400000
+STUB_PIVOT_RC=0
+RUN_ENV="MTD_SYS=$SB/sys/class/mtd" run -z --rootfs="$US"
+bline=$(grep -n "^mount bind .*inittab" "$SB/tmp/flash.log" | head -1 | cut -d: -f1)
+qline=$(grep -n "^kill -QUIT 1" "$SB/tmp/flash.log" | head -1 | cut -d: -f1)
+if [ -n "$bline" ] && [ -n "$qline" ] && [ "$bline" -lt "$qline" ] && handed_off &&
+    ! grep -qE "ubirsvol|flashcp" "$SB/tmp/flash.log"; then
+    ok "gluebi without ::restart: teaches init the entry, then hands off before any write"
+else
+    bad "gluebi without ::restart:, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
 
 # A hand-off lets go of the old root -- an SD card behind it included -- before

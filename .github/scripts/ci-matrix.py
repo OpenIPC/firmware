@@ -393,7 +393,10 @@ NOT_BUILT = {
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
     "netblink", "node-exporter", "ntfy", "onvif-simple-server", "openipc-nfs-root",
     "osd-openipc", "reset-button", "rtl8188eus-openipc", "rtl8192eu-openipc",
-    "rtl8811cu-openipc",
+    # rtl8733bu: ssc338q ultimate dropped it to fit the NPU models in 16M of
+    # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi
+    # drivers beside it are.
+    "rtl8733bu-openipc", "rtl8811cu-openipc",
     "rtl8812au", "rtl8812au-openipc", "rtl88x2eu-openipc", "rtw-hostapd", "rubyfpv",
     "siproxd-openipc", "ssv615x-openipc", "ssv635x-openipc", "txw8301-openipc",
     "uqmi-openipc", "usb-dual-role", "vdec-openipc", "venc-openipc",

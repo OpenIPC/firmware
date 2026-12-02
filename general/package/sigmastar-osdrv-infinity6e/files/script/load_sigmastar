@@ -55,6 +55,10 @@ insert_ko() {
 	insmod $MODULE/mi_vif.ko
 	insmod $MODULE/mi_vpe.ko
 	insmod $MODULE/mi_venc.ko fw_path=/etc/firmware/chagall.bin
+	# The IPU, on images that carry its firmware and the models for it.
+	if [ -e /etc/firmware/ipu_firmware.bin ]; then
+		insmod $MODULE/mi_ipu.ko
+	fi
 
 	MAJOR=$(awk '$2=="mi_poll" {print $1}' /proc/devices)
 	mknod /dev/mi_poll c "$MAJOR" 0

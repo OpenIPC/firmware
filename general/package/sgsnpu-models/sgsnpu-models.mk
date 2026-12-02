@@ -5,8 +5,14 @@
 ################################################################################
 
 # Built and published by that repository's release workflow, never by hand:
-# each asset traces to the commit and run that compiled it.
+# each asset traces to the commit and run that compiled it. A model is
+# compiled for one IPU: infinity6c's releases are vN, infinity6e's i6e-vN
+# (SGS_IPU_SDK v1.2.2), with the same file names.
+ifeq ($(OPENIPC_SOC_FAMILY),infinity6e)
+SGSNPU_MODELS_VERSION = i6e-v1
+else
 SGSNPU_MODELS_VERSION = v2
+endif
 SGSNPU_MODELS_SITE = https://github.com/OpenIPC/sgsnpu-models/releases/download/$(SGSNPU_MODELS_VERSION)
 SGSNPU_MODELS_SOURCE = yolov8n.img
 # The model's <name>.json is what majestic's object-detection presets mean
