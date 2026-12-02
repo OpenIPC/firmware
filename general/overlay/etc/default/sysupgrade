@@ -10,8 +10,9 @@
 # upgrade is refused or majestic is stopped to make room.
 #
 # sysupgrade puts a UBI volume on the partition and mounts it at /tmp/stage
-# for the length of the run. It leaves a partition alone when it is read-only,
-# smaller than the image, or holds anything but erased flash or an earlier
-# stage, and unpacks into RAM as before. Name only a partition that nothing
-# else needs: sysupgrade erases it on every upgrade.
+# for the length of the run. It leaves a partition alone when it is mounted,
+# read-only, smaller than the image, named like one the firmware lives on, or
+# holds anything but erased flash or an earlier stage, and unpacks into RAM as
+# before. Name only a partition that nothing else needs: sysupgrade erases it
+# on every upgrade.
 #STAGE_MTD=<name>

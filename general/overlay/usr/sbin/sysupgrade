@@ -1667,8 +1667,11 @@ majestic_short_for_archive() {
 	case "$archive" in /tmp/*) ;; *) return 1 ;; esac
 	pidof majestic >/dev/null 2>&1 || return 1
 	need=$(archive_unpack_kb "$archive") || return 1
-	# Bound for a spare partition, the unpack takes no RAM.
-	mtd_stage_usable "$need" && return 1
+	# A spare partition is settled here, on what its mounted volume holds, so
+	# this and the unpack agree on where the image goes. Kept running for a
+	# stage that is then refused, majestic would meet the unpack in RAM: the
+	# OOM this function exists for.
+	stage_on_mtd "$need" && return 1
 	usable_ram || return 1
 	need=$((need + UNPACK_RESERVE_KB))
 	[ "$need" -lt "$ram_kb" ] && return 1
@@ -1844,15 +1847,27 @@ release_mmz_stage() {
 # that line is read, so the file cannot change anything else in this script.
 SYSUPGRADE_CONF=${SYSUPGRADE_CONF:-/etc/default/sysupgrade}
 
-# Whether the partition the board names can take $1 KB (unknown when empty).
+# Set once stage_on_mtd has run, so the partition is erased and measured once
+# a run, whichever caller asks first.
+mtd_stage_tried=
+
+# Whether the partition the board names may take $1 KB (unknown when empty).
 # Leaves its name in $mtd_stage_name and its mtdN in $mtd_stage_mtd. When it
 # cannot, the reason is left in $mtd_stage_why, which stays empty where no
 # board asked for a stage.
 mtd_stage_usable() {
-	local need=${1:-0} dev flags size magic
+	local need=${1:-0} dev n flags size peb io cap magic
 	mtd_stage_why= mtd_stage_mtd=
 	mtd_stage_name=$(sed -n 's/^STAGE_MTD=//p' "$SYSUPGRADE_CONF" 2>&3 | tail -1 | tr -d "\"' ")
 	[ -n "$mtd_stage_name" ] || return 1
+	# The partitions OpenIPC boots and runs from, by the names its layouts
+	# give them. A setting that names one is a mistake, and acting on it
+	# would erase the camera.
+	case "$mtd_stage_name" in
+		boot* | u-boot* | uboot* | env | kernel | rootfs* | firmware | ubi)
+			mtd_stage_why="it holds part of the firmware"
+			return 1 ;;
+	esac
 	# The name is compared whole and as written: read as a pattern, a value
 	# such as .* would select whichever partition came first, and erase it.
 	dev=$(awk -v n="\"$mtd_stage_name\"" \
@@ -1862,29 +1877,51 @@ mtd_stage_usable() {
 		mtd_stage_why="there is no such partition"
 		return 1
 	fi
+	n=${dev#mtd}
+	# The first bytes cannot tell a file system from free flash everywhere: a
+	# JFFS2 on NAND keeps its cleanmarkers in the OOB, so an empty one reads
+	# as erased. Mounted, it is in use whatever it starts with.
+	if awk -v b="/dev/mtdblock$n" -v c="/dev/$dev" -v d="$dev" -v m="mtd:$mtd_stage_name" \
+		'$1 == b || $1 == c || $1 == d || $1 == m { f = 1 } END { exit !f }' /proc/mounts 2>&3; then
+		mtd_stage_why="it is mounted"
+		return 1
+	fi
 	# MTD_WRITEABLE is clear on a partition the kernel was told is read-only.
 	flags=$(cat "$MTD_SYS/$dev/flags" 2>&3)
 	if [ -n "$flags" ] && [ $((flags & 0x400)) -eq 0 ] 2>&3; then
 		mtd_stage_why="it is read-only"
 		return 1
 	fi
+	# The most UBI can give a volume there: each eraseblock loses two headers
+	# of a write unit each (128 bytes in all on NOR), and four go to the volume
+	# table, wear-levelling and atomic LEB changes. The bad-block reserve on
+	# NAND depends on the whole chip, and UBIFS keeps some space for itself;
+	# stage_on_mtd measures the mounted volume and decides on that.
 	size=$(partition_size "/dev/$dev")
-	if [ -n "$size" ] && [ "$need" -gt 0 ] 2>&3 && [ $((size / 1024)) -le "$need" ]; then
-		mtd_stage_why="it holds $((size / 1024)) KB and the image needs $need KB"
-		return 1
+	peb=$(awk -v d="$dev:" '$1 == d { print $3; exit }' /proc/mtd 2>&3)
+	case "$peb" in "" | *[!0-9a-f]*) peb=0 ;; *) peb=$((0x$peb)) ;; esac
+	io=$(cat "$MTD_SYS/$dev/writesize" 2>&3)
+	[ -n "$io" ] && [ "$io" -gt 128 ] 2>&3 || io=128
+	if [ -n "$size" ] && [ "$peb" -gt "$io" ] && [ "$need" -gt 0 ] 2>&3; then
+		cap=$(((size / peb - 4) * (peb - io) / 1024))
+		[ "$cap" -gt 0 ] || cap=0
+		if [ "$cap" -le "$need" ]; then
+			mtd_stage_why="UBI leaves at most $cap KB of it for a volume and the image needs $need KB"
+			return 1
+		fi
 	fi
 	# A boot loader may look in a spare partition for an update of its own and
 	# apply whatever it finds there on the next boot, so erasing one would drop
 	# a pending update. Only a blank partition, or one an earlier run left a UBI
 	# stage on, is taken.
-	magic=$(xxd -p -l 4 "$MTDCHR${dev#mtd}" 2>&3)
+	magic=$(xxd -p -l 4 "$MTDCHR$n" 2>&3)
 	case "$magic" in
 		ffffffff) ;;
 		55424923)
 			# Any UBI image starts so. Only one holding the single volume
-			# a stage makes is an earlier stage; one already attached is
+			# a stage makes is an earlier stage; one attached already is
 			# left to stage_on_mtd, which refuses it.
-			if ! mtd_stage_ubi_of "${dev#mtd}" >&3 && ! mtd_stage_is_ours "${dev#mtd}"; then
+			if ! mtd_stage_ubi_of "$n" >&3 && [ "$(mtd_ubi_volumes "$n")" != sysupgrade ]; then
 				mtd_stage_why="it holds a UBI image that is not an earlier stage"
 				return 1
 			fi ;;
@@ -1894,17 +1931,53 @@ mtd_stage_usable() {
 	mtd_stage_mtd=$dev
 }
 
-# Does mtd number $1 hold what stage_on_mtd leaves: a UBI image with one volume,
-# "sysupgrade"? It is attached to read its volumes, then detached again.
-mtd_stage_is_ours() {
-	local ubi v names=
-	busybox ubiattach -m "$1" /dev/ubi_ctrl >&3 2>&3 || return 1
-	ubi=$(mtd_stage_ubi_of "$1") || return 1
-	for v in "$UBI_SYS/${ubi}"_[0-9]*; do
-		[ -f "$v/name" ] && names="$names $(cat "$v/name" 2>&3)"
+# The names of the volumes in the UBI image on mtd number $1, one a line, read
+# off the flash with dd. Attaching an image this run did not make would not be
+# read-only: UBI may scrub or erase eraseblocks as it attaches, and a kernel
+# with gluebi adds an MTD for every volume.
+#
+# Each eraseblock opens with an erase-counter header that gives where its
+# volume-ID header and its data start. The volume table is the data of the
+# layout volume, ID 0x7fffefff, in whichever eraseblocks UBI gave it, which
+# need not be the first. Its records are 172 bytes: the eraseblocks reserved
+# at 0, none for an unused record, the name's length at 14 and the name at 16.
+mtd_ubi_volumes() {
+	local dev=$MTDCHR$1 peb size h vid data i=0
+	peb=$(awk -v d="mtd$1:" '$1 == d { print $3; exit }' /proc/mtd 2>&3)
+	size=$(awk -v d="mtd$1:" '$1 == d { print $2; exit }' /proc/mtd 2>&3)
+	case "$peb:$size" in *[!0-9a-f:]* | :* | *:) return 1 ;; esac
+	peb=$((0x$peb)) size=$((0x$size))
+	[ "$peb" -gt 0 ] || return 1
+	h=$(dd if="$dev" bs=64 count=1 2>&3 | xxd -p | tr -d '\n')
+	case "$h" in 55424923*) ;; *) return 1 ;; esac
+	[ "${#h}" -eq 128 ] || return 1
+	vid=$((0x$(echo "$h" | cut -c33-40))) data=$((0x$(echo "$h" | cut -c41-48)))
+	[ $((vid % 64)) -eq 0 ] && [ $((data % 64)) -eq 0 ] &&
+		[ "$vid" -lt "$data" ] && [ "$data" -lt "$peb" ] || return 1
+	while [ $((i * peb)) -lt "$size" ]; do
+		case "$(dd if="$dev" bs=64 skip=$(((i * peb + vid) / 64)) count=1 2>&3 | xxd -p | tr -d '\n')" in
+		55424921????????7fffefff*)
+			dd if="$dev" bs=64 skip=$(((i * peb + data) / 64)) count=344 2>&3 | xxd -p | tr -d '\n' |
+				awk 'function hex(s,  i, v) {
+					v = 0
+					for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
+					return v
+				}
+				{
+					for (r = 0; r < 128; r++) {
+						rec = substr($0, r * 344 + 1, 344)
+						if (length(rec) < 344) break
+						if (substr(rec, 1, 8) == "00000000") continue
+						n = hex(substr(rec, 29, 4)); name = ""
+						for (j = 0; j < n && j < 128; j++) name = name sprintf("%c", hex(substr(rec, 33 + 2 * j, 2)))
+						print name
+					}
+				}'
+			return 0 ;;
+		esac
+		i=$((i + 1))
 	done
-	busybox ubidetach -d "${ubi#ubi}" /dev/ubi_ctrl >&3 2>&3
-	[ "$names" = " sysupgrade" ]
+	return 1
 }
 
 # The UBI device attached to mtd number $1, as ubiN.
@@ -1917,9 +1990,21 @@ mtd_stage_ubi_of() {
 	return 1
 }
 
+# A UBI device number nothing has. The stage is attached under it, so it can
+# be detached by that number on every path out, whatever sysfs shows.
+mtd_stage_free_ubi() {
+	local d=0
+	while [ "$d" -lt 32 ]; do
+		[ -e "$UBI_SYS/ubi$d" ] || [ -e "/dev/ubi$d" ] || { echo "$d"; return 0; }
+		d=$((d + 1))
+	done
+	return 1
+}
+
 stage_on_mtd() {
-	local need=${1:-0} n free
-	[ "$stage_dir" = /tmp ] || return 1
+	local need=${1:-0} n d free
+	[ "$stage_dir" = /tmp ] && [ -z "$mtd_stage_tried" ] || return 1
+	mtd_stage_tried=1
 	if ! mtd_stage_usable "$need"; then
 		[ -n "$mtd_stage_why" ] &&
 			echo_c 33 "Not staging the image on flash partition \"$mtd_stage_name\": $mtd_stage_why."
@@ -1932,15 +2017,20 @@ stage_on_mtd() {
 		echo_c 33 "Not staging the image on flash partition \"$mtd_stage_name\": it is attached to UBI already."
 		return 1
 	fi
+	if ! d=$(mtd_stage_free_ubi); then
+		echo_c 33 "Not staging the image on flash partition \"$mtd_stage_name\": no UBI device number is free."
+		return 1
+	fi
 	echo "Erasing flash partition \"$mtd_stage_name\" ($mtd_stage_mtd) for the image"
 	if ! busybox flash_eraseall -q "$MTDCHR$n" >&3 2>&3 ||
-		! busybox ubiattach -m "$n" /dev/ubi_ctrl >&3 2>&3; then
+		! busybox ubiattach -m "$n" -d "$d" /dev/ubi_ctrl >&3 2>&3; then
+		[ "$(mtd_stage_ubi_of "$n")" = "ubi$d" ] && mtd_stage_ubi=ubi$d
+		release_mtd_stage
 		echo_c 33 "Could not erase or attach flash partition \"$mtd_stage_name\"; the image stays in RAM."
 		return 1
 	fi
-	mtd_stage_ubi=$(mtd_stage_ubi_of "$n")
-	if [ -z "$mtd_stage_ubi" ] ||
-		! busybox ubimkvol "/dev/$mtd_stage_ubi" -N sysupgrade -m >&3 2>&3 ||
+	mtd_stage_ubi=ubi$d
+	if ! busybox ubimkvol "/dev/$mtd_stage_ubi" -N sysupgrade -m >&3 2>&3 ||
 		! mkdir -p /tmp/stage ||
 		! mount -t ubifs "$mtd_stage_ubi:sysupgrade" /tmp/stage 2>&3; then
 		echo_c 33 "Could not mount a volume on flash partition \"$mtd_stage_name\"; the image stays in RAM."
