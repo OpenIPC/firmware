@@ -9,6 +9,7 @@ RTL88X2CU_OPENIPC_VERSION = 18e75513eb48e3dbed020cda7b2b664b0a894797
 RTL88X2CU_OPENIPC_SITE = $(call github,libc0607,rtl88x2cu-20230728,$(RTL88X2CU_OPENIPC_VERSION))
 
 RTL88X2CU_OPENIPC_LICENSE = GPL-2.0
+RTL88X2CU_OPENIPC_LICENSE_FILES = LICENSE
 
 # The Makefile's default platform (I386_PC) takes 32 KB USB receive buffers.
 # A Linux URB that size spans two EHCI qTDs with interrupt-on-complete only on

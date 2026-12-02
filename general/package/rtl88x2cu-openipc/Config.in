@@ -5,5 +5,7 @@ config BR2_PACKAGE_RTL88X2CU_OPENIPC
 	  Realtek's driver for the RTL8812CU and RTL8822CU USB Wi-Fi
 	  chips (USB 0bda:c812 and relatives), v5.15.8 of 2023-07-28.
 
+	  https://github.com/libc0607/rtl88x2cu-20230728
+
 comment "rtl88x2cu needs a Linux kernel to be built"
 	depends on !BR2_LINUX_KERNEL
