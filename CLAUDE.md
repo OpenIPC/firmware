@@ -70,6 +70,13 @@ silently picks the first match — spell the board out. `TARGET` defaults to `$(
 you build more than one board locally, give each its own `TARGET=$(PWD)/output-<board>` or they
 will contaminate each other.
 
+Boards download a prebuilt toolchain from the `toolchain` release, picked for the build host by
+`uname -m`: `toolchain.<vendor>-<family>.tgz` on x86_64, `toolchain.<vendor>-<family>-aarch64.tgz`
+on aarch64. `TOOLCHAIN_HOST_ARCH=x86_64` or `aarch64` overrides the guess. Only a few families
+have an aarch64 archive, which `toolchain-aarch64.yml` builds on request. On an aarch64 host the
+others stop before Buildroot starts building, with the commands that build the toolchain locally
+and put it where the next `make` finds it.
+
 ## Common tasks
 
 ### Add a WiFi driver to a board
