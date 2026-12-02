@@ -1,0 +1,307 @@
+#!/bin/sh
+#
+# This is part of OpenIPC.org project
+#
+# Hi3531A: the media memory zone and the drivers hisilicon-opensdk builds
+# from source for this die (open_<mod>.ko, reached with modprobe). There is
+# no Hi3531A SDK, so there are no MPP modules (sys, vou, venc, ...) to load;
+# the SoC set-up below (clock gates, bus QoS) is what the vendor loader of a
+# Hi3531A DVR (XiongMai AHB7016T-MH-V2, load3531a) applies before them. Its
+# pad tables are that board's wiring and are applied only when the U-Boot
+# environment names the board (pinmux=ahb7016t, see insert_ko).
+
+# DRAM starts at 0x40000000 on this die. Its size is not guessed: OpenIPC
+# U-Boot probes it and sets totalmem on every boot, and an assumed size larger
+# than the board's would put the media zone past the end of RAM.
+mem_start=0x40000000
+mem_total=$(fw_printenv -n totalmem 2>/dev/null | tr -d 'M')
+
+# The kernel/MMZ split is the mem=NM U-Boot passes (mem=${osmem}), and only
+# when it is a strict subset of total RAM: with no such mem= the kernel owns
+# all of DRAM, and any zone would overlap it.
+os_mem_size=$(awk 'BEGIN{RS=" "} /^mem=[0-9]+M/{gsub(/^mem=|M.*$/,""); print; exit}' /proc/cmdline)
+case "$mem_total" in
+''|*[!0-9]*) mem_total=0 ;;
+esac
+if [ -n "$os_mem_size" ] && [ "$os_mem_size" -ge "$mem_total" ]; then
+	os_mem_size=""
+fi
+
+# Analog HD decoder on the VI ports: none by default (the decoders of
+# Hi3531A boards vary and none is known for this one), nvp6124 or tp2823.
+AD_TYPE=$(fw_printenv -n ad_type 2>/dev/null)
+AD_TYPE=${AD_TYPE:=none}
+
+mmz_start=0
+mmz_size=0
+
+report_error() {
+	echo "******* Error: There's something wrong, please check! *****"
+	exit 1
+}
+
+# Every load is checked: a module that fails is named, the rest still load,
+# and the script exits non-zero.
+failed=""
+load() {
+	modprobe "$@" || {
+		echo "load_hisilicon: $1 failed to load"
+		failed="$failed $1"
+	}
+}
+
+# The media zone, or nothing: a zone that would run past the end of DRAM or
+# into the kernel's memory is refused rather than handed to open_mmz.
+check_mem() {
+	if [ "$mem_total" -eq 0 ]; then
+		echo "load_hisilicon: totalmem is not set in the U-Boot environment;" \
+			"not placing a media zone without knowing the size of DRAM"
+		exit 1
+	fi
+	if [ -z "$os_mem_size" ] || [ "$os_mem_size" -eq 0 ]; then
+		echo "load_hisilicon: no mem= below totalmem (${mem_total}M) on the" \
+			"kernel command line; the kernel owns all of DRAM, no room for a media zone"
+		exit 1
+	fi
+}
+
+# AHB7016T-MH-V2 board table: pad drive strengths. Values from that board's
+# padctrl_hi3531a.sh (XiongMai firmware V4.02.R11.7601, 2018-03-12, sourced
+# by its load3531a); not checked against another Hi3531A board.
+apply_padctrl() {
+	# SPI and I2S pads
+	devmem 0x120F0948 32 0x78	# SPI_SCLK
+	devmem 0x120F094C 32 0x28	# SPI_SDO
+	devmem 0x120F09BC 32 0x18	# I2S2_BCLK_RX
+	devmem 0x120F09C0 32 0x38	# I2S2_WS_RX
+	devmem 0x120F09CC 32 0x18	# I2S2_MCLK
+	devmem 0x120F0934 32 0x38	# I2S0_WS_RX
+	devmem 0x120F0940 32 0x38	# I2S1_WS_RX
+	devmem 0x120F09AC 32 0x38	# I2S3_WS_TX
+	# the VI reference clocks to the decoders
+	devmem 0x120F0848 32 0x58	# VI_ADC_REFCLK0
+	devmem 0x120F0894 32 0x58	# VI_ADC_REFCLK1
+	devmem 0x120F08E0 32 0x58	# VI_ADC_REFCLK2
+	devmem 0x120F092C 32 0x58	# VI_ADC_REFCLK3
+	# VGA sync
+	devmem 0x120F09B4 32 0x50	# VGA_HS
+	devmem 0x120F09B8 32 0x50	# VGA_VS
+	# BT.1120 out and the cascade (slave) output
+	devmem 0x120F0964 32 0x40	# VOU_1120CLK
+	r=0x120F0968
+	while [ $((r)) -le $((0x120F09A4)) ]; do
+		devmem $r 32 0x18	# VOU_1120DAT0..15
+		r=$(printf "0x%X" $((r + 4)))
+	done
+	r=0x120F09E4
+	while [ $((r)) -le $((0x120F0A24)) ]; do
+		devmem $r 32 0x40	# VOU_SLV_DAT*
+		r=$(printf "0x%X" $((r + 4)))
+	done
+	devmem 0x120F09FC 32 0x0	# VOU_SLV_CLK
+}
+
+# AHB7016T-MH-V2 board table: pad functions. Values from that board's
+# pinmux_vicap_i2c_i2s.sh and pinmux_bt1120.sh (same firmware, both sourced
+# by its load3531a; its pinmux_master.sh and pinmux_slave.sh are not).
+apply_pinmux() {
+	# I2C routing (pinmux_vicap_i2c_i2s.sh): I2C0 to the decoders, I2C1 on
+	# the SPI pads
+	devmem 0x120F01CC 32 0x1	# I2C0_SDA
+	devmem 0x120F01D0 32 0x1	# I2C0_SCL
+	devmem 0x120F0148 32 0x2	# I2C1_SCL
+	devmem 0x120F014C 32 0x2	# I2C1_SDA
+
+	# VI clock mux (pinmux_vicap_i2c_i2s.sh): the VI clocks of the eight
+	# ports
+	for r in 0x120F0000 0x120F0024 0x120F0048 0x120F004C \
+		 0x120F0070 0x120F0094 0x120F0098 0x120F00BC \
+		 0x120F00E0 0x120F00E4 0x120F0108 0x120F012C; do
+		devmem $r 32 0x2
+	done
+
+	# UART0 flow control (pinmux_vicap_i2c_i2s.sh)
+	devmem 0x120F0200 32 0x3	# UART0_RTSN
+	devmem 0x120F0204 32 0x3	# UART0_CTSN
+
+	# I2S0..3 (pinmux_vicap_i2c_i2s.sh)
+	for r in 0x120F0130 0x120F0134 0x120F0138 0x120F013C \
+		 0x120F0140 0x120F0144 0x120F01AC 0x120F01B0 \
+		 0x120F01B4 0x120F01B8 0x120F01BC 0x120F0198 \
+		 0x120F019C 0x120F01A0; do
+		devmem $r 32 0x1
+	done
+
+	# BT.1120 out (pinmux_bt1120.sh)
+	devmem 0x120F0154 32 0x0	# GPIO20_7, not VOU1120_CLK
+	r=0x120F0158
+	while [ $((r)) -le $((0x120F0194)) ]; do
+		devmem $r 32 0x1	# VOU1120_DAT0..15
+		r=$(printf "0x%X" $((r + 4)))
+	done
+}
+
+# SoC clock gates and dividers: the same board's crgctrl_hi3531a.sh, which
+# sets SoC blocks only (VI, TDE, IVE, cipher, the AD reference clock), no
+# board wiring; applied on every Hi3531A.
+apply_crgctrl() {
+	devmem 0x12040094 32 0x0	# VI
+	devmem 0x12040098 32 0x0000001c
+	devmem 0x1204009c 32 0x1111
+	devmem 0x120400a0 32 0x11111
+	devmem 0x120400cc 32 0x00000002	# TDE
+	devmem 0x120400dc 32 0x00000002	# IVE
+	devmem 0x12040138 32 0x00000002	# CIPHER
+	devmem 0x12040168 32 0x00000f55	# AD clock
+}
+
+# Bus QoS and DDR controller priorities: the same board's sysctl_hi3531a.sh,
+# whose MISC words are also the ones the SDK's Hi3531A VO driver writes in
+# U-Boot (SYS_HAL_DDRConifg); SoC-wide, applied on every Hi3531A.
+apply_sysctl() {
+	devmem 0x1212007c 32 0x55553301	# TDE-MDU-JPGD-IVE-VPSS0-AVC0-VDP-VI
+	devmem 0x12120080 32 0x33355633	# VPSS2-AVC2-VGS-AIO-JPGE-VOIE-VPSS1-AVC1
+	devmem 0x12120084 32 0x66266623	# FMC-NFC-DMAC1-DMAC0-USB3-SATA-A9-AVC3
+	devmem 0x12120088 32 0x66662666	# DDRT1-DDRT0-USB2-SCD-GSF-PCIE1-PCIE0-CIPHER
+
+	devmem 0x12110020 32 0x00000001	# AXI_ACTION
+	for p in 0 1 2 3 4 5 6 7; do
+		devmem $((0x12110200 + p * 0x10)) 32 0x00370000	# port QoS mode
+		devmem $((0x12110204 + p * 0x10)) 32 0x76543210	# write priority
+		devmem $((0x12110208 + p * 0x10)) 32 0x76543210	# read priority
+	done
+	devmem 0x1211025c 32 0x0f200f20	# port 5 (CPU) timeout, 240 cycles
+	devmem 0x12114004 32 0x00000101	# timeout, 256 cycles
+
+	devmem 0x12114000 32 0x00000002	# qosb_push_ctrl
+	devmem 0x1211410c 32 0x0000000a	# qosb_dmc_lvl
+	devmem 0x12114110 32 0x0000000a	# qosb_dmc_lvl
+	devmem 0x1211408c 32 0xb3032010	# qosb_wbuf_ctrl
+	devmem 0x12114090 32 0xb3032010	# qosb_wbuf_ctrl
+	devmem 0x121140f4 32 0x00000033	# row-hit enable
+	devmem 0x121140ec 32 0x00000044	# row-hit
+	devmem 0x121140f0 32 0x00003333	# row-hit
+	devmem 0x121141f4 32 0x00000000	# qosb_wbuf_pri_ctrl
+	devmem 0x121141f0 32 0x00000001	# qosbuf timeout
+	devmem 0x1211409c 32 0x00000000	# wr_tout3..0
+	devmem 0x121140a0 32 0x00000000
+	devmem 0x121140a4 32 0x00000000
+	devmem 0x121140a8 32 0x00000000
+	devmem 0x121140ac 32 0x00000040	# rd_tout3..0
+	devmem 0x121140b0 32 0x00000000
+	devmem 0x121140b4 32 0x00000000
+	devmem 0x121140b8 32 0x00000000
+	devmem 0x121141f8 32 0x00800002	# qosb_rhit_ctrl
+}
+
+insert_ad() {
+	case $AD_TYPE in
+	nvp6124|6124)
+		load open_nvp6124
+		;;
+	tp2823|2823)
+		load open_tp2823
+		;;
+	none)
+		;;
+	*)
+		echo "Unknown ad_type '$AD_TYPE' (nvp6124, tp2823, none)"
+		failed="$failed ad_type=$AD_TYPE"
+		;;
+	esac
+}
+
+remove_ad() {
+	rmmod open_nvp6124 2>/dev/null
+	rmmod open_tp2823 2>/dev/null
+}
+
+insert_ko() {
+	# The pads are a board's wiring: none is touched unless the U-Boot
+	# environment names a board this script has tables for. Other boards
+	# leave the pads as U-Boot set them, or mux their own (S30customizer).
+	case "$(fw_printenv -n pinmux 2>/dev/null)" in
+	ahb7016t)
+		# XiongMai AHB7016T-MH-V2: I2C, the VI clocks, I2S, UART0 flow
+		# control and the BT.1120 output, with their drive strengths
+		apply_padctrl
+		apply_pinmux
+		;;
+	esac
+	apply_crgctrl
+	apply_sysctl
+
+	# One anonymous zone from the end of the kernel's memory to the end of
+	# DRAM; the boot logo U-Boot keeps in the top 8M is inside it.
+	modprobe open_mmz mmz=anonymous,0,$mmz_start,$mmz_size anony=1 || report_error
+	modprobe open_hiuser || report_error
+	modprobe open_hi_media || report_error
+
+	insert_ad
+}
+
+remove_ko() {
+	remove_ad
+
+	rmmod open_hi_media
+	rmmod open_hiuser
+	rmmod open_mmz
+}
+
+load_usage() {
+	echo "Usage:  ./load_hisilicon [-option]"
+	echo "options:"
+	echo "  -i  - insert modules"
+	echo "  -r  - remove modules"
+	echo "  -a  - remove first and then insert modules"
+}
+
+calc_mmz_info() {
+	mmz_start=$(printf "0x%x" $((mem_start + os_mem_size * 1024 * 1024)))
+	mmz_size=$((mem_total - os_mem_size))M
+	echo "mmz_start: $mmz_start, mmz_size: $mmz_size"
+}
+
+######################parse arg###################################
+b_arg_insmod=0
+b_arg_remove=0
+
+for arg in $@; do
+	case $arg in
+	"-i")
+		b_arg_insmod=1
+		;;
+	"-r")
+		b_arg_remove=1
+		;;
+	"-a")
+		b_arg_insmod=1
+		b_arg_remove=1
+		;;
+	"-h")
+		load_usage
+		;;
+	esac
+done
+#######################parse arg end########################
+
+#######################Action###############################
+
+if [ $# -lt 1 ]; then
+	load_usage
+	exit 0
+fi
+
+if [ $b_arg_remove -eq 1 ]; then
+	remove_ko
+fi
+
+if [ $b_arg_insmod -eq 1 ]; then
+	check_mem
+	calc_mmz_info
+	insert_ko
+	if [ -n "$failed" ]; then
+		echo "load_hisilicon: not loaded:$failed"
+		exit 1
+	fi
+fi

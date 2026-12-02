@@ -1,0 +1,11 @@
+config BR2_PACKAGE_HISILICON_OSDRV_HI3531A
+	bool "hisilicon-osdrv-hi3531a"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_HISILICON_OPENSDK
+	help
+	  hisilicon-osdrv-hi3531a - the load_hisilicon script for the
+	  Hi3531A DVR/NVR SoC. Its kernel modules (the media memory
+	  zone and the drivers with source) come from hisilicon-opensdk,
+	  which this selects. There are no MPP modules: no Hi3531A SDK.
+
+	  https://openipc.org
