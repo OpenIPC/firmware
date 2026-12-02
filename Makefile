@@ -58,7 +58,7 @@ build: defconfig
 	@$(BR_MAKE) all -j$(shell nproc)
 
 br-%: defconfig
-	@$(if $(filter %config,$(subst br-,,$@)),true,$(call CHECK_TOOLCHAIN_HOST))
+	@$(if $(filter %config %clean,$(subst br-,,$@)),true,$(call CHECK_TOOLCHAIN_HOST))
 	@$(BR_MAKE) $(subst br-,,$@) -j$(shell nproc)
 
 defconfig: prepare
@@ -365,8 +365,8 @@ endef
 # archive is all it takes for a platform to pass. An archive already in the
 # download directory passes too, which is how a locally built one gets used.
 # A network failure is left to Buildroot's own download to report.
-# Configuration targets (br-menuconfig, br-linux-savedefconfig and the like)
-# need no compiler, so they skip the check.
+# Configuration and cleanup targets (br-menuconfig, br-linux-savedefconfig,
+# br-linux-dirclean and the like) need no compiler, so they skip the check.
 ifeq ($(TOOLCHAIN_HOST_ARCH)$(BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD),aarch64y)
 define CHECK_TOOLCHAIN_HOST
 	eval "$$($(BR_MAKE) -s --no-print-directory printvars QUOTED_VARS=YES \
