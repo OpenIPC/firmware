@@ -74,6 +74,18 @@ define NOVATEK_OSDRV_NT9856X_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/iq
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/iq $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/iq/nvt_iq.ko
 
+	# The vendor modules come unstripped, some with debug_info
+	# (nvt_audlib_aac.ko alone is 845204 bytes), and target-finalize leaves
+	# *.ko alone, as does the kernel's INSTALL_MOD_STRIP, which covers only
+	# modules the kernel build installs. Stripped as novatek-opensdk strips
+	# nvt_sen_*.ko. On nt98562_lite / nt98566_lite this takes
+	# rootfs.squashfs from 5056 KB to 4784 KB of the 8 MB NOR's 5120 KB,
+	# which the next vendor module (#3050's audlib_aec/anr/agc) needs.
+	# A find over hdal/, not a strip per line, so a module added above is
+	# stripped without anyone remembering to.
+	find $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal -name '*.ko' -exec \
+		$(TARGET_STRIP) --strip-unneeded --remove-section=.comment --remove-section=.note {} +
+
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
 	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/script/load*
 	#$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/script/ircut_demo
