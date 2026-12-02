@@ -260,7 +260,15 @@ insert_ko() {
 	insmod hi3520D_vda.ko
 	insmod hi3520D_region.ko
 	insmod vcmp.ko
-	insmod hifb.ko video="hifb:vram0_size:8100,vram1_size:1620,vram2_size:1620,vram3_size:32" softcursor="off" u32VcmpBufNum=2
+	# vigil draws on fb0 (1920x1080 ARGB8888: 8100 KiB) and its pointer on
+	# fb3; fb1 and fb2 get no memory on its images: 3240 KiB more for the
+	# MMZ's modes (vigild counts what the modules took when it starts).
+	if vigil_image; then
+		vram="vram0_size:8100,vram3_size:32"
+	else
+		vram="vram0_size:8100,vram1_size:1620,vram2_size:1620,vram3_size:32"
+	fi
+	insmod hifb.ko video="hifb:$vram" softcursor="off" u32VcmpBufNum=2
 	insmod hi3520D_vdec.ko
 	insmod hi3520D_vfmw.ko
 	insmod hi3520D_hdmi.ko
