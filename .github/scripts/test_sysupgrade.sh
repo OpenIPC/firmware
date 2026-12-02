@@ -658,6 +658,9 @@ make_archive() {
 }
 
 # --- runner ----------------------------------------------------------------
+# A run reads an empty settings file unless the test names another, whatever
+# the host keeps in /etc/default/sysupgrade.
+: > "$SB/etc/sysupgrade.none"
 # run <name> -- <args...>; sets $OUT (combined output) and $RC.
 OUT=""; RC=0
 run() {
@@ -704,6 +707,7 @@ run() {
         FLASH_RAM_FLOOR_KB="${FLASH_RAM_FLOOR_KB:-2048}" \
         UBI_SYS="$SB/sys/class/ubi" INITTAB="$SB/etc/inittab" handoff_wait=0 \
         FOLLOW_LOG="${FOLLOW_LOG:-}" STUB_UBI_SLOW="${STUB_UBI_SLOW:-}" \
+        SYSUPGRADE_CONF="$SB/etc/sysupgrade.none" \
         ${RUN_ENV:-} \
         sh "${SCRIPT:-$SB/sysupgrade}" "$@" 2>&1)
     RC=$?
@@ -3622,6 +3626,19 @@ if ! grep -q "ubiupdatevol /dev/ubi0_0 $SB/tmp/stage" "$SB/tmp/flash.log"; then
 else
     bad "stage 2: an unmounted handoff_stage_dir must not be read, log='$(cat "$SB/tmp/flash.log")'"
 fi
+# The overlay of a NAND camera is UBIFS too: a handoff_stage_dir naming it is
+# not a stage, mounted or not.
+mkdir -p "$SB/ovl"; cp "$UFS" "$SB/ovl/"
+printf 'ubi0:rootfs_data %s/ovl ubifs rw,relatime 0 0\n' "$SB" >> "$SB/proc/mounts"
+RUN_ENV="$STAGE_S2 update_rootfs=1 handoff_stage_dir=$SB/ovl image_soc=gk7205v500"
+run
+if ! grep -q "ubiupdatevol /dev/ubi0_0 $SB/ovl" "$SB/tmp/flash.log"; then
+    ok "stage 2: a handoff_stage_dir on another UBIFS mount is ignored"
+else
+    bad "stage 2: only /tmp/stage may be taken as the stage, log='$(cat "$SB/tmp/flash.log")'"
+fi
+rm -rf "$SB/ovl"
+set_mounts
 stage_clean
 
 # --- stage 2, as PID 1: release the old root, copy the settings out, rebuild
@@ -4192,6 +4209,22 @@ if printf '%s' "$OUT" | grep -q "Settings staged at $(printf 0x%x "$OVL")"; then
     ok "split layout: the overlay offset is the uImage and the squashfs, each to 64 KiB"
 else
     bad "split layout: expected the settings at $(printf 0x%x "$OVL"), out='$OUT'"
+fi
+
+# A kernel with gluebi adds an MTD for every UBI volume, a flash stage's
+# included. It has no offset and is not the chip: laid out after rootfs_data
+# it would make the chip longer and the split layout unrecognisable.
+split_env split
+mkdir -p "$SB/sys/class/mtd/mtd6"
+echo sysupgrade > "$SB/sys/class/mtd/mtd6/name"
+echo $((0x1600000)) > "$SB/sys/class/mtd/mtd6/size"
+echo ubi > "$SB/sys/class/mtd/mtd6/type"
+printf 'mtd6: 01600000 0001f000 "sysupgrade"\n' >> "$SB/proc/mtd"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted; then
+    ok "split layout: a UBI volume's MTD is left out of the flash geometry"
+else
+    bad "split layout with a gluebi MTD, rc=$RC out='$OUT'"
 fi
 
 # -n: a blob of length 0, which /init takes as "erase, restore nothing".

@@ -121,13 +121,13 @@ unpacked_list=
 # the idle media zone (stage_in_mmz).
 # The second phase is a fresh shell -- PID 1 after a hand-off, or the re-exec in
 # the RAM root without one -- that knows only what was exported, so the first
-# passes the stage on. Taken only where that path really is the stage's jffs2
-# or UBIFS mount, so a stray variable in the environment cannot point a run
-# elsewhere.
+# passes the stage on. Taken only where it is /tmp/stage and that is the
+# stage's jffs2 or UBIFS mount, so a stray variable in the environment cannot
+# point a run elsewhere: the overlay of a NAND camera is UBIFS as well.
 stage_dir=/tmp
-[ -n "$handoff_stage_dir" ] &&
-	grep -qE " $handoff_stage_dir (jffs2|ubifs) " /proc/mounts 2>/dev/null &&
-	stage_dir=$handoff_stage_dir
+[ "$handoff_stage_dir" = /tmp/stage ] &&
+	grep -qE " /tmp/stage (jffs2|ubifs) " /proc/mounts 2>/dev/null &&
+	stage_dir=/tmp/stage
 mmz_stage_mounted=
 mmz_phram_ours=
 mtd_stage_ubi=
@@ -984,8 +984,9 @@ mtd_geometry() {
 		size=$(cat "$d/size" 2>&3) && name=$(cat "$d/name" 2>&3) || continue
 		# Not the flash: the media zone mapped by stage_in_mmz is an MTD too,
 		# with no offset, and laid out after rootfs_data it made the chip 24 MB
-		# longer and every image "not a split-layout firmware.bin".
-		[ "$(cat "$d/type" 2>&3)" = ram ] && continue
+		# longer and every image "not a split-layout firmware.bin". A kernel
+		# with gluebi adds one for every UBI volume, the flash stage's included.
+		case "$(cat "$d/type" 2>&3)" in ram | ubi) continue ;; esac
 		if [ -r "$d/offset" ]; then
 			off=$(cat "$d/offset")
 			# Recursive DT subpartitions report mtd->part.offset relative to their
