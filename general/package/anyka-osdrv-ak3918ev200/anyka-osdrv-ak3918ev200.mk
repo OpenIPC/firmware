@@ -33,6 +33,10 @@ ANYKA_OSDRV_AK3918EV200_LICENSE = PROPRIETARY
 #   gc1054.conf  isp_gc1054/base.conf yl-0322     AK3918EV201 camera (*)
 #   jxh62.conf   isp_h62.conf         v3.004      AnyCloud39EV300 SDK
 #                (UVC_check_sensor; a webcam tuning, the only H62 one)
+#   jxh63p.conf  isp_h63p.conf        3.007_092003 LookCam V3089-V2 AK3918EV200
+#                (OpenIPC report r-4ndj4hfr; style 0 DDPC linkage[0] enabled,
+#                exp_step 225->1, and both styles' AE hist_weight smoothed to
+#                fix bright-light dead pixels and high-contrast AE hunting)
 #   mis2006.conf isp_mis2006/base.conf 1.005_0919 AK3918EV201 camera (*)
 #   sc1135.conf  isp_sc1135_0.conf    v3.015      V380E2 camera
 #   sc1145.conf  isp_sc1145.conf      v3.006      AK3918EV200 camera
