@@ -48,6 +48,11 @@ jobs:
           awk -f general/scripts/strip-shell-comments.awk \
             general/package/fullhan-osdrv-fh8852v100/files/script/load_fullhan > /tmp/load_fullhan_v100.stripped
           SCRIPT_UNDER_TEST=/tmp/load_fullhan_v100.stripped bash .github/scripts/test_load_fullhan_v100.sh
+      - name: Re-run the V200 load_fullhan suite against the stripped form that ships
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/package/fullhan-osdrv-fh8852v200/files/script/load_fullhan > /tmp/load_fullhan.stripped
+          SCRIPT_UNDER_TEST=/tmp/load_fullhan.stripped bash .github/scripts/test_load_fullhan.sh
       - run: bash .github/scripts/test_load_hisilicon_layout.sh
 
   sysupgrade-verify:
