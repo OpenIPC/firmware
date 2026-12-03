@@ -50,6 +50,7 @@ rewrite() {
         -e "s|/var/run/|$SB/run/|g" \
         -e "s|/sys/class/net|$SB/sys/class/net|g" \
         -e "s|/proc/sys/net|$SB/proc/sys/net|g" \
+        -e "s|/proc/mounts|$SB/proc/mounts|g" \
         -e "s|/etc/wireless|$SB/wireless|g" \
         -e "s|/usr/share/udhcpc/default.script|$SB/default.script|g" \
         -e "s|^POLL=1$|POLL=0.1|" \
@@ -129,6 +130,7 @@ reset() {
         : > "$SB/proc/sys/net/ipv4/conf/$i/arp_announce"
     done
     link 0x1003 0
+    printf '%s\n' "/dev/root /rom squashfs ro 0 0" "tmpfs /tmp tmpfs rw 0 0" > "$SB/proc/mounts"
     : > "$LOG"
 }
 logged()  { grep -qxF -- "$1" "$LOG"; }
@@ -599,6 +601,54 @@ if grep -q "^ifconfig eth0 .*192.168.1.10 .*255.255.255.0 up$" "$LOG"; then
     ok "leasefail outside dual mode: ipaddr's default, as before"
 else
     bad "plain leasefail, log='$(cat "$LOG")'"
+fi
+
+# Shutdown with a network filesystem mounted. rcK runs stop before inittab's
+# umount; with the links down, the hard NFS mount (here /etc, on a lab board)
+# blocked the next init script forever and the board never rebooted.
+for fs in "srv:/export/etc /etc nfs rw,vers=3,hard 0 0" \
+          "srv:/export /mnt/nas nfs4 rw 0 0" \
+          "//srv/nvr /mnt/nas cifs rw 0 0"; do
+    reset
+    setenv ethaddr 00:11:22:33:44:55
+    start; sleep 0.3
+    echo "$fs" >> "$SB/proc/mounts"
+    : > "$LOG"
+    type=$(echo "$fs" | cut -d' ' -f3)
+    $SHELL_UNDER_TEST "$SB/S40network" stop >/dev/null 2>&1
+    if grep -q "^ifdown" "$LOG"; then
+        bad "stop with $type mounted took the network down, log='$(cat "$LOG")'"
+    elif [ -n "$(watcher)" ]; then
+        bad "stop with a network filesystem mounted left the watcher running"
+    else
+        ok "stop with $type mounted: links left up, watcher stopped"
+    fi
+done
+reset
+start; sleep 0.3
+: > "$LOG"
+$SHELL_UNDER_TEST "$SB/S40network" stop >/dev/null 2>&1
+if logged "ifdown -f eth0" && logged "ifdown lo"; then
+    ok "stop with only local filesystems: links taken down, as before"
+else
+    bad "stop with no network filesystem, log='$(cat "$LOG")'"
+fi
+# restart has new settings to apply: it takes the links down even so.
+reset
+echo "srv:/export /mnt/nas nfs rw 0 0" >> "$SB/proc/mounts"
+$SHELL_UNDER_TEST "$SB/S40network" restart >/dev/null 2>&1
+if logged "ifdown -f eth0" && logged "ifup eth0"; then
+    ok "restart with an NFS mount: links taken down and brought back"
+else
+    bad "restart with an NFS mount, log='$(cat "$LOG")'"
+fi
+reset
+rm -f "$SB/proc/mounts"
+$SHELL_UNDER_TEST "$SB/S40network" stop >/dev/null 2>&1
+if logged "ifdown -f eth0"; then
+    ok "stop with no /proc/mounts to read: links taken down"
+else
+    bad "stop with no /proc/mounts, log='$(cat "$LOG")'"
 fi
 
 echo

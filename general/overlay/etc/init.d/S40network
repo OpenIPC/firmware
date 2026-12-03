@@ -300,11 +300,37 @@ start() {
 	fi
 }
 
+# A network filesystem still mounted: NFS (an NFS root among them) or SMB.
+netfs_mounted() {
+	[ -r /proc/mounts ] || return 1
+	while read -r _ _ type _; do
+		case "$type" in
+		nfs | nfs4 | cifs | smb3 | smbfs) return 0 ;;
+		esac
+	done < /proc/mounts
+	return 1
+}
+
 stop() {
 	echo "Stopping network..."
 	# The watcher first, so it does not bring back what is being stopped.
 	watch_stop
 	rm -f "$FALLBACK" "$ROUTES.4" "$ROUTES.6"
+	# At shutdown rcK runs this before inittab's umount, with every network
+	# filesystem still mounted. They are hard mounts (the kernel's default),
+	# so once the interfaces are down anything that touches one -- the next
+	# init script when /etc or / is on NFS, a dirty page at the final sync --
+	# waits for a server it can no longer reach, forever: init never gets to
+	# the reboot, and only a power cycle brings the board back. Measured on
+	# a Hi3520DV200 with /etc on NFS: the last thing it did was ifdown eth0.
+	# So, as Debian's ifupdown does, the network stays up while one is
+	# mounted; the umount that follows rcK then finds the server, and the
+	# reboot itself takes the links down. restart, which has new settings to
+	# apply, still takes them down.
+	if [ "$1" = keep-netfs ] && netfs_mounted; then
+		echo "Network filesystems are mounted: the network stays up for them"
+		return 0
+	fi
 	ifdown lo
 	ifdown -f wlan0
 	ifdown -f usb0
@@ -313,8 +339,12 @@ stop() {
 }
 
 case "$1" in
-	start|stop)
-		$1
+	start)
+		start
+		;;
+
+	stop)
+		stop keep-netfs
 		;;
 
 	restart|reload)
