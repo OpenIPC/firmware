@@ -168,7 +168,10 @@ bootargs "mem=31M $boot" "... to mem=31M"
 
 echo "=== a vendor environment that takes mem= from a variable ==="
 
-uboot='mem=${osmem} console=ttyS0,115200 panic=20 root=/dev/mtdblock3'
+# As fw_printenv returns a stored one: the $ escaped, for U-Boot to expand at
+# boot (the F1602-D2's, OpenIPC/majestic#412).
+uboot='mem=\${osmem} console=ttyS0,115200 panic=20 root=/dev/mtdblock3'
+bare='mem=${osmem} console=ttyS0,115200 panic=20 root=/dev/mtdblock3'
 
 run "mem=32M $boot" "$(chip FH8852V200 512)" "$uboot" "osmem=32M"
 rebooted "64 MB, bootargs mem=\${osmem}: the variable lowered and the camera rebooted"
@@ -179,6 +182,11 @@ logged "mem=32M -> mem=31M in U-Boot's osmem" "... and says where"
 run "mem=31M $boot" "$(chip FH8852V200 512)" "$uboot" "osmem=31M"
 pool "0xA1F00000,32M" "after that reboot: 32M, a megabyte short of the ARC"
 not_rebooted "... and is not rebooted again"
+
+run "mem=32M $boot" "$(chip FH8852V200 512)" "$bare" "osmem=32M"
+rebooted "the same with the \$ unescaped: lowered too"
+envvar osmem "31M" "... to 31M"
+bootargs "$bare" "... the bootargs as they were"
 
 run "mem=32M $boot" "$(chip FH8852V200 512)" "$uboot" "osmem=36M"
 pool "0xA2000000,31M" "a variable that is not what booted: left alone"

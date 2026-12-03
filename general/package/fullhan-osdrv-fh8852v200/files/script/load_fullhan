@@ -87,7 +87,9 @@ make_room()
 	want=$((ddr_mb - 33))
 	[ "$want" -ge 16 ] && [ "$os_mb" -gt "$want" ] || return 0
 	args=$(fw_printenv -n bootargs 2>/dev/null) || return 0
-	ref=$(printf ' %s \n' "$args" | sed -n 's/.* mem=\${\([A-Za-z_][A-Za-z0-9_]*\)} .*/\1/p')
+	# mem=${osmem}, or mem=\${osmem} as fw_printenv returns a stored one:
+	# U-Boot needs the $ escaped to expand it at boot
+	ref=$(printf ' %s \n' "$args" | sed -n 's/.* mem=\\\{0,1\}\${\([A-Za-z_][A-Za-z0-9_]*\)} .*/\1/p')
 	case " $args " in
 		*" mem=${os_mb}M "*)
 			var=bootargs
