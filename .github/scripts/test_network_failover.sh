@@ -609,20 +609,24 @@ fi
 for fs in "srv:/export/etc /etc nfs rw,vers=3,hard 0 0" \
           "srv:/export /mnt/nas nfs4 rw 0 0" \
           "//srv/nvr /mnt/nas cifs rw 0 0"; do
-    reset
-    setenv ethaddr 00:11:22:33:44:55
-    start; sleep 0.3
+    # Dual mode, so a carrier watcher and the fallback marker are running.
+    reset; setenv wlandev good-usb; setenv wlanssid Home; setenv netaddr_fallback 10.9.8.7
+    start
+    wait_for 2 watching || bad "dual start for the $fs case: no watcher"
+    w=$(watcher)
     echo "$fs" >> "$SB/proc/mounts"
     : > "$LOG"
     type=$(echo "$fs" | cut -d' ' -f3)
     $SHELL_UNDER_TEST "$SB/S40network" stop >/dev/null 2>&1
     if grep -q "^ifdown" "$LOG"; then
         bad "stop with $type mounted took the network down, log='$(cat "$LOG")'"
-    elif [ -n "$(watcher)" ]; then
-        bad "stop with a network filesystem mounted left the watcher running"
+    elif [ "$(watcher)" != "$w" ] || [ ! -e "$SB/run/network.fallback" ]; then
+        bad "stop with $type mounted stopped the watcher or dropped the fallback marker"
     else
-        ok "stop with $type mounted: links left up, watcher stopped"
+        ok "stop with $type mounted: links, watcher and fallback marker left as they were"
     fi
+    # Unmounted again, stop takes everything down (reset relies on it).
+    printf '%s\n' "/dev/root /rom squashfs ro 0 0" > "$SB/proc/mounts"
 done
 reset
 start; sleep 0.3
