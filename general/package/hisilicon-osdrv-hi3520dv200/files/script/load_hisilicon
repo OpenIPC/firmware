@@ -179,38 +179,62 @@ nvp6134_found() {
 	return 1
 }
 
+# The NVP6134 is clocked from the SoC's VI_ADC_CLK, which must be 27 MHz
+# (PERI_CRG11 bits 19:18 = 01): at the 54 MHz of the 8D1 setting it sees
+# no camera.
+nvp6134_clock() {
+	crg=$(devmem 0x2003002c 32)
+	devmem 0x2003002c 32 $(((crg & ~0xc0000) | 0x40000))
+}
+
+# The Xiongmai reset: GPIO1_2 as a GPIO, an output, high. Only bit 2 of the
+# data register is written (its address masks the others).
+nvp6134_release() {
+	devmem 0x200f00c0 32 0
+	dir=$(devmem 0x20160400 32)
+	devmem 0x20160400 32 $((dir | 0x04))
+	devmem 0x20160010 32 0xff
+}
+
+# vigil drives the decoder itself, over /dev/gpioi2c (its AFE layer), so on
+# its images (vigild is in them) no vendor decoder driver is loaded: two
+# drivers would fight over the chip's bank register (0xFF). The board's own
+# part -- gpioi2c, the reset, the clock -- is done here all the same.
+vigil_image() {
+	[ -x /usr/bin/vigild ]
+}
+
 # The analog video decoder. The NVP6134's driver takes no mode parameters
 # (only nvp6134_mode): given the NVP6114's, it does not load. Xiongmai DVRs
 # hold the NVP6134 in reset on GPIO1_2 (pin 72, muxctrl_reg48) until
 # software drives it high, as their own driver does; where nothing answers
 # then either, the pin is put back as it was: its level, direction and
-# function. (Elsewhere the pin is TEMPER_DQ, a 1-wire line that idles high.) The NVP6134 is clocked from
-# the SoC's VI_ADC_CLK, which must be 27 MHz (PERI_CRG11 bits 19:18 = 01):
-# at the 54 MHz of the 8D1 setting it sees no camera. Its driver is loaded
-# again after that, to set the chip up at its clock. Without an NVP6134,
-# the NVP6114's driver as before.
+# function (elsewhere the pin is TEMPER_DQ, a 1-wire line that idles high).
+# A chip found gets VI_ADC_CLK at 27 MHz. On vigil's images vigil drives the
+# chip itself (its AFE layer, over /dev/gpioi2c): the vendor driver, which
+# the probe loads, is taken out again, as two drivers would fight over the
+# chip's bank register (0xFF), and the NVP6114's is not loaded. Elsewhere
+# the NVP6134's driver is loaded again at the chip's clock, or without an
+# NVP6134 the NVP6114's as before.
 load_decoder() {
 	insmod gpioi2c.ko
 	if ! nvp6134_found; then
 		mux=$(devmem 0x200f00c0 32)
 		dir=$(devmem 0x20160400 32)
 		lvl=$(devmem 0x20160010 32)
-		devmem 0x200f00c0 32 0
-		devmem 0x20160400 32 $((dir | 0x04))
-		devmem 0x20160010 32 0xff
+		nvp6134_release
 		sleep 1
 		if ! nvp6134_found; then
 			devmem 0x20160010 32 "$lvl"
 			devmem 0x20160400 32 "$dir"
 			devmem 0x200f00c0 32 "$mux"
-			insmod nvp6114_ex.ko vdec_mode=1 outmode=3
+			vigil_image || insmod nvp6114_ex.ko vdec_mode=1 outmode=3
 			return
 		fi
 	fi
-	crg=$(devmem 0x2003002c 32)
-	devmem 0x2003002c 32 $(((crg & ~0xc0000) | 0x40000))
+	nvp6134_clock
 	rmmod open_nvp6134_ex 2>/dev/null || rmmod nvp6134_ex 2>/dev/null
-	insmod nvp6134_ex.ko
+	vigil_image || insmod nvp6134_ex.ko
 }
 
 insert_ko() {
@@ -236,7 +260,15 @@ insert_ko() {
 	insmod hi3520D_vda.ko
 	insmod hi3520D_region.ko
 	insmod vcmp.ko
-	insmod hifb.ko video="hifb:vram0_size:8100,vram1_size:1620,vram2_size:1620,vram3_size:32" softcursor="off" u32VcmpBufNum=2
+	# vigil draws on fb0 (1920x1080 ARGB8888: 8100 KiB) and its pointer on
+	# fb3; fb1 and fb2 get no memory on its images: 3240 KiB more for the
+	# MMZ's modes (vigild counts what the modules took when it starts).
+	if vigil_image; then
+		vram="vram0_size:8100,vram3_size:32"
+	else
+		vram="vram0_size:8100,vram1_size:1620,vram2_size:1620,vram3_size:32"
+	fi
+	insmod hifb.ko video="hifb:$vram" softcursor="off" u32VcmpBufNum=2
 	insmod hi3520D_vdec.ko
 	insmod hi3520D_vfmw.ko
 	insmod hi3520D_hdmi.ko
