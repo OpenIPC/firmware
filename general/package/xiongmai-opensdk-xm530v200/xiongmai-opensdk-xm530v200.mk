@@ -5,7 +5,7 @@
 ################################################################################
 
 XIONGMAI_OPENSDK_XM530V200_SITE = $(call github,openipc,openxiongmai,$(XIONGMAI_OPENSDK_XM530V200_VERSION))
-XIONGMAI_OPENSDK_XM530V200_VERSION = 459046bd687acf89287439b94ce3cbb90eb51aee
+XIONGMAI_OPENSDK_XM530V200_VERSION = dd1b12396bb3947f3b5a31ab00ffb1d9b736fd64
 
 XIONGMAI_OPENSDK_XM530V200_LICENSE = MIT (libxmv200), GPL-2.0 (open_mmz, open_hevc, open_i2c, open_sys, open_vb, open_venc, open_rgn, open_vi, open_vpss, open_acodec, open_i2s, open_adc, open_ddr, open_log, open_mipi_io, open_h264, open_jpeg, open_venc_mem, open_nn, open_ive, open_vo, open_isp, open_xm_usb0, open_rtc, open_vdec, open_var, open_dma, open_motor kernel modules), GPL-2.0+ or BSD-3-Clause (open_dwc2 kernel module)
 XIONGMAI_OPENSDK_XM530V200_LICENSE_FILES = libraries/libxmv200/LICENSE
@@ -14,10 +14,22 @@ XIONGMAI_OPENSDK_XM530V200_INSTALL_STAGING = YES
 # The vendor modules it runs on, and load_xiongmai
 XIONGMAI_OPENSDK_XM530V200_DEPENDENCIES = xiongmai-osdrv-xm530v200
 
+# libxmv200's sensor tunings are not in the library: it loads its chip
+# family's from /usr/share/xmv200/<family>.bin, which tools/xmv200-tunings
+# makes on the build machine. Only this image's family is installed; the
+# XM535D1 and D2 share theirs.
+ifneq ($(filter xm535d1 xm535d2,$(OPENIPC_SOC_MODEL)),)
+XIONGMAI_OPENSDK_XM530V200_TUNINGS = xm535
+else
+XIONGMAI_OPENSDK_XM530V200_TUNINGS = $(OPENIPC_SOC_MODEL)
+endif
+
 # tools/xmv200-test builds libraries/libxmv200 first
 define XIONGMAI_OPENSDK_XM530V200_BUILD_CMDS
 	$(MAKE) CROSS_COMPILE=$(TARGET_CROSS) CFLAGS="$(TARGET_CFLAGS)" \
 		-C $(@D)/tools/xmv200-test
+	$(MAKE) HOSTCC="$(HOSTCC)" -C $(@D)/tools/xmv200-tunings \
+		out/$(XIONGMAI_OPENSDK_XM530V200_TUNINGS).bin
 endef
 
 define XIONGMAI_OPENSDK_XM530V200_INSTALL_STAGING_CMDS
@@ -25,9 +37,20 @@ define XIONGMAI_OPENSDK_XM530V200_INSTALL_STAGING_CMDS
 	$(INSTALL) -m 644 -D $(@D)/libraries/libxmv200/xmv200.h $(STAGING_DIR)/usr/include/xmv200.h
 endef
 
+define XIONGMAI_OPENSDK_XM530V200_INSTALL_TUNINGS
+	$(INSTALL) -m 644 -D \
+		$(@D)/tools/xmv200-tunings/out/$(XIONGMAI_OPENSDK_XM530V200_TUNINGS).bin \
+		$(TARGET_DIR)/usr/share/xmv200/$(XIONGMAI_OPENSDK_XM530V200_TUNINGS).bin
+endef
+
 ifeq ($(BR2_PACKAGE_XIONGMAI_OPENSDK_XM530V200_TEST),y)
 define XIONGMAI_OPENSDK_XM530V200_INSTALL_TARGET_CMDS
+	$(XIONGMAI_OPENSDK_XM530V200_INSTALL_TUNINGS)
 	$(INSTALL) -m 755 -D $(@D)/tools/xmv200-test/xmv200-test $(TARGET_DIR)/usr/bin/xmv200-test
+endef
+else
+define XIONGMAI_OPENSDK_XM530V200_INSTALL_TARGET_CMDS
+	$(XIONGMAI_OPENSDK_XM530V200_INSTALL_TUNINGS)
 endef
 endif
 
