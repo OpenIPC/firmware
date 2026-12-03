@@ -38,6 +38,19 @@ VIGIL_CONF_OPTS += \
 	-DHI3520DV200_TOOLCHAIN_SDK=$(TOOLCHAIN_EXTERNAL_INSTALL_DIR)
 endif
 
+ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3521A),y)
+# Hi3521A and Hi3520DV300: the SDK headers openhisilicon carries and the
+# static MPP archives hisilicon-osdrv-hi3521a keeps (Hi3521A_SDK_V1.0.5.0),
+# linked into vigild: the SDK's shared libraries are uClibc-only. The
+# model (hi3521a or hi3520dv300: one die, half the VI ports) sizes the Mode.
+VIGIL_DEPENDENCIES = hisilicon-opensdk hisilicon-osdrv-hi3521a
+VIGIL_CONF_OPTS += \
+	-DVIGIL_PLATFORM=hi3521a \
+	-DHI3521A_MODEL=$(call qstrip,$(BR2_OPENIPC_SOC_MODEL)) \
+	-DHI3521A_INCLUDE_DIR=$(HISILICON_OPENSDK_DIR)/kernel/include/hi3521a \
+	-DHI3521A_LIB_DIR=$(HISILICON_OSDRV_HI3521A_PKGDIR)/files/lib
+endif
+
 ifeq ($(BR2_PACKAGE_SIGMASTAR_OSDRV_INFINITY2M),y)
 # The MI headers opensigmastar carries for the i2m NVR SDK libraries that
 # sigmastar-osdrv-infinity2m ships.
