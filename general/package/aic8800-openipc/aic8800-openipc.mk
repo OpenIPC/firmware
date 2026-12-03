@@ -5,7 +5,7 @@
 ################################################################################
 
 AIC8800_OPENIPC_SITE = $(call github,openipc,aic8800,$(AIC8800_OPENIPC_VERSION))
-AIC8800_OPENIPC_VERSION = 0e218ed686ee04a3006bb142ca70450dfa72f4d2
+AIC8800_OPENIPC_VERSION = c10671826aaa25e7f7eed7b0e71561756d2b3a40
 
 AIC8800_OPENIPC_LICENSE = GPL-2.0
 
