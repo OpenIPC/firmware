@@ -3,7 +3,9 @@ config BR2_PACKAGE_SGSNPU_MODELS
 	default n
 	help
 	  YOLOv8n object detector compiled for the NPU ("IPU") of SigmaStar's
-	  infinity6c (SSC377x/SSC378x), for majestic's object detection. Eight
+	  infinity6c (SSC377x/SSC378x) or infinity6e (SSC338Q/SSC30Kx, which
+	  also takes the IPU's firmware and driver from
+	  sigmastar-osdrv-infinity6e), for majestic's object detection. Eight
 	  classes: person, bicycle, car, motorcycle, bus, truck, cat and dog
 	  (majestic reports them as human, vehicle and animal), and the
 	  licence-plate models majestic reads plates with (lpr.enabled):

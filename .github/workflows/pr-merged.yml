@@ -1,0 +1,58 @@
+# Cancel the CI a pull request is still running once it has merged.
+#
+# Merging stops nothing a PR started, and PRs are routinely merged while their
+# matrix is still queued. On 2026-12-01 26 runs of 7 already-merged PRs sat in
+# the queue for hours, ahead of every open PR in the org: OpenIPC's hosted
+# runners are one pool of 20, shared by every repository.
+#
+# Each PR workflow below keeps one run per PR in a concurrency group named
+# <workflow>-<PR number>. A job joining that group with cancel-in-progress
+# cancels the run holding it, and GitHub does so when the job is QUEUED, not
+# when it reaches a runner -- verified with the runners saturated, the target
+# run cancelled while this job was still waiting for one. So the cancel cuts
+# straight through a full queue; the job itself only echoes once a runner frees.
+#
+# pull_request_target, not pull_request: a fork PR's pull_request run can wait
+# for a maintainer's approval, and its job joins no group until approved. This
+# is safe as a target run: nothing is checked out, the token has no
+# permissions, and the only values interpolated are the PR number and this
+# file's own matrix.
+#
+# Merged only. A closed PR can be reopened, and its new runs would then sit on
+# the head commit beside the ones cancelled here.
+#
+# qodo-gate is left out: branch protection counts every one of its runs on the
+# head commit (see its header), so it has no per-PR group to cancel through.
+#
+# A workflow renamed without this list following it is skipped silently -- a
+# group nobody holds cancels nothing -- so keep the names in step with each
+# workflow's `name:`.
+name: pr-merged
+on:
+  pull_request_target:
+    branches:
+      - master
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cancel:
+    name: Cancel ${{ matrix.workflow }}
+    if: >-
+      github.event.pull_request.merged &&
+      github.repository == 'OpenIPC/firmware'
+    strategy:
+      matrix:
+        workflow: [build, gcc-compat, shell-tests, lint, vendor-abi]
+    concurrency:
+      group: ${{ matrix.workflow }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Report
+        env:
+          WORKFLOW: ${{ matrix.workflow }}
+          PR: ${{ github.event.pull_request.number }}
+        run: echo "any $WORKFLOW run left on merged PR $PR was cancelled"

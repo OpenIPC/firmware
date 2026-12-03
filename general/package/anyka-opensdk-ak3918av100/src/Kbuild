@@ -1,0 +1,4 @@
+# One module per sensor, open_sensor_<name>.ko: load_anyka takes it ahead of
+# an SDK module sensor_<name>.ko of the same sensor.
+obj-m += open_sensor_sc5336.o
+open_sensor_sc5336-y := sc5336.o

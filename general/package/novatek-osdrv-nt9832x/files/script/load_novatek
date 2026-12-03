@@ -1,0 +1,67 @@
+#!/bin/sh
+#
+# NT98321 / NT98323 (NA51068): the NT9832x SDK's HDAL kernel modules, in the
+# order and with the parameters of its NVR_8CH product (vg_boot.sh): the
+# display (LCD310 on HDMI and VGA, LCD210 on CVBS), video processing,
+# JPEG and H.264/H.265 encode and decode, OSD, 2D, audio. The capture
+# (vcap316) and de-interlace (dei321, kflow_di) modules of a DVR are on
+# the image but not loaded: they need the board's analog decoders.
+#
+#   load_novatek -i   insert the modules
+#
+# No -r: the vendor modules do not unload cleanly (gm2d's remove oopses
+# in ssca_clk_disable() on a register window it has already unmapped), so
+# a reload needs a reboot.
+
+KO=/lib/modules/$(uname -r)/novatek/hdal
+
+MODULES="
+kwrap
+nvtmem
+nvt_dmasys
+log log_ksize=4096
+ms max_channels=8
+em max_channels=8
+lcd_codec
+nvt_tve100
+nvt_hdmi20
+flcd300-common
+flcd300-pip suspend_state=1
+flcd200-common
+flcd200-pip suspend_state=1
+vpe321_drv
+kflow_vpe mod_init=1 max_chip_num=1 max_eng_num=1 max_minor_num=255 max_md_lv_num=16 max_total_cam_ch=45
+nvt_audio
+kflow_audio
+kdrv_jpg
+h26xenc h26x_enc_max_width=2560 h26x_enc_max_height=1440 max_total_cam_ch=29
+kflow_videoenc
+h26xdec h26xd_max_width=2560 h26xd_max_height=1440 max_total_cam_ch=20
+kflow_videodec
+kdrv_osg
+kflow_osg
+gm2d
+gs max_channels=8
+usr_proc
+vpd quiet=0 max_channels=8
+ddr_arb
+"
+
+insert_ko() {
+	echo "$MODULES" | while read -r mod args; do
+		[ -n "$mod" ] || continue
+		grep -q "^${mod//-/_} " /proc/modules && continue
+		# shellcheck disable=SC2086
+		insmod "$KO/$mod.ko" $args || logger -s -p daemon.err -t novatek "insmod $mod failed"
+	done
+}
+
+case "$1" in
+-i)
+	insert_ko
+	;;
+*)
+	echo "Usage: $0 -i"
+	exit 1
+	;;
+esac

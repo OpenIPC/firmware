@@ -6,7 +6,9 @@
 
 VIGIL_SITE_METHOD = git
 VIGIL_SITE = https://github.com/openipc/vigil
-VIGIL_VERSION = 82e39026c3e0cdd520409488c2db7c809c8805f8
+# vigil is in active development: the image builds its main branch as it is,
+# as the other OpenIPC packages that follow a branch do.
+VIGIL_VERSION = HEAD
 # LVGL, cJSON and CivetWeb are submodules (third_party/).
 VIGIL_GIT_SUBMODULES = YES
 VIGIL_LICENSE = GPL-3.0-or-later, MIT (LVGL, cJSON, CivetWeb)
@@ -26,6 +28,44 @@ VIGIL_CONF_OPTS += \
 	-DHI3536DV100_LIB_DIR=$(HISILICON_OSDRV_HI3536DV100_PKGDIR)/files/lib
 endif
 
+ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3520DV200),y)
+# The toolchain's sdk/ carries the Hi3520D_MPP_V2.0.5.1 headers and the same
+# glibc-built libmpi.so family hisilicon-osdrv-hi3520dv200 installs, plus the
+# glibc-compat libraries that let a musl vigild load them.
+VIGIL_DEPENDENCIES = hisilicon-osdrv-hi3520dv200
+VIGIL_CONF_OPTS += \
+	-DVIGIL_PLATFORM=hi3520dv200 \
+	-DHI3520DV200_TOOLCHAIN_SDK=$(TOOLCHAIN_EXTERNAL_INSTALL_DIR)
+endif
+
+ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3521A),y)
+# Hi3521A and Hi3520DV300: the SDK headers openhisilicon carries and the
+# static MPP archives hisilicon-osdrv-hi3521a keeps (Hi3521A_SDK_V1.0.5.0),
+# linked into vigild: the SDK's shared libraries are uClibc-only. The
+# model (hi3521a or hi3520dv300: one die, half the VI ports) sizes the Mode.
+VIGIL_DEPENDENCIES = hisilicon-opensdk hisilicon-osdrv-hi3521a
+VIGIL_CONF_OPTS += \
+	-DVIGIL_PLATFORM=hi3521a \
+	-DHI3521A_MODEL=$(call qstrip,$(BR2_OPENIPC_SOC_MODEL)) \
+	-DHI3521A_INCLUDE_DIR=$(HISILICON_OPENSDK_DIR)/kernel/include/hi3521a \
+	-DHI3521A_LIB_DIR=$(HISILICON_OSDRV_HI3521A_PKGDIR)/files/lib
+endif
+
+ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3521DV100),y)
+# Hi3521DV100 and Hi3520DV400: the SDK headers openhisilicon carries (the
+# toolchain's sdk/include holds an older SDK's), and from the toolchain's
+# sdk/lib the glibc-built libmpi.so family hisilicon-osdrv-hi3521dv100
+# installs (Hi3521DV100_SDK_V2.0.4.0) with the glibc-compat libraries that
+# let a musl vigild load them. The model (one die, half the VI ports on
+# the Hi3520DV400) sizes the Mode.
+VIGIL_DEPENDENCIES = hisilicon-opensdk hisilicon-osdrv-hi3521dv100
+VIGIL_CONF_OPTS += \
+	-DVIGIL_PLATFORM=hi3521dv100 \
+	-DHI3521DV100_MODEL=$(call qstrip,$(BR2_OPENIPC_SOC_MODEL)) \
+	-DHI3521DV100_INCLUDE_DIR=$(HISILICON_OPENSDK_DIR)/kernel/include/hi3521dv100 \
+	-DHI3521DV100_LIB_DIR=$(TOOLCHAIN_EXTERNAL_INSTALL_DIR)/sdk/lib
+endif
+
 ifeq ($(BR2_PACKAGE_SIGMASTAR_OSDRV_INFINITY2M),y)
 # The MI headers opensigmastar carries for the i2m NVR SDK libraries that
 # sigmastar-osdrv-infinity2m ships.
@@ -43,14 +83,48 @@ VIGIL_DEPENDENCIES += libyaml
 # AES-256-GCM from libmbedcrypto under /etc/vigil.key (docs/security.md).
 VIGIL_DEPENDENCIES += mbedtls-openipc
 
-# files/vigil.yaml is what this vigild writes for its defaults with every
-# camera's segments kept (vigild -f /dev/null -K 0 -w -): the comments are
-# its own, so the file reads the same before and after its first save.
+# Camera sound: AAC (faad2, GPL-2.0-or-later) and Opus (libopus, BSD).
+VIGIL_DEPENDENCIES += faad2 opus
+
+# RAID: md and its personalities as modules (none of them in the kernel's
+# image, which the bootloaders of these boards read only 2 MB of), and
+# mdadm, which vigild runs to make, assemble and repair the arrays. vigild
+# loads the modules itself before it runs mdadm. RAID 6 is left out: it
+# needs four disks for two disks' worth of room, and these boards have one
+# SATA port. mdmon, which mdadm's install-bin adds, serves only external
+# (IMSM, DDF) metadata, which vigild never makes.
+ifeq ($(BR2_PACKAGE_VIGIL_RAID),y)
+VIGIL_DEPENDENCIES += mdadm
+define VIGIL_LINUX_CONFIG_FIXUPS
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MD)
+	$(call KCONFIG_SET_OPT,CONFIG_BLK_DEV_MD,m)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MD_LINEAR)
+	$(call KCONFIG_SET_OPT,CONFIG_MD_RAID0,m)
+	$(call KCONFIG_SET_OPT,CONFIG_MD_RAID1,m)
+	$(call KCONFIG_SET_OPT,CONFIG_MD_RAID10,m)
+	$(call KCONFIG_SET_OPT,CONFIG_MD_RAID456,m)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MD_MULTIPATH)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MD_FAULTY)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MD_CLUSTER)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_BCACHE)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_BLK_DEV_DM)
+endef
+# At the end: with per-package directories mdadm's own copy would bring it
+# back.
+define VIGIL_REMOVE_MDMON
+	rm -f $(TARGET_DIR)/sbin/mdmon
+endef
+VIGIL_TARGET_FINALIZE_HOOKS += VIGIL_REMOVE_MDMON
+endif
+
+# No /etc/vigil.yaml in the image: S95vigil has the vigild built here write
+# its defaults there at the first start (vigild -f /dev/null -K 0 -w), so the
+# file always matches the vigild of the image, whatever main was when it was
+# built.
 define VIGIL_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -D $(@D)/vigild $(TARGET_DIR)/usr/bin/vigild
 	$(INSTALL) -m 755 -D $(VIGIL_PKGDIR)/files/S95vigil $(TARGET_DIR)/etc/init.d/S95vigil
-	rm -f $(TARGET_DIR)/etc/vigil.json
-	$(INSTALL) -m 600 -D $(VIGIL_PKGDIR)/files/vigil.yaml $(TARGET_DIR)/etc/vigil.yaml
+	rm -f $(TARGET_DIR)/etc/vigil.json $(TARGET_DIR)/etc/vigil.yaml
 endef
 
 $(eval $(cmake-package))

@@ -81,6 +81,27 @@ each pad to GPIO when `gpio_direction_output()` claims it, pad 68 included,
 whose GPIO is function 2 rather than 0. Not yet run on the camera: the
 direction of a positive step and the delay it needs are unchecked.
 
+### Fullhan FH8852V200, Tuya F1602-D2 pan/tilt
+
+```
+insmod gpiostep.ko pan_gpios=41,42,37,38 tilt_gpios=3,2,1,0
+```
+
+Two 4-wire steppers straight on SoC pads, in this module's half-step sequence,
+checked on the camera (OpenIPC/majestic#412): out and back at 1 ms lands where
+it started on both axes, and majestic-af's homing seek leaves the same picture
+every time. The eight pads boot in other functions (11-14 in function 2, 37-40
+in 7) and claiming their GPIO does not move them on this SoC, so on FH885xV200
+the module switches each pin's pad through the kernel's pin table before it
+drives it; on the camera all eight then read function 1 with no pad writes at
+boot. The stock firmware's travel is 290 steps of pan and 230 of tilt.
+
+This kernel is HZ=100 without high-resolution timers, so a delay from 2.5 ms
+up sleeps a whole 10 ms tick (see Timing above). majestic-af homes tilt at
+3000 us by default, which therefore runs at 10 ms and took 42 s on this head;
+`pan_home_delay_us=2000` and `tilt_home_delay_us=2000` in `/etc/gpiostep.conf`
+brought it to 19 s with the same result.
+
 ### Coils on a 74HC595 shift register
 
 Some heads do not wire the eight coil lines to SoC pins. They clock the coil

@@ -1,0 +1,27 @@
+#!/bin/sh
+#
+# Bring the SPI TFT up once at boot: reset, the panel's init table, a
+# black screen and the backlight. Nothing keeps running; the panel holds
+# the picture and the PWM runs on its own. Boards without a screen have
+# no /etc/lcd_cfg.json and are left alone. The board's muxes.sh, run by
+# S30customizer, has already put the pads on SPI0, GPIO and PWM.
+
+CFG=/etc/lcd_cfg.json
+
+case "$1" in
+	start)
+		[ -e "$CFG" ] || exit 0
+		spilcd -c "$CFG" init && spilcd -c "$CFG" fill 000000 &&
+			spilcd -c "$CFG" backlight 60
+		;;
+
+	stop)
+		[ -e "$CFG" ] || exit 0
+		spilcd -c "$CFG" off
+		;;
+
+	*)
+		echo "Usage: $0 {start|stop}"
+		exit 1
+		;;
+esac

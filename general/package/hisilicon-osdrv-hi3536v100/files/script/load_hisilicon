@@ -1,0 +1,236 @@
+#!/bin/sh
+#
+# This is part of OpenIPC.org project
+#
+# Hi3536 V100 (0x35360100), single-CPU SDK set: the A17 runs Linux and the
+# MPP, the A7 is not started. The order follows the SDK's load3536.
+
+# SoC detect
+mem_start=0x40000000
+mem_total=$(fw_printenv -n totalmem | tr -d 'M')
+mem_total=${mem_total:=512}
+
+# Prefer kernel cmdline mem=NM -- that's the authoritative kernel/MMZ split,
+# but only when it's a strict subset of total RAM. With mmz_allocator=cma
+# (V4 CMA layouts), bootargs typically pass mem=<totalmem> with the MMZ
+# chunk CMA-reserved within that range; in that case mem= is no longer an
+# OS/MMZ split and we must fall through to the U-Boot osmem env.
+os_mem_size=$(awk 'BEGIN{RS=" "} /^mem=[0-9]+M/{gsub(/^mem=|M.*$/,""); print; exit}' /proc/cmdline)
+if [ -n "$os_mem_size" ] && [ "$os_mem_size" -ge "$mem_total" ]; then
+	os_mem_size=""
+fi
+if [ -z "$os_mem_size" ]; then
+	os_mem_size=$(fw_printenv -n osmem | tr -d 'M')
+fi
+os_mem_size=${os_mem_size:=128}
+
+report_error() {
+	echo "******* Error: There's something wrong, please check! *****"
+	exit 1
+}
+
+# Media clocks and resets (the SDK's crgctrl.sh), SoC-wide. The pin muxes
+# (pinmux.sh) depend on the board and are not set here.
+apply_crgctrl() {
+	devmem 0x12040034 32 0x05151ec0  # VOU
+	devmem 0x1204003c 32 0x1ff       # HDMITX
+	devmem 0x12040040 32 0x2         # VEDU
+	devmem 0x12040048 32 0x2         # VPSS0
+	devmem 0x1204004c 32 0x2         # VPSS2
+	devmem 0x12040050 32 0x8         # VDH0
+	devmem 0x12040054 32 0x8         # VDH1
+	devmem 0x12040058 32 0x2         # TDE
+	devmem 0x1204005c 32 0x2         # JPGE
+	devmem 0x12040060 32 0x2         # JPGD
+	devmem 0x12040064 32 0x2         # MDU
+	devmem 0x12040068 32 0x2         # IVE
+	devmem 0x1204006c 32 0x2         # VGS
+	devmem 0x1204007c 32 0x2         # CIPHER
+	devmem 0x1204008c 32 0x2         # AIO
+	devmem 0x12040090 32 0x0
+	devmem 0x12040198 32 0x1
+	devmem 0x120401dc 32 0x2
+	devmem 0x120401e8 32 0x1
+	devmem 0x120401ec 32 0x1
+	devmem 0x120401f0 32 0x10
+	devmem 0x120401f4 32 0x0
+	devmem 0x12040204 32 0x8
+	devmem 0x12040218 32 0x1
+}
+
+# Bus priorities and the DDR controller's QoS (the SDK's sysctrl.sh).
+apply_sysctrl() {
+	devmem 0x12120130 32 0x53356633  # JPGE VPSS1 VDH1 TDE MDU JPGD VPSS0 VDH0
+	devmem 0x12120134 32 0x05251554  # VICAP PGD AVC IVE AIO VGS0 GZIP
+	devmem 0x12120138 32 0x56555006  # USB2 SDIO0 NFC DMA1 DMA0 VDP1 VDP0 GPU
+	devmem 0x1212013c 32 0x77444666  # A7 A17 USB3 PCIE BPD SHA SDIO1 CIPHER
+	devmem 0x12120140 32 0x33411116  # VPSS2 VDH2 SFC XOR SATA - TOE VDMA
+	devmem 0x12120034 32 0x8020801c
+	devmem 0x12120038 32 0x00000000
+	devmem 0x1212003c 32 0x00008370
+	devmem 0x12120040 32 0x00050066
+	devmem 0x12120044 32 0x8020801c
+	devmem 0x12120048 32 0x00000000
+	devmem 0x1212004c 32 0x00008170
+	devmem 0x12120050 32 0x00050066
+	devmem 0x12120054 32 0x00000000
+	devmem 0x12120058 32 0x00008032
+	devmem 0x1212005c 32 0x8020801c
+	devmem 0x12120060 32 0x00000000
+	devmem 0x12120064 32 0x00560600
+	devmem 0x12120144 32 0x00000000
+	devmem 0x12120148 32 0x00000000
+	devmem 0x1212014c 32 0x00000000
+	devmem 0x12120068 32 0x81708032
+	devmem 0x1212006c 32 0x00000000
+	for p in 0 1 2 3 4 5 6 7 8; do
+		base=$((0x12110200 + p * 0x10))
+		devmem $base 32 0x00370000          # port QoS mode
+		devmem $((base + 4)) 32 0x76543210  # write priority map
+		devmem $((base + 8)) 32 0x76543210  # read priority map
+	done
+	devmem 0x12114000 32 0x00000002  # qosb_push_ctrl
+	devmem 0x1211410c 32 0x0000000a  # qosb_dmc_lvl
+	devmem 0x12114110 32 0x0000000a  # qosb_dmc_lvl
+}
+
+insert_audio() {
+	modprobe acodec
+	modprobe hi3536_aio
+	modprobe hi3536_ai
+	modprobe hi3536_ao
+	modprobe hi3536_aenc
+	modprobe hi3536_adec
+}
+
+remove_audio() {
+	rmmod hi3536_adec
+	rmmod hi3536_aenc
+	rmmod hi3536_ao
+	rmmod hi3536_ai
+	rmmod hi3536_aio
+	rmmod acodec
+}
+
+insert_ko() {
+	apply_crgctrl
+	apply_sysctrl
+
+	modprobe open_mmz mmz=anonymous,0,$mmz_start,$mmz_size anony=1 || report_error
+	modprobe open_hi_media
+	modprobe open_hiuser
+	modprobe hi3536_base
+	modprobe hi3536_sys
+	if [ $? -ne 0 ]; then
+		exit
+	fi
+	modprobe hi3536_vdec
+	modprobe hi3536_vfmw
+	modprobe hi3536_jpegd
+	modprobe hi3536_tde
+	modprobe hi3536_region
+	modprobe hi3536_vgs
+	modprobe hi3536_viu
+	modprobe hi3536_vpss
+	modprobe hi3536_vou
+	modprobe hifb video="hifb:vram0_size:32400,vram1_size:8100,vram2_size:2160,vram3_size:128,vram4_size:128" softcursor="off"
+	modprobe hi3536_hdmi
+	modprobe hi3536_rc
+	modprobe hi3536_venc
+	modprobe hi3536_chnl
+	modprobe hi3536_h264e
+	modprobe hi3536_jpege
+	modprobe hi3536_vda
+	modprobe hi3536_ive
+
+	insert_audio
+}
+
+remove_ko() {
+	remove_audio
+
+	rmmod hi3536_ive
+	rmmod hi3536_vda
+	rmmod hi3536_jpege
+	rmmod hi3536_h264e
+	rmmod hi3536_chnl
+	rmmod hi3536_venc
+	rmmod hi3536_rc
+	rmmod hi3536_hdmi
+	rmmod hifb
+	rmmod hi3536_vou
+	rmmod hi3536_vpss
+	rmmod hi3536_viu
+	rmmod hi3536_vgs
+	rmmod hi3536_region
+	rmmod hi3536_tde
+	rmmod hi3536_jpegd
+	rmmod hi3536_vfmw
+	rmmod hi3536_vdec
+	rmmod hi3536_sys
+	rmmod hi3536_base
+	rmmod open_hiuser
+	rmmod open_hi_media
+	rmmod open_mmz
+}
+
+load_usage() {
+	echo "Usage:  ./load_hisilicon [-option]"
+	echo "options:"
+	echo "  -i  - insert modules"
+	echo "  -r  - remove modules"
+	echo "  -a  - remove first and then insert modules"
+}
+
+calc_mmz_info() {
+	mmz_start=$(printf "0x%x" $((mem_start + os_mem_size * 1024 * 1024)))
+	mmz_size=$((mem_total - os_mem_size))M
+	echo "mmz_start: $mmz_start, mmz_size: $mmz_size"
+}
+
+######################parse arg###################################
+b_arg_insmod=0
+b_arg_remove=0
+
+for arg in "$@"; do
+	case $arg in
+	"-i")
+		b_arg_insmod=1
+		;;
+	"-r")
+		b_arg_remove=1
+		;;
+	"-a")
+		b_arg_insmod=1
+		b_arg_remove=1
+		;;
+	"-h")
+		load_usage
+		;;
+	esac
+done
+#######################parse arg end########################
+
+if [ $os_mem_size -ge $mem_total ]; then
+	echo "[err] os_mem[$os_mem_size], over total_mem[$mem_total]"
+	exit
+fi
+
+calc_mmz_info
+
+#######################Action###############################
+
+if [ $# -lt 1 ]; then
+	load_usage
+	exit 0
+fi
+
+# - Remove modules
+if [ $b_arg_remove -eq 1 ]; then
+	remove_ko
+fi
+
+# - Insert modules
+if [ $b_arg_insmod -eq 1 ]; then
+	insert_ko
+fi

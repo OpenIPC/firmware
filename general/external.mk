@@ -9,7 +9,8 @@ export WGET := wget --show-progress --passive-ftp -nd -t5 -T10
 
 EXTERNAL_VENDOR := $(BR2_EXTERNAL)/../br-ext-chip-$(OPENIPC_SOC_VENDOR)
 OPENIPC_KERNEL := $(OPENIPC_SOC_VENDOR)-$(OPENIPC_SOC_FAMILY)
-OPENIPC_TOOLCHAIN := toolchain/toolchain.$(OPENIPC_KERNEL)
+include $(BR2_EXTERNAL_GENERAL_PATH)/toolchain-host.mk
+OPENIPC_TOOLCHAIN := toolchain/toolchain.$(OPENIPC_KERNEL)$(OPENIPC_TOOLCHAIN_SUFFIX)
 
 # linux.mk's target-finalize depmod, the one pass that indexes every module the
 # packages installed, runs only if lib/modules/$(LINUX_VERSION_PROBED) exists.

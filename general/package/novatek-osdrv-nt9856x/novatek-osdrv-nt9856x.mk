@@ -13,6 +13,7 @@ define NOVATEK_OSDRV_NT9856X_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/sensor/config/sen_sc*.cfg
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/sensor/config/sen_imx415.cfg
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/sensor/config/sen_os05a10.cfg
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/sensor/*.yaml
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors/profiles
@@ -60,6 +61,12 @@ define NOVATEK_OSDRV_NT9856X_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_aac $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kdrv_audioio/audlib_aac/nvt_audlib_aac.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_g711
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_g711 $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kdrv_audioio/audlib_g711/nvt_audlib_g711.ko
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_aec
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_aec $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kdrv_audioio/audlib_aec/nvt_audlib_aec.ko
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_anr
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_anr $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kdrv_audioio/audlib_anr/nvt_audlib_anr.ko
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_agc
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_agc $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kdrv_audioio/audlib_agc/nvt_audlib_agc.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kflow_audioenc/unit
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kflow_audioenc/unit $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kflow_audioenc/unit/kflow_audioenc.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kflow_audiodec/unit
@@ -72,6 +79,18 @@ define NOVATEK_OSDRV_NT9856X_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/awb $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/awb/nvt_awb.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/iq
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/iq $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/iq/nvt_iq.ko
+
+	# The vendor modules come unstripped, some with debug_info
+	# (nvt_audlib_aac.ko alone is 845204 bytes), and target-finalize leaves
+	# *.ko alone, as does the kernel's INSTALL_MOD_STRIP, which covers only
+	# modules the kernel build installs. Stripped as novatek-opensdk strips
+	# nvt_sen_*.ko. On nt98562_lite / nt98566_lite this takes
+	# rootfs.squashfs from 5056 KB to 4784 KB of the 8 MB NOR's 5120 KB,
+	# which the next vendor module (#3050's audlib_aec/anr/agc) needs.
+	# A find over hdal/, not a strip per line, so a module added above is
+	# stripped without anyone remembering to.
+	find $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal -name '*.ko' -exec \
+		$(TARGET_STRIP) --strip-unneeded --remove-section=.comment --remove-section=.note {} +
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
 	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/script/load*

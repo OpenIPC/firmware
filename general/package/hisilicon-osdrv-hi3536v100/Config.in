@@ -1,0 +1,12 @@
+config BR2_PACKAGE_HISILICON_OSDRV_HI3536V100
+	bool "hisilicon-osdrv-hi3536v100"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_HISILICON_OPENSDK
+	help
+	  hisilicon-osdrv-hi3536v100 - the Hi3536 V100 (0x35360100, A17)
+	  NVR SoC's closed MPP kernel modules and libraries, and the
+	  load_hisilicon script. MMZ, himedia, hiuser and the other drivers
+	  the SDK has source for come from hisilicon-opensdk, which this
+	  selects.
+
+	  https://openipc.org

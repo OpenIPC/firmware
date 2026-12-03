@@ -87,8 +87,14 @@ ALL_BOARDS = [
     "hi3516ev300_neo",
     # Hisilicon [HI3519V101]
     "hi3516av200_lite", "hi3516av200_neo", "hi3519v101_lite",
+    # Hisilicon [HI3521A]
+    "hi3520dv300_lite", "hi3521a_lite", "hi3531a_lite",
     # Hisilicon [misc]
-    "hi3520dv200_lite", "hi3520dv200_neo", "hi3536cv100_lite", "hi3536dv100_lite",
+    "hi3520dv200_lite", "hi3520dv200_neo", "hi3521v100_lite", "hi3535_lite",
+    "hi3536cv100_lite", "hi3536dv100_lite",
+    "hi3536v100_lite",
+    # Hisilicon [HI3521DV100]
+    "hi3520dv400_lite", "hi3521dv100_lite",
     # Goke [GK710X]
     "gk7102_lite", "gk7102s_lite",
     # Goke [GK7205V200]
@@ -98,7 +104,7 @@ ALL_BOARDS = [
     # Goke [GK7205V500]
     # gk7205v510 is firmware-identical to gk7205v500 --- built once and served
     # via gk7205v500's BR2_OPENIPC_SOC_ALIASES (manifest @alias).
-    "gk7201v200_lite", "gk7205v500_lite",
+    "gk7201v200_lite", "gk7201v300_lite", "gk7205v500_lite",
     # Goke [GK7206V100]
     # gk7206v10/v10b/v11/v11at/v12a are firmware-identical to gk7206v11a ---
     # served via gk7206v100's BR2_OPENIPC_SOC_ALIASES (manifest @alias).
@@ -132,9 +138,12 @@ ALL_BOARDS = [
     # Grainmedia
     "gm8135_lite", "gm8136_lite",
     # Novatek
-    "nt98562_lite", "nt98566_lite",
+    "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
+    "nt98331_lite", "nt98332_lite",
     # Rockchip
     "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1126_lite",
+    # rk3588_lite and rk3568_lite (Orange Pi 5 Plus, NanoPi R5C) are in
+    # WEEKLY_BOARDS
     # Xiongmai
     # xm550 is firmware-identical to xm530 --- built once and served via
     # xm530's BR2_OPENIPC_SOC_ALIASES (manifest @alias).
@@ -197,6 +206,8 @@ UNBUILT_BOARDS = {
     # T41 publishes its toolchain ahead of its boards (#2877), whose build
     # needs toolchain.ingenic-t41 to exist.
     "t41_toolchain": "toolchain config, produces no firmware image",
+    # Publishes toolchain.rockchip-rk35xx for rk3588_lite and rk3568_lite.
+    "rk35xx_toolchain": "toolchain config, produces no firmware image",
     "s2l22m_lite": "no variant set; Ambarella S2L has no board directory",
     "s2l33m_lite": "no variant set; Ambarella S2L has no board directory",
 
@@ -221,9 +232,9 @@ UNBUILT_BOARDS = {
 # the build is the one direction this must never fail in.
 NO_BUILD_WORKFLOWS = {
     "build-one.yml", "cleanup.yml", "gcc-compat.yml", "image.yml",
-    "issue-labeler.yml", "lint.yml", "manifest.yml", "qodo-gate.yml",
-    "shell-tests.yml", "stale-approvals.yml", "toolchain-asan.yml",
-    "toolchain.yml", "uboot.yml", "vendor-abi.yml",
+    "issue-labeler.yml", "lint.yml", "manifest.yml", "pr-merged.yml",
+    "qodo-gate.yml", "shell-tests.yml", "stale-approvals.yml", "toolchain-asan.yml",
+    "toolchain-aarch64.yml", "toolchain.yml", "uboot.yml", "vendor-abi.yml",
 }
 
 # Same for .github/scripts/.
@@ -299,7 +310,8 @@ SMOKE_BOARDS = [
 # pair compile their own gcc and musl before the firmware, and change rarely.
 # The Axera boards are new and not yet run on a camera, so a weekly image is
 # enough until they are (#2670); ax630c_lite (Sipeed MaixCAM2, an SD card
-# image) has been booted only in QEMU.
+# image) has been booted only in QEMU. rk3588_lite and rk3568_lite (SD-card and
+# eMMC images, about half an hour each) have run on no board yet.
 #
 # A pull request builds them only for a change nothing else covers: their own
 # defconfigs, their board directory, or a package no nightly board builds. A
@@ -312,7 +324,7 @@ SMOKE_BOARDS = [
 # nightly that skips because HEAD has not moved skips them too; they wait for the
 # next WEEKLY_DAY with a new commit.
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
-                 "ax630c_lite"]
+                 "ax630c_lite", "rk3588_lite", "rk3568_lite"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
@@ -382,8 +394,11 @@ NOT_BUILT = {
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
     "netblink", "node-exporter", "ntfy", "onvif-simple-server", "openipc-nfs-root",
     "osd-openipc", "reset-button", "rtl8188eus-openipc", "rtl8192eu-openipc",
-    "rtl8811cu-openipc",
-    "rtl8812au", "rtl8812au-openipc", "rtl88x2eu-openipc", "rtw-hostapd", "rubyfpv",
+    # rtl8733bu: ssc338q ultimate dropped it to fit the NPU models in 16M of
+    # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi
+    # drivers beside it are.
+    "rtl8733bu-openipc", "rtl8811cu-openipc",
+    "rtl8812au", "rtl8812au-openipc", "rtl88x2cu-openipc", "rtl88x2eu-openipc", "rtw-hostapd", "rubyfpv",
     "siproxd-openipc", "ssv615x-openipc", "ssv635x-openipc", "txw8301-openipc",
     "uqmi-openipc", "usb-dual-role", "vdec-openipc", "venc-openipc",
     "w1-ds18b20", "waybeam",
@@ -398,7 +413,13 @@ NOT_BUILT = {
 # Buildroot by `make toolchain`, and legacy nests another package tree. None has
 # a Config.in, so the "no symbols -> widen" rule already covers them;
 # --self-test pins that so a Config.in appearing in one is noticed.
-PACKAGE_NON_PACKAGES = {"all-patches", "all-patches-neo", "busybox", "gcc", "legacy"}
+# all-patches-nokernel is all-patches without linux/, as symlinks, for boards
+# whose kernel is not an OpenIPC/linux tree (rk35xx: Rockchip's 6.1, where
+# linux/0010's scripts/mkcompile_h hunk does not apply), and its own linux/
+# with that kernel tarball's hash; --self-test keeps it in step with
+# all-patches.
+PACKAGE_NON_PACKAGES = {"all-patches", "all-patches-neo", "all-patches-nokernel",
+                        "busybox", "gcc", "legacy"}
 
 # LICENSE and README are anchored to a whole filename. Unanchored they would
 # also match LICENSES/vendor.txt and READMEgenerator.c, dropping real code into
@@ -952,6 +973,27 @@ def self_test():
         elif not reason.strip():
             problems.append(f"{board} is in UNBUILT_BOARDS with no reason given")
 
+    # 2c. all-patches-nokernel links every all-patches/<pkg> but linux.
+    base = f"{REPO_ROOT}/general/package"
+    want = {d for d in os.listdir(f"{base}/all-patches")
+            if d != "linux" and os.path.isdir(f"{base}/all-patches/{d}")}
+    #     Its own linux/ holds the kernel tarball's hash only, no patch.
+    have, odd = set(), []
+    for d in os.listdir(f"{base}/all-patches-nokernel"):
+        p = f"{base}/all-patches-nokernel/{d}"
+        if os.path.islink(p) and os.readlink(p) == f"../all-patches/{d}":
+            have.add(d)
+        elif d == "linux" and not os.path.islink(p) and os.path.isdir(p) and \
+                os.listdir(p) == ["linux.hash"]:
+            continue
+        else:
+            odd.append(d)
+    if want != have or odd:
+        problems.append(
+            f"general/package/all-patches-nokernel/ must link ../all-patches/<pkg> for "
+            f"every package but linux (linux/ holds linux.hash only): missing "
+            f"{sorted(want - have)}, extra {sorted((have - want) | set(odd))}")
+
     # 3. Same contract for packages. This is the check that catches a defconfig
     #    or a _DEPENDENCIES edit quietly taking a package out of the matrix.
     for path in sorted(glob.glob(f"{REPO_ROOT}/general/package/*/")):
@@ -1040,20 +1082,20 @@ def self_test():
         (["general/package/hisilicon-osdrv-hi3516ev200/files/script/load_hisilicon"],
          8, "osdrv narrows to its family"),
         (["general/package/hisilicon-opensdk/hisilicon-opensdk.mk"],
-         49, "opensdk spans HiSilicon and Goke"),
+         58, "opensdk spans HiSilicon and Goke"),
         (["general/package/goke-osdrv-gk7205v200/Config.in"], 7, "goke osdrv"),
         (["general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon"],
          1, "single-board osdrv"),
         # The two edge kinds the closure depends on. uclibc-compat is reached
         # through a .mk _DEPENDENCIES line from the three hi3516cv100 boards
-        # (gk7206v100 selects it too, the fourth), and sigmastar-osdrv-sensors
+        # and hi3521v100 (gk7206v100 selects it too, the fifth), and sigmastar-osdrv-sensors
         # only through a Config.in select; either kind missing drops the count.
         (["general/package/uclibc-compat/src/uclibc-compat-static.c"],
-         4, "reached via .mk _DEPENDENCIES"),
+         5, "reached via .mk _DEPENDENCIES"),
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
          25, "reached via Config.in select"),
         # Shared packages narrow too, just barely.
-        (["general/package/majestic/majestic.mk"], 115, "majestic is nearly everywhere"),
+        (["general/package/majestic/majestic.mk"], 117, "majestic is nearly everywhere"),
         # Board configs and kernel configs.
         (["br-ext-chip-goke/configs/gk7205v200_lite_defconfig"], 1, "one defconfig"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/hi3516ev300.generic.config"],
@@ -1127,6 +1169,7 @@ def self_test():
         ([".github/workflows/qodo-gate.yml"], 0, "review gate never builds"),
         ([".github/workflows/issue-labeler.yml"], 0, "the issue labeller never builds"),
         ([".github/workflows/stale-approvals.yml"], 0, "the run pruner never builds"),
+        ([".github/workflows/pr-merged.yml"], 0, "the merged-PR canceller never builds"),
         ([".github/scripts/lint-issue-forms.py"], 0, "the issue-form linter never builds"),
         ([".github/ISSUE_TEMPLATE/config.yml"], 0, "issue templates never build"),
         ([".github/ISSUE_TEMPLATE/1-bug.yml"], 0, "an issue form never builds"),
@@ -1142,6 +1185,7 @@ def self_test():
         ([".github/scripts/test_network_failover.sh"], 0, "shell-tests: network failover"),
         ([".github/scripts/test_init_overlay.sh"], 0, "shell-tests: init overlay"),
         ([".github/workflows/toolchain-asan.yml"], 0, "ASan toolchain is dispatch-only"),
+        ([".github/workflows/toolchain-aarch64.yml"], 0, "aarch64 toolchain is dispatch-only"),
         ([".github/workflows/vendor-abi.yml"], 0, "the advisory ABI audit"),
         ([".github/workflows/lint.yml"], 0, "the workflow linter never builds"),
         ([".github/scripts/lint-workflow-shell.py"], 0, "its script"),
@@ -1157,7 +1201,7 @@ def self_test():
         (["LICENSES/vendor.txt"], full, "LICENSES/ is not the licence file"),
         (["READMEgenerator.c"], full, "README prefix is not a readme"),
         (["general/package/majestic/README.md"],
-         115, "markdown inside a package is that package"),
+         117, "markdown inside a package is that package"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/NOTES.md"],
          8, "markdown inside a board dir is that family"),
         (["general/scripts/pr_compliance_checklist.yaml"],

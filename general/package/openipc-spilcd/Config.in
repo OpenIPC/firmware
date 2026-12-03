@@ -1,0 +1,37 @@
+config BR2_PACKAGE_OPENIPC_SPILCD
+	bool "openipc-spilcd"
+	# the backlight is driven through this family's CRG and PWM
+	# registers at fixed addresses
+	depends on BR2_OPENIPC_SOC_FAMILY = "gk7205v500"
+	help
+	  spilcd drives a small SPI TFT the way XMedia (gk7205v500 family)
+	  vendor firmware does, from the vendor's own panel description:
+	  the LcdParams object of its LIBXMDVR.json, or the per-unit
+	  /mnt/mtd/Log/lcd_cfg.json the factory writes. It reads
+	  /etc/lcd_cfg.json, plain or in the vendor's XMFV wrapper.
+
+	  spidev0.0 at 25 MHz, mode 3; D/C, reset and TE through sysfs
+	  GPIO; the backlight on the family's PWM block (0x12080000).
+	  Pin muxing is left to the board (/usr/share/openipc/muxes.sh).
+
+	  S71spilcd brings the panel up at boot when /etc/lcd_cfg.json
+	  exists and does nothing otherwise. Every panel table known to
+	  work on a camera ships with this package, under
+	  /usr/share/spilcd/panels/; each carries its board's pins next to
+	  the panel's init sequence, and a board picks its own with
+	  BR2_PACKAGE_OPENIPC_SPILCD_PANEL (empty by default: no panel).
+
+	  spilcd init | fill RRGGBB | show FILE|- | backlight 0-100 | off | info
+
+config BR2_PACKAGE_OPENIPC_SPILCD_PANEL
+	string "panel table"
+	depends on BR2_PACKAGE_OPENIPC_SPILCD
+	help
+	  The board's panel: the name of a table in the package's
+	  files/panels/ (without .json). /etc/lcd_cfg.json links to it, so
+	  S71spilcd brings that panel up at boot. Empty: no
+	  /etc/lcd_cfg.json, and S71spilcd does nothing.
+
+	  A unit fitted with another controller takes its own table from
+	  the stock firmware's /mnt/mtd/Log/lcd_cfg.json, copied over the
+	  link.

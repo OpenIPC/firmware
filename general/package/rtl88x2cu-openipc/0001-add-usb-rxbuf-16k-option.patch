@@ -1,0 +1,85 @@
+Add CONFIG_RTW_USB_RXBUF_16K: 16 KB USB receive buffers as an option
+
+The 16 KB receive buffer and its receive aggregation (size 3, timeout 8)
+were chosen only for the HiSilicon and RTD299X platforms. Any other host
+whose EHCI raises no interrupt for a short frame that ends one qTD before
+the last needs them too. CONFIG_RTW_USB_RXBUF_16K = y in the Makefile now
+selects them, and the two platforms keep them through drv_conf.h.
+
+--- a/Makefile
++++ b/Makefile
+@@ -115,6 +115,9 @@
+ CONFIG_MCC_MODE = n
+ CONFIG_APPEND_VENDOR_IE_ENABLE = n
+ CONFIG_RTW_NAPI = y
++# 16 KB USB receive buffers, for USB hosts that do not raise an interrupt on a
++# short frame in the middle of a larger IN transfer
++CONFIG_RTW_USB_RXBUF_16K = n
+ CONFIG_RTW_GRO = y
+ CONFIG_RTW_NETIF_SG = y
+ CONFIG_RTW_IPCAM_APPLICATION = n
+@@ -1355,6 +1358,10 @@
+ EXTRA_CFLAGS += -DCONFIG_MCC_MODE
+ endif
+ 
++ifeq ($(CONFIG_RTW_USB_RXBUF_16K), y)
++EXTRA_CFLAGS += -DCONFIG_RTW_USB_RXBUF_16K
++endif
++
+ ifeq ($(CONFIG_RTW_NAPI), y)
+ EXTRA_CFLAGS += -DCONFIG_RTW_NAPI
+ endif
+--- a/include/drv_conf.h
++++ b/include/drv_conf.h
+@@ -19,6 +19,18 @@
+ 
+ #define CONFIG_RSSI_PRIORITY
+ 
++/*
++ * 16 KB USB receive buffers with matching receive aggregation. A larger buffer
++ * makes Linux split each IN URB into several EHCI qTDs, and some hosts raise no
++ * interrupt for a short frame that ends one of them before the last, so the
++ * frame waits for the next USB interrupt.
++ */
++#if defined(CONFIG_PLATFORM_HISILICON) || defined(CONFIG_PLATFORM_ARM_RTD299X)
++	#ifndef CONFIG_RTW_USB_RXBUF_16K
++		#define CONFIG_RTW_USB_RXBUF_16K
++	#endif
++#endif
++
+ /* 
+  * RTW_BUSY_DENY_SCAN control if scan would be denied by busy traffic.
+  * When this defined, BUSY_TRAFFIC_SCAN_DENY_PERIOD would be used to judge if 
+--- a/include/rtl8822cu_hal.h
++++ b/include/rtl8822cu_hal.h
+@@ -37,7 +37,7 @@
+ 		#ifndef CONFIG_MINIMAL_MEMORY_USAGE
+ 			#ifdef CONFIG_PLATFORM_NOVATEK_NT72668
+ 				#define MAX_RECVBUF_SZ (15360) /* 15k */
+-				#elif defined(CONFIG_PLATFORM_HISILICON) || defined(CONFIG_PLATFORM_ARM_RTD299X)
++				#elif defined(CONFIG_RTW_USB_RXBUF_16K)
+ 				/* use 16k to workaround for HISILICON and RTK TV platform */
+ 				#define MAX_RECVBUF_SZ (16384)
+ 			#elif defined(CONFIG_PLATFORM_I386_PC)
+--- a/hal/rtl8822c/usb/rtl8822cu_halinit.c
++++ b/hal/rtl8822c/usb/rtl8822cu_halinit.c
+@@ -458,7 +458,7 @@
+ #ifdef CONFIG_PLATFORM_NOVATEK_NT72668
+ 	pHalData->rxagg_usb_size = 0x03;
+ 	pHalData->rxagg_usb_timeout = 0x20;
+-#elif defined(CONFIG_PLATFORM_HISILICON) || defined(CONFIG_PLATFORM_ARM_RTD299X)
++#elif defined(CONFIG_RTW_USB_RXBUF_16K)
+ 	 /* use 16k to workaround for HISILICON and RTK TV platform */
+ 	pHalData->rxagg_usb_size = 3;
+ 	pHalData->rxagg_usb_timeout = 8;
+--- a/hal/rtl8822c/usb/rtl8822cu_ops.c
++++ b/hal/rtl8822c/usb/rtl8822cu_ops.c
+@@ -54,7 +54,7 @@
+ #ifdef CONFIG_PLATFORM_NOVATEK_NT72668
+ 			pHalData->rxagg_usb_timeout = 0x20;
+ 			pHalData->rxagg_usb_size = 0x03;
+-#elif defined(CONFIG_PLATFORM_HISILICON) || defined(CONFIG_PLATFORM_ARM_RTD299X)
++#elif defined(CONFIG_RTW_USB_RXBUF_16K)
+ 			/* use 16k to workaround for HISILICON platform */
+ 			pHalData->rxagg_usb_timeout = 8;
+ 			pHalData->rxagg_usb_size = 3;
