@@ -90,14 +90,26 @@ make_room()
 	# mem=${osmem}, or mem=\${osmem} as fw_printenv returns a stored one:
 	# U-Boot needs the $ escaped to expand it at boot
 	ref=$(printf ' %s \n' "$args" | sed -n 's/.* mem=\\\{0,1\}\${\([A-Za-z_][A-Za-z0-9_]*\)} .*/\1/p')
-	case " $args " in
-		*" mem=${os_mb}M "*)
-			var=bootargs
-			new=$(printf ' %s \n' "$args" | sed "s/ mem=${os_mb}M / mem=${want}M /; s/^ //; s/ $//") ;;
-		*)
-			[ -n "$ref" ] && [ "$(fw_printenv -n "$ref" 2>/dev/null)" = "${os_mb}M" ] || return 0
-			var=$ref new=${want}M ;;
-	esac
+	# A literal mem= in any form read_sizes() takes (32M, 32m, 36M@0,
+	# 36M@0xA0000000) that is this kernel's: its number lowered, the rest of
+	# the word kept. Exactly one such word, or none is rewritten.
+	new=$(printf '%s\n' "$args" | awk -v os="$os_mb" -v want="$want" '{
+		n = 0
+		for (i = 1; i <= NF; i++) {
+			w = tolower($i)
+			if (w !~ /^mem=[0-9]+m(@(0|0x0+|0xa0000000))?$/) continue
+			v = w; sub(/^mem=/, "", v); sub(/m.*$/, "", v)
+			if (v + 0 != os) continue
+			sub(/^mem=[0-9]+/, "mem=" want, $i); n++
+		}
+		if (n == 1) print
+	}')
+	if [ -n "$new" ]; then
+		var=bootargs
+	else
+		[ -n "$ref" ] && [ "$(fw_printenv -n "$ref" 2>/dev/null)" = "${os_mb}M" ] || return 0
+		var=$ref new=${want}M
+	fi
 	fw_setenv "$var" "$new" 2>/dev/null || return 0
 	[ "$(fw_printenv -n "$var" 2>/dev/null)" = "$new" ] || return 0
 	logger -s -t load_fullhan "mem=${os_mb}M -> mem=${want}M in U-Boot's $var, for a 32M media pool below the ARC; rebooting"

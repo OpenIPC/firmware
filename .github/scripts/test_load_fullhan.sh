@@ -131,6 +131,22 @@ run "$boot mem=32M" "$(chip FH8852V200 512)" "$boot mem=32M"
 rebooted "64 MB, mem= last in the bootargs: lowered too"
 bootargs "$boot mem=31M" "... in place"
 
+run "mem=32m $boot" "$(chip FH8852V200 512)" "mem=32m $boot"
+rebooted "64 MB, mem=32m (a lower-case m, as the kernel takes it): lowered too"
+bootargs "mem=31m $boot" "... its unit kept"
+
+run "mem=36M@0 $boot" "$(chip FH8852V200 512)" "mem=36M@0 $boot"
+rebooted "64 MB, mem=36M@0: lowered too"
+bootargs "mem=31M@0 $boot" "... its address kept"
+
+run "mem=32M@0xA0000000 $boot" "$(chip FH8852V200 512)" "mem=32M@0xA0000000 $boot"
+rebooted "64 MB, mem=32M at the DDR's own address: lowered too"
+bootargs "mem=31M@0xA0000000 $boot" "... its address kept"
+
+run "mem=32M $boot" "$(chip FH8852V200 512)" "mem=32M mem=32M $boot"
+pool "0xA2000000,31M" "bootargs with two such mem=: none rewritten"
+not_rebooted "... no reboot"
+
 run "mem=32M $boot" "$(chip FH8852V200 512)" "mem=320M $boot"
 pool "0xA2000000,31M" "bootargs whose mem= only starts like this one: left alone"
 not_rebooted "... no reboot"
