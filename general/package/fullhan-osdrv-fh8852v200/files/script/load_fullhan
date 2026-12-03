@@ -25,15 +25,21 @@ set_gpio()
 # code: a snapshot over 1.63 MB overwrote it, and the video and audio the ARC
 # serves stopped (found on the qemu-bench twin). The vendor's own
 # 0xA2400000,90M on 128 MB keeps the top 2 MB likewise. The fixed layout
-# stays when either size cannot be read.
+# stays when mem= cannot be read. A DDR size that cannot be read is taken as
+# 64 MB, the least any V200/V210 chip carries: a Tuya F1602-D2's FH8852V200
+# is missing from the kernel's chip table, so it reports 0Mbit, and the fixed
+# layout put the pool's end on the ARC there (majestic#412). On a larger chip
+# the 64 MB layout only leaves DDR idle, as the fixed one did.
 #
 # majestic needs a 32M pool for a 2560x1440 main stream and its snapshots
 # (31.6 MB taken on a 64 MB FH8852V200), so on a 64 MB chip the kernel gives
 # up the megabyte: mem=31M. Owners type mem= into U-Boot's bootargs by hand
-# (mem=32M for OpenIPC, mem=36M left from a vendor environment), so it is
-# lowered there, once, and the camera rebooted -- only when the bootargs hold
-# exactly the mem= this kernel was booted with, so a camera that boots from
-# some other source of bootargs is left alone rather than rebooted again.
+# (mem=32M for OpenIPC, mem=36M left from a vendor environment), or a vendor
+# environment points it at a variable of its own (mem=${osmem} on the
+# F1602-D2), so it is lowered there, once, and the camera rebooted -- only
+# when the bootargs, or that variable, hold exactly the mem= this kernel was
+# booted with, so a camera that boots from some other source of bootargs is
+# left alone rather than rebooted again.
 read_sizes()
 {
 	# One mem=, in megabytes, at the start of the DDR (no @, @0, or the
@@ -51,7 +57,8 @@ read_sizes()
 		"${LOAD_FULLHAN_CHIP:-/proc/driver/chip}" 2>/dev/null)
 	case "$ddr_mbit" in
 		512|1024|2048) ddr_mb=$((ddr_mbit / 8)) ;;
-		*) ddr_mb= ;;
+		*) ddr_mb=64
+		   logger -s -t load_fullhan "the chip reports no DDR size (${ddr_mbit:-none}): taken as 64 MB" ;;
 	esac
 }
 
@@ -71,23 +78,27 @@ pool_layout()
 	printf '0x%X,%dM\n' $(((0xA00 + os_mb) << 20)) "$pool_mb"
 }
 
-# Lowers mem= in the bootargs to leave a 32M pool below the ARC's megabyte
-# and reboots, when read_sizes() found both sizes and the pool would be short
-# of that; see above.
+# Lowers mem= in the bootargs, or the variable they take it from, to leave a
+# 32M pool below the ARC's megabyte and reboots, when read_sizes() found mem=
+# and the pool would be short of that; see above.
 make_room()
 {
 	[ -n "$os_mb" ] && [ -n "$ddr_mb" ] || return 0
 	want=$((ddr_mb - 33))
 	[ "$want" -ge 16 ] && [ "$os_mb" -gt "$want" ] || return 0
 	args=$(fw_printenv -n bootargs 2>/dev/null) || return 0
+	ref=$(printf ' %s \n' "$args" | sed -n 's/.* mem=\${\([A-Za-z_][A-Za-z0-9_]*\)} .*/\1/p')
 	case " $args " in
-		*" mem=${os_mb}M "*) ;;
-		*) return 0 ;;
+		*" mem=${os_mb}M "*)
+			var=bootargs
+			new=$(printf ' %s \n' "$args" | sed "s/ mem=${os_mb}M / mem=${want}M /; s/^ //; s/ $//") ;;
+		*)
+			[ -n "$ref" ] && [ "$(fw_printenv -n "$ref" 2>/dev/null)" = "${os_mb}M" ] || return 0
+			var=$ref new=${want}M ;;
 	esac
-	new=$(printf ' %s \n' "$args" | sed "s/ mem=${os_mb}M / mem=${want}M /; s/^ //; s/ $//")
-	fw_setenv bootargs "$new" 2>/dev/null || return 0
-	[ "$(fw_printenv -n bootargs 2>/dev/null)" = "$new" ] || return 0
-	logger -s -t load_fullhan "mem=${os_mb}M -> mem=${want}M in the bootargs, for a 32M media pool below the ARC; rebooting"
+	fw_setenv "$var" "$new" 2>/dev/null || return 0
+	[ "$(fw_printenv -n "$var" 2>/dev/null)" = "$new" ] || return 0
+	logger -s -t load_fullhan "mem=${os_mb}M -> mem=${want}M in U-Boot's $var, for a 32M media pool below the ARC; rebooting"
 	reboot
 	exit 0
 }

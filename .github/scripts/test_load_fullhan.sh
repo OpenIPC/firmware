@@ -7,7 +7,9 @@
 # by OpenIPC's U-Boot (mem=32M) or with a vendor environment left behind
 # (mem=36M), so each of those is a case below. Where the pool would come out
 # under 32M on a 64 MB chip, the script lowers mem= in U-Boot's bootargs and
-# reboots, once: the environment is a file here, and reboot a function.
+# reboots, once: the environment is a file here, and reboot a function. A
+# vendor environment's mem=${osmem} has that variable lowered instead, and a
+# chip that reports no DDR size is taken as the smallest, 64 MB.
 #
 # Runs the real script under busybox sh, as on the camera, from a wrapper that
 # defines insmod, logger and the GPIO writes away as shell functions -- busybox
@@ -51,10 +53,12 @@ sed 's/^set_gpio()$/real_set_gpio()/' "$SCRIPT" >"$WORK/script"
 . "$WORK/script"
 EOF
 
-# run CMDLINE CHIP-FILE-CONTENT [BOOTARGS]: no BOOTARGS, no environment
+# run CMDLINE CHIP-FILE-CONTENT [BOOTARGS [NAME=VALUE]]: no BOOTARGS, no
+# environment; NAME=VALUE is one more variable in it
 run() {
 	printf '%s\n' "$1" >"$work/cmdline"
 	if [ $# -ge 3 ]; then printf 'bootargs=%s\n' "$3" >"$work/env"; else rm -f "$work/env"; fi
+	if [ $# -ge 4 ]; then printf '%s\n' "$4" >>"$work/env"; fi
 	if [ -n "$2" ]; then printf '%b' "$2" >"$work/chip"; else rm -f "$work/chip"; fi
 	: >"$work/calls"
 	rc=0
@@ -83,9 +87,10 @@ rebooted() {
 		bad "$1 -- exit $rc, calls: $(tr '\n' ';' <"$work/calls")"
 	fi
 }
-bootargs() {
-	got=$(sed -n 's/^bootargs=//p' "$work/env")
-	if [ "$got" = "$1" ]; then ok "$2"; else bad "$2 -- bootargs '$got', want '$1'"; fi
+bootargs() { envvar bootargs "$@"; }
+envvar() {
+	got=$(sed -n "s/^$1=//p" "$work/env")
+	if [ "$got" = "$2" ]; then ok "$3"; else bad "$3 -- $1 '$got', want '$2'"; fi
 }
 not_rebooted() {
 	if grep -qx reboot "$work/calls"; then bad "$1 -- rebooted"; else ok "$1"; fi
@@ -161,21 +166,57 @@ run "mem=36M $boot" "$(chip FH8852V200 512)" "mem=36M $boot"
 rebooted "64 MB with that environment: mem= lowered and rebooted"
 bootargs "mem=31M $boot" "... to mem=31M"
 
+echo "=== a vendor environment that takes mem= from a variable ==="
+
+uboot='mem=${osmem} console=ttyS0,115200 panic=20 root=/dev/mtdblock3'
+
+run "mem=32M $boot" "$(chip FH8852V200 512)" "$uboot" "osmem=32M"
+rebooted "64 MB, bootargs mem=\${osmem}: the variable lowered and the camera rebooted"
+envvar osmem "31M" "... to 31M"
+bootargs "$uboot" "... the bootargs as they were"
+logged "mem=32M -> mem=31M in U-Boot's osmem" "... and says where"
+
+run "mem=31M $boot" "$(chip FH8852V200 512)" "$uboot" "osmem=31M"
+pool "0xA1F00000,32M" "after that reboot: 32M, a megabyte short of the ARC"
+not_rebooted "... and is not rebooted again"
+
+run "mem=32M $boot" "$(chip FH8852V200 512)" "$uboot" "osmem=36M"
+pool "0xA2000000,31M" "a variable that is not what booted: left alone"
+not_rebooted "... no reboot"
+
+run "mem=32M $boot" "$(chip FH8852V200 512)" "$uboot"
+pool "0xA2000000,31M" "a variable that is not set: left alone"
+not_rebooted "... no reboot"
+
+echo "=== a chip that does not report its DDR size: 64 MB ==="
+
+run "mem=32M $boot" "$(chip UNKNOWN 0)" "$uboot" "osmem=32M"
+rebooted "the Tuya F1602-D2 (ddr_size 0, mem=\${osmem}): lowered and rebooted"
+envvar osmem "31M" "... to 31M"
+logged "reports no DDR size (0): taken as 64 MB" "... and says what it took the DDR to be"
+
+run "mem=31M $boot" "$(chip UNKNOWN 0)" "$uboot" "osmem=31M"
+pool "0xA1F00000,32M" "... and after that reboot, 32M below the ARC"
+not_rebooted "... no second reboot"
+
+run "mem=32M $boot" "$(chip UNKNOWN 0)"
+pool "0xA2000000,31M" "ddr_size 0, no environment: the pool stays clear of a 64 MB chip's ARC"
+
+run "mem=32M $boot" ""
+pool "0xA2000000,31M" "no /proc/driver/chip: the same"
+logged "reports no DDR size (none)" "... and says so"
+
+run "mem=32M $boot" "$(chip FH8856V200 768)"
+pool "0xA2000000,31M" "a DDR size no such chip has: the same"
+
+run "mem=64M $boot" "$(chip UNKNOWN 0)"
+pool "0xA2000000,32M" "ddr_size 0 with mem=64M: the fixed layout, as before"
+
 echo "=== nothing to go on: the fixed layout ==="
 
 run "$boot" "$(chip FH8856V200 1024)"
 pool "0xA2000000,32M" "no mem= on the command line"
 logged "media pool left at" "... and says so"
-
-run "mem=32M $boot" ""
-pool "0xA2000000,32M" "no /proc/driver/chip"
-logged "media pool left at" "... and says so"
-
-run "mem=32M $boot" "$(chip UNKNOWN 0)"
-pool "0xA2000000,32M" "an unknown chip (ddr_size 0)"
-
-run "mem=32M $boot" "$(chip FH8856V200 768)"
-pool "0xA2000000,32M" "a DDR size no such chip has"
 
 run "mem=128M $boot" "$(chip FH8856V200 1024)"
 pool "0xA2000000,32M" "mem= covering the whole DDR"
