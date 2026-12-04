@@ -1,0 +1,9 @@
+config BR2_PACKAGE_XMDPU_MODELS
+	bool "xmdpu-models"
+	default n
+	help
+	  Xiongmai's person detector for the XM530V200's CNN accelerator
+	  (pd_s_d1_xmdpu1_0.dpu), as the vendor's firmware ships it, for
+	  majestic's object detection on the V200 series: people only, run
+	  by libxmv200's open runtime through open_nn. Majestic uses it only
+	  on a board with more than 64 MB of DRAM. Xiongmai's, unmodified.
