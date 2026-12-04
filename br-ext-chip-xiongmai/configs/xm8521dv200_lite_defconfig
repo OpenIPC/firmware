@@ -47,8 +47,6 @@ BR2_OPENIPC_VARIANT="lite"
 BR2_OPENIPC_FLASH_SIZE="8"
 
 # Packages
-# No media modules yet: the vendor's are not redistributed, and the open
-# ones (openxiongmai) do not cover these chips yet.
 BR2_PACKAGE_DROPBEAR_OPENIPC=y
 BR2_PACKAGE_IPCTOOL=y
 BR2_PACKAGE_IW=y
@@ -65,5 +63,8 @@ BR2_PACKAGE_VTUND_OPENIPC=y
 BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC=y
 # BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC_CLI is not set
 BR2_PACKAGE_USB_MODESWITCH_DATA=y
+# The media modules: openxiongmai's open drivers (the vendor's are not
+# redistributed) and their load_xiongmai
+BR2_PACKAGE_XIONGMAI_OPENSDK_DVR=y
 BR2_PACKAGE_YAML_CLI=y
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"

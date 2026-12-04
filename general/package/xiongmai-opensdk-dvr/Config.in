@@ -1,0 +1,12 @@
+config BR2_PACKAGE_XIONGMAI_OPENSDK_DVR
+	bool "xiongmai-opensdk-dvr"
+	depends on BR2_LINUX_KERNEL
+	help
+	  openxiongmai's open kernel modules for Xiongmai's AHD DVR
+	  chips, the XM8520D (AHB88X04R boards) and the XM8521DV200
+	  (AHB88X08R boards): video capture, processing and output,
+	  the encoders and decoders, overlays, audio, USB, IR, RTC and
+	  the EEPROM, in place of the vendor's media modules, and the
+	  load_xiongmai that loads them as the vendor's loader does.
+
+	  https://github.com/OpenIPC/openxiongmai
