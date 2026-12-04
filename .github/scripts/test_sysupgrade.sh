@@ -4299,6 +4299,26 @@ else
     bad "mtdparts=\${mtdparts} fixed slots, rc=$RC mtdparts='$(cat "$SB/tmp/env.mtdparts")' bootargs='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
 fi
 
+# A hand-off that does not happen reboots with nothing written: the env the
+# run changed before the pivot goes back first, or the old firmware boots on
+# the split layout's mtdparts.
+split_env fixed
+printf '%s\n' "$OIPC_ARGS" > "$SB/tmp/env.bootargs"
+printf '%s\n' 'jz_sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data)' > "$SB/tmp/env.mtdparts"
+printf 'ENVDATA' | dd of="$SB/dev/mtdblock1" conv=notrunc 2>/dev/null
+before=$(md5sum < "$SB/dev/mtdblock1")
+STUB_PIVOT_RC=0
+run -z --archive="$SB/tmp/fw.tgz"
+if grep -q "^kill -QUIT 1" "$SB/tmp/flash.log" &&
+    printf '%s' "$OUT" | grep -q "did not hand over" &&
+    printf '%s' "$OUT" | grep -q "back as they were" &&
+    [ "$(md5sum < "$SB/dev/mtdblock1")" = "$before" ] &&
+    [ "$(flash_at 2 0x50000 0x50000 8)" != "$FW_HEAD" ]; then
+    ok "mtdparts=\${mtdparts} rewritten, then a hand-off that fails: the env goes back before the reboot"
+else
+    bad "failed hand-off after the mtdparts rewrite, rc=$RC out='$OUT'"
+fi
+
 # A reference to a variable the env does not hold: refused, nothing written.
 split_env fixed
 printf '%s\n' "$OIPC_ARGS" > "$SB/tmp/env.bootargs"

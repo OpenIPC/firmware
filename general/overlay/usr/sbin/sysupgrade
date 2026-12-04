@@ -3206,6 +3206,9 @@ hand_off_pid1() {
 	busybox kill -QUIT 1
 	sleep "${handoff_wait:-30}"
 	echo_c 31 "PID 1 did not hand over; rebooting (nothing was flashed)"
+	# The split layout's mtdparts are already saved (nor_split_set_bootargs
+	# runs before the pivot): the old firmware would come back up on them.
+	nor_split_env_restore
 	./bin/busybox reboot -d 1 -f
 	exit 1
 }
@@ -3472,6 +3475,7 @@ enter_ramfs() {
 	# the fallback off to flash against a root it can no longer see. Nothing has
 	# been written yet, so a reboot simply comes back on the current firmware.
 	echo_c 31 "Cannot exec inside the ramfs; rebooting (nothing was flashed)"
+	nor_split_env_restore
 	./bin/busybox reboot -d 1 -f
 	exit 1
 }
