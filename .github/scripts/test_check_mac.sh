@@ -42,15 +42,19 @@ T()   { local exp="$1" act="$2" desc="$3"
 # ---------------------------------------------------------------------------
 SB=$(mktemp -d)
 trap 'rm -rf "$SB"' EXIT
-mkdir -p "$SB/bin" "$SB/etc" "$SB/proc" "$SB/sys/class/net/eth0"
+mkdir -p "$SB/bin" "$SB/etc" "$SB/proc" "$SB/dev" "$SB/sys/class/net/eth0"
 : > "$SB/proc/cmdline"
 
 sed -e "s|^ETHADDR_FILE=/etc/ethaddr|ETHADDR_FILE=$SB/etc/ethaddr|" \
     -e "s|\"/sys/class/net/|\"$SB/sys/class/net/|g" \
     -e "s|/proc/cmdline|$SB/proc/cmdline|g" \
+    -e "s|/proc/mtd|$SB/proc/mtd|g" \
+    -e "s|\"/dev/\\\$part\"|\"$SB/dev/\\\$part\"|g" \
     -e "s|/dev/urandom|\${URANDOM:-/dev/urandom}|g" \
     "$SRC" > "$SB/bin/extutils"
 chmod +x "$SB/bin/extutils"
+grep -q "\"$SB/dev/\\\$part\"" "$SB/bin/extutils" ||
+    { echo "FAIL sandbox rewrite missed the factory partition read — fix this test"; exit 1; }
 grep -q "^ETHADDR_FILE=$SB/etc/ethaddr" "$SB/bin/extutils" ||
     { echo "FAIL sandbox rewrite missed ETHADDR_FILE — the store moved, fix this test"; exit 1; }
 
@@ -98,6 +102,7 @@ export UENV SETENV_LOG SB
 KERNEL_MAC=6e:5f:91:50:47:a0
 reset_camera() {
     : > "$UENV"; : > "$SETENV_LOG"; rm -f "$SB/etc/ethaddr" "$SB/reboot.log"
+    : > "$SB/proc/mtd"; rm -f "$SB/dev/mtd"*
     echo "$KERNEL_MAC" > "$SB/sys/class/net/eth0/address"
     printf 'console=ttyAMA0,115200 root=/dev/mtdblock3\n' > "$SB/proc/cmdline"
     unset STUB_XM_MAC STUB_FLASH STUB_SETENV_RC
@@ -193,6 +198,43 @@ assert_repaired "a factory MAC that is itself the placeholder is rejected" "02:"
 reset_camera
 STUB_XM_MAC="Nothing found." check_mac >/dev/null
 assert_repaired "junk from the flash scan is rejected" "02:"
+
+# Fullhan's factory block: the last 64 KiB as a "factory" partition, the
+# product info at +0xF000 (magic 0x12345678, little endian), the MAC at +0x0C.
+factory_part() { # <size hex> <magic hex> <mac hex, 12 digits>
+    printf 'dev:    size   erasesize  name\nmtd5: %s 00001000 "factory"\n' "$1" > "$SB/proc/mtd"
+    { head -c 61440 /dev/zero | tr '\0' '\377'
+      printf "$(echo "$2" | sed 's/../\\x&/g')"; printf '\x00\x00\x00\x00\x01\x00\x00\x00'
+      printf "$(echo "$3" | sed 's/../\\x&/g')"
+      head -c 4074 /dev/zero; } > "$SB/dev/mtd5"
+}
+
+reset_camera
+echo "ethaddr=10:20:30:40:50:60" > "$UENV"
+factory_part 00010000 78563412 f63a8015e584
+check_mac >/dev/null
+T "f6:3a:80:15:e5:84" "$(env_mac)" "Fullhan: the factory block's MAC replaces the placeholder"
+
+reset_camera
+factory_part 00010000 12345678 f63a8015e584
+check_mac >/dev/null
+assert_repaired "Fullhan: a factory partition without the magic is not read" "02:"
+
+reset_camera
+factory_part 00010000 78563412 102030405060
+check_mac >/dev/null
+assert_repaired "Fullhan: a factory MAC that is the placeholder is rejected" "02:"
+
+reset_camera
+factory_part 00020000 78563412 f63a8015e584
+check_mac >/dev/null
+assert_repaired "Fullhan: a factory partition of another size is not read" "02:"
+
+reset_camera
+factory_part 00010000 78563412 f63a8015e584
+echo "ethaddr=bc:24:11:aa:bb:cc" > "$UENV"
+check_mac >/dev/null
+T "bc:24:11:aa:bb:cc" "$(env_mac)" "Fullhan: an address of the camera's own is not replaced by the factory one"
 
 echo "=== Part 1b: the address it mints ==="
 

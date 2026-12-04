@@ -185,6 +185,24 @@ mac_generate() {
 	echo "$generated"
 }
 
+# Fullhan's stock firmware (a Vatilon PB1, FH8856V100) keeps a "product
+# info" block in the last 4 KiB of the flash: the magic 0x12345678, little
+# endian, then the camera's own MAC at +0x0C, the address its stock firmware
+# answered on. The vendor u-boot's network update needs the block, so an
+# install that keeps it names the last 64 KiB as a "factory" partition, which
+# puts the block at +0xF000 (OpenIPC/firmware#1610). An install that erased
+# it has no such partition, and the magic guards against one that is
+# something else.
+mac_from_factory() {
+	part=$(sed -n 's/^\(mtd[0-9]*\): 00010000 [0-9a-f]* "factory"$/\1/p' /proc/mtd 2>/dev/null)
+	[ -n "$part" ] || return 1
+	set -- $(od -An -tx1 -j 61440 -N 18 "/dev/$part" 2>/dev/null)
+	[ $# -eq 18 ] && [ "$1$2$3$4" = 78563412 ] || return 1
+	fhmac="${13}:${14}:${15}:${16}:${17}:${18}"
+	mac_is_own "$fhmac" || return 1
+	echo "$fhmac"
+}
+
 # The address the camera came with, where a stock firmware left one behind.
 # ipcinfo --xm-mac scans the flash for the Xiongmai magic and decodes the MAC
 # that follows it. It looks for a magic rather than trusting a partition
@@ -193,6 +211,7 @@ mac_generate() {
 # this was first written for (#1147) -- but only on NOR, which is the only
 # place that layout exists.
 mac_from_flash() {
+	mac_from_factory && return 0
 	command -v ipcinfo >/dev/null 2>&1 || return 1
 	[ "$(ipcinfo -F 2>/dev/null)" = nor ] || return 1
 	xmmac=$(ipcinfo --xm-mac 2>/dev/null) || return 1
