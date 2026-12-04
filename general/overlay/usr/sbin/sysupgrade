@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.89
+scr_version=1.0.90
 
 args="$@"
 LOCK_FILE=/tmp/sysupgrade.lock
@@ -143,6 +143,7 @@ echo_c() {
 
 die() {
 	echo_c 31 "$1 Aborting."
+	[ "1" != "$flash_touched" ] && nor_split_env_restore
 	# Only reboot once flash has actually been touched. Past that point the
 	# partition is already erased and rebooting into whatever landed is the
 	# least-bad option; before it, nothing on the camera has changed, so a reboot
@@ -495,6 +496,8 @@ check_combined_fits() {
 	[ -n "$(nor_split_overlay_mp)" ] && split_overlay_mounted=1
 	[ $((ovl + blob)) -le "$end" ] ||
 		die "$x and the settings do not fit the flash: the image ends at $(printf 0x%x "$ovl"), the settings need $((blob / 1024)) KB, the flash ends at $(printf 0x%x "$end"). Nothing was written; -n upgrades without the settings."
+	split_bootargs=$(nor_split_bootargs "$(nor_split_base)" "$(stat -c %s "$x")") ||
+		die "The bootloader passes the kernel a flash layout this upgrade cannot turn into the split one ($(fw_printenv -n bootargs 2>&3 | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p')). The new kernel would look for its root in the old place and not boot. Nothing was written."
 }
 
 # Every image this run will write, judged against its partition while the camera
@@ -1150,6 +1153,121 @@ nor_read_at() {
 # area to the end of the chip, the kernel's own partitions inside it.
 nor_split_running() {
 	[ "$(nor_split_devs | wc -l)" -eq 1 ]
+}
+
+# A mtdparts size (256k, 2m, 0x40000, 1024) in bytes.
+mtdparts_bytes() {
+	case "$1" in
+		[0-9]*[kK]) echo $((${1%?} * 1024)) ;;
+		[0-9]*[mM]) echo $((${1%?} * 1048576)) ;;
+		0x*|0X*) echo $(($1)) ;;
+		*[!0-9]*|'') return 1 ;;
+		*) echo $(($1)) ;;
+	esac
+}
+
+# How a mtdparts list ($3, "dev:parts") would boot a split image of $2 bytes
+# written at $1: "ok" (a "firmware" partition there, long enough), or
+# "rewrite <parts>" (the fixed slots, the kernel's at $1: everything from it on
+# becomes -(firmware)). Fails for anything else.
+nor_split_map() {
+	local base=$1 len=$2 mp=$3 e size name n eoff off=0 pre= kpre= kfound= placed= ended=
+	case "$mp" in *';'*|*:*:*) return 1 ;; esac
+	[ "${mp%%:*}" != "$mp" ] || return 1
+	for e in $(echo "${mp#*:}" | tr ',' ' '); do
+		case "$e" in *'('*')'*) ;; *) return 1 ;; esac
+		name=${e#*(}
+		name=${name%%)*}
+		size=${e%%(*}
+		eoff=$off
+		case "$size" in
+			*@*)
+				eoff=$(mtdparts_bytes "${size#*@}") || return 1
+				size=${size%%@*}
+				placed=1 ;;
+			*) [ -z "$ended" ] || return 1 ;;   # after "-", only placed entries
+		esac
+		if [ "$size" = - ]; then n=-; else n=$(mtdparts_bytes "$size") || return 1; fi
+		if [ "$name" = firmware ]; then
+			[ "$eoff" -eq "$base" ] && { [ "$n" = - ] || [ "$n" -ge "$len" ]; } || return 1
+			echo ok
+			return 0
+		fi
+		if [ "$name" = kernel ] && [ "$eoff" -eq "$base" ] && [ -z "$kfound" ]; then
+			kfound=1
+			kpre=$pre
+		fi
+		if [ "$n" = - ]; then ended=1; else off=$((eoff + n)); fi
+		pre="$pre$e,"
+	done
+	# The fixed slots in order, with nothing placed by @ to lose in the rewrite.
+	[ -n "$kfound" ] && [ -z "$placed" ] || return 1
+	echo "rewrite $kpre-(firmware)"
+}
+
+# The bootargs that boot a split firmware.bin ($2 bytes at $1), when the saved
+# ones would not: the split kernel only divides a partition named "firmware",
+# and a vendor U-Boot's fixed-slot mtdparts has none, so it mounts the old
+# rootfs slot (#2385). Prints nothing when no change is needed; fails when the
+# change cannot be made safely.
+nor_split_bootargs() {
+	local base=$1 len=$2 args mp map rest
+	if ! args=$(fw_printenv -n bootargs 2>&3); then
+		# No env to read or change: the command line U-Boot passed this boot
+		# is what it will pass the new kernel.
+		args=$(cat /proc/cmdline 2>&3)
+		case "$args" in *mtdparts=*) ;; *) return 0 ;; esac
+		mp=${args#*mtdparts=}
+		[ "$(nor_split_map "$base" "$len" "${mp%%[ 	]*}")" = ok ]
+		return
+	fi
+	case "$args" in *mtdparts=*) ;; *) return 0 ;; esac
+	mp=${args#*mtdparts=}
+	mp=${mp%%[ 	]*}
+	map=$(nor_split_map "$base" "$len" "$mp") || return 1
+	[ "$map" = ok ] && return 0
+	rest=${args#*mtdparts=}
+	rest=${rest#"$mp"}
+	echo "${args%%mtdparts=*}mtdparts=${mp%%:*}:${map#rewrite }$rest"
+}
+
+# Put the env partition back as it was (busybox only, so the RAM root can too),
+# and check it is.
+nor_split_env_restore() {
+	[ "1" = "$split_env_saved" ] && [ -s "$split_env_copy" ] && [ -n "$split_env_dev" ] || return 0
+	if dd if="$split_env_copy" of="$split_env_dev" bs=65536 conv=fsync 2>&3 &&
+		cmp -s "$split_env_copy" "$split_env_dev"; then
+		split_env_saved=
+		echo_c 33 "The bootloader's settings are back as they were."
+		return 0
+	fi
+	echo_c 31 "The bootloader's settings could NOT be put back: the camera will not boot its current firmware until they are. From this shell, or U-Boot's, set:"
+	echo "  bootargs=$split_env_was"
+	return 1
+}
+
+# Save the env partition, set the split bootargs, read them back.
+nor_split_set_bootargs() {
+	local dev was
+	dev=$(get_device env)
+	case "$dev" in /dev/mtd[0-9]*) ;; *)
+		die "The bootloader passes the kernel a fixed-slot layout, and there is no env partition to keep a copy of before changing it. Nothing was written." ;;
+	esac
+	split_env_dev=$MTDBLOCK${dev#/dev/mtd}
+	split_env_copy=/tmp/env.before-split
+	dd if="$split_env_dev" of="$split_env_copy" bs=65536 2>&3 && [ -s "$split_env_copy" ] ||
+		die "Could not keep a copy of the bootloader's settings before changing them. Nothing was written."
+	split_env_was=$(fw_printenv -n bootargs 2>&3)
+	was=$(echo "$split_env_was" | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p')
+	split_env_saved=1
+	if ! fw_setenv bootargs "$split_bootargs" 2>&3 ||
+		[ "$(fw_printenv -n bootargs 2>&3)" != "$split_bootargs" ]; then
+		nor_split_env_restore &&
+			die "The bootloader did not take the split layout's mtdparts. Nothing was written."
+		die "The bootloader did not take the split layout's mtdparts, and its old settings could not be restored (above). Nothing else was written."
+	fi
+	echo_c 37 "\nBootloader: $was"
+	echo_c 37 "  becomes $(echo "$split_bootargs" | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p'), so the new kernel finds its own partitions."
 }
 
 # Whether $1 answers with a 2xx, redirects followed.
@@ -3272,6 +3390,7 @@ enter_ramfs() {
 	# remote_update: verify_rootfs branches on it for an unmountable rootfs.
 	# lock_owned: die() needs it to know the lock is ours to remove.
 	export remote_update lock_owned split_overlay_mounted
+	export split_env_saved split_env_dev split_env_copy split_env_was
 	# wdog_userspace_owned: watchdog_keep must not claim a device nobody was
 	# petting, and the scan behind that answer needs a /proc this pivot is about
 	# to move and a majestic it is about to leave behind /mnt.
@@ -4699,6 +4818,9 @@ if command -v fw_setenv >/dev/null 2>&1; then
 	fw_setenv verify 2>/dev/null ||
 		echo_c 33 "Warning: could not clear a saved verify=n; a corrupt kernel may not be caught on boot."
 fi
+
+# Last step before the flash; die() restores the env until a byte is written.
+[ -n "$split_bootargs" ] && nor_split_set_bootargs
 
 # Past this point we erase flash. A controlling-TTY death (SSH session drop,
 # stray Ctrl-C, etc.) must not kill flashcp mid-write — that leaves the rootfs

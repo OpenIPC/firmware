@@ -213,7 +213,19 @@ if [ "$2" = upgrade ]; then
     [ -n "${STUB_UPGRADE:-}" ] && { echo "$STUB_UPGRADE"; exit 0; }
     exit 1
 fi
+# bootargs: what the env file holds (fw_setenv below writes it), none without one.
+if [ "$2" = bootargs ]; then
+    [ -f "${FLASH_LOG%/*}/env.bootargs" ] || exit 1
+    cat "${FLASH_LOG%/*}/env.bootargs"; exit 0
+fi
 echo "${STUB_SOC:-ssc338q}"'
+# STUB_SETENV_LIE: a bootloader env that does not keep what it is given.
+stub fw_setenv '
+echo "fw_setenv $*" >> "$FLASH_LOG"
+[ "$1" = bootargs ] || exit 0
+[ -f "${FLASH_LOG%/*}/env.bootargs" ] || exit 0
+if [ -n "${STUB_SETENV_LIE:-}" ]; then echo garbled > "${FLASH_LOG%/*}/env.bootargs"; exit 0; fi
+printf "%s\n" "$2" > "${FLASH_LOG%/*}/env.bootargs"'
 stub killall    'echo "killall $*" >> "$FLASH_LOG"; exit 0'
 stub ntpd       'exit 0'
 # Three shapes reach this.
@@ -673,6 +685,7 @@ run() {
         STUB_ISIZE="${STUB_ISIZE:-}" \
         STUB_RANGE_IGNORED="${STUB_RANGE_IGNORED:-}" \
         STUB_SPLIT_PUBLISHED="${STUB_SPLIT_PUBLISHED:-}" \
+        STUB_SETENV_LIE="${STUB_SETENV_LIE:-}" \
         STUB_BIND_RC="${STUB_BIND_RC:-0}" \
         UNPACK_RESERVE_KB="${UNPACK_RESERVE_KB:-512}" \
         STUB_MEM_AFTER_STOP="${STUB_MEM_AFTER_STOP:-}" STUB_MEMINFO="$SB/proc/meminfo" \
@@ -714,6 +727,7 @@ reset_env() {
     unset STUB_MEM_AFTER_STOP STUB_MAJESTIC_PID STUB_STOP_FAILS WDOG WDOG_PROC
     unset STUB_VIGILD_PID STUB_VIGIL_STOP_FAILS
     unset STUB_PREPARE STUB_ABORT STUB_UMOUNT_BUSY STUB_UMOUNT_HIDES RUN_ENV FOLLOW_LOG STUB_UBI_SLOW
+    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs"
     rm -rf "$SB/sys"
     printf '::sysinit:/etc/init.d/rcS\n::shutdown:/bin/umount -a -f\n::restart:/sbin/init\n' > "$SB/etc/inittab"
     echo 540 > "$SB/proc/min_free_kbytes"
@@ -3823,6 +3837,11 @@ set_split_mtd() {
         set -- u-boot:0:$((b - env)) env:$((b - env)):$env firmware:$b:$((chip - b)) \
             kernel:$b:0x1e0000 rootfs:$((b + 0x1e0000)):0x280000 \
             rootfs_data:$((b + 0x460000)):$((chip - b - 0x460000))
+    elif [ "$1" = vendor ]; then
+        # A vendor U-Boot's fixed slots: no "firmware" alias over them.
+        set -- boot:0:$((b - env)) env:$((b - env)):$env kernel:$b:0x200000 \
+            rootfs:$((b + 0x200000)):0x500000 \
+            rootfs_data:$((b + 0x700000)):$((chip - b - 0x700000))
     else
         set -- u-boot:0:$((b - env)) env:$((b - env)):$env kernel:$b:0x200000 \
             rootfs:$((b + 0x200000)):0x500000 firmware:$b:0x700000 \
@@ -4003,6 +4022,114 @@ else
     bad "fixed -> split, rc=$RC out='$OUT'"
 fi
 
+# A vendor U-Boot (the Xiongmai one on the HI3516D_N81820, #2385) passes the
+# fixed slots in bootargs with no "firmware" alias, and the split kernel then
+# mounts the old rootfs slot. The run rewrites that mtdparts before the flash.
+XM_ARGS='mem=${osmem} console=ttyAMA0,115200 panic=20 root=/dev/mtdblock3 rootfstype=squashfs init=/init mtdparts=hi_sfc:256k(boot),256k(env),2048k(kernel),5120k(rootfs),-(rootfs_data)'
+xm_env() {
+    split_env vendor 0x1000000 0x80000
+    # No firmware alias, so rootfs_data is mtdblock4 here.
+    printf 'tmpfs %s/tmp tmpfs rw 0 0\n/dev/mtdblock4 %s/overlay jffs2 rw 0 0\n' "$SB" "$SB" \
+        > "$SB/proc/mounts"
+    printf '%s\n' "${1:-$XM_ARGS}" > "$SB/tmp/env.bootargs"
+    printf 'ENVDATA' | dd of="$SB/dev/mtdblock1" conv=notrunc 2>/dev/null
+}
+XM_OVL=$((0x80000 + 70 * 65536))
+xm_env
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = 'mem=${osmem} console=ttyAMA0,115200 panic=20 root=/dev/mtdblock3 rootfstype=squashfs init=/init mtdparts=hi_sfc:256k(boot),256k(env),-(firmware)' ] &&
+    [ "$(flash_at 2 0x80000 0x80000 8)" = "$FW_HEAD" ] &&
+    blob_files 3 "$XM_OVL" 0x280000 | grep -q 'etc/marker'; then
+    ok "vendor fixed slots -> split: bootargs get one firmware partition, the image and settings land"
+else
+    bad "vendor -> split, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+
+xm_env 'console=ttyAMA0,115200 mtdparts=hi_sfc:256k(boot),256k(env),2048k(kernel),5120k(rootfs),-(rootfs_data),7168k@0x80000(firmware)'
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log"; then
+    ok "a fixed-slot command line that already names firmware is left alone"
+else
+    bad "firmware alias present, rc=$RC log='$(cat "$SB/tmp/flash.log")'"
+fi
+
+xm_env 'mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs init=/init'
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log"; then
+    ok "bootargs with no mtdparts (the device tree's partitions) are left alone"
+else
+    bad "no mtdparts, rc=$RC log='$(cat "$SB/tmp/flash.log")'"
+fi
+
+# The kernel slot not where firmware.bin goes: refused before anything changes.
+xm_env 'console=ttyAMA0,115200 mtdparts=hi_sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data)'
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+    ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "a mtdparts that cannot be mapped onto the split layout is refused, nothing written"
+else
+    bad "unmappable mtdparts, rc=$RC out='$OUT'"
+fi
+
+# A bootloader env that does not keep the change: the env partition goes back
+# byte for byte and the image is not written.
+xm_env
+before=$(md5sum < "$SB/dev/mtdblock1")
+STUB_SETENV_LIE=1 run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "did not take the split layout" &&
+    [ "$(md5sum < "$SB/dev/mtdblock1")" = "$before" ] &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "a bootloader that does not take the new mtdparts gets its env back, nothing written"
+else
+    bad "setenv refused, rc=$RC out='$OUT'"
+fi
+
+# A "firmware" partition that does not start where the image goes is not one
+# the new kernel could divide: refused, not taken for a split map.
+xm_env 'console=ttyAMA0,115200 mtdparts=hi_sfc:256k(boot),256k(env),2048k(kernel),5120k(rootfs),-(rootfs_data),7168k@0x280000(firmware)'
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+    ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "a firmware partition away from the image's start is refused, nothing written"
+else
+    bad "misplaced firmware alias, rc=$RC out='$OUT'"
+fi
+
+# An env that cannot be read: the command line U-Boot passed decides. The
+# vendor's fixed slots there are refused; none at all is fine.
+xm_env; rm -f "$SB/tmp/env.bootargs"
+set_cmdline "$XM_ARGS"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "no readable env and a fixed-slot command line: refused, nothing written"
+else
+    bad "unreadable env, fixed cmdline, rc=$RC out='$OUT'"
+fi
+xm_env; rm -f "$SB/tmp/env.bootargs"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x80000 0x80000 8)" = "$FW_HEAD" ]; then
+    ok "no readable env and no mtdparts on the command line: the upgrade goes ahead"
+else
+    bad "unreadable env, plain cmdline, rc=$RC out='$OUT'"
+fi
+
+# The env cannot be put back: said, with the bootargs to set by hand.
+xm_env
+chmod a-w "$SB/dev/mtdblock1"
+STUB_SETENV_LIE=1 run -z --archive="$SB/tmp/fw.tgz"
+chmod u+w "$SB/dev/mtdblock1"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "could NOT be put back" &&
+    printf '%s' "$OUT" | grep -qF "bootargs=$XM_ARGS" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "an env that cannot be restored is reported, with the old bootargs to set"
+else
+    bad "env restore failure, rc=$RC out='$OUT'"
+fi
+
 # A 3.x kernel gives no partition offsets in sysfs (they came in 4.1): the
 # 3.18 of the Hi3516CV300 and Hi3519V101 families and Hi3536CV100, the 3.0
 # and 3.4 of the oldest SoCs. The offsets then follow from the partition
@@ -4125,16 +4252,20 @@ else
     bad "derived offsets over unrecognised partitions must refuse, rc=$RC out='$OUT'"
 fi
 
-# The same under an older bootloader, which spells out the fixed slots: any
-# U-Boot that loads the kernel from 0x50000 boots the split layout, since the
-# kernel finds its own partitions, so nothing about the bootloader is asked.
+# The same under an older bootloader, which spells out the fixed slots: it is
+# installed, and its saved mtdparts become the split layout's, since a kernel
+# that takes mtdparts from the command line would otherwise mount the old
+# rootfs slot (#2385).
 split_env fixed
-set_cmdline 'mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) mmz_allocator=gk'
+OLD_ARGS='mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) mmz_allocator=gk'
+set_cmdline "$OLD_ARGS"
+printf '%s\n' "$OLD_ARGS" > "$SB/tmp/env.bootargs"
 run -z --archive="$SB/tmp/fw.tgz"
-if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted; then
-    ok "split image under an older bootloader's fixed-slot command line: installed"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
+    grep -q 'mtdparts=sfc:256k(boot),64k(env),-(firmware) mmz_allocator=gk' "$SB/tmp/env.bootargs"; then
+    ok "split image under an older bootloader's fixed-slot command line: installed, mtdparts rewritten"
 else
-    bad "split image under an older bootloader must install, rc=$RC out='$OUT'"
+    bad "split image under an older bootloader must install, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
 fi
 
 # An image that leaves no block for the settings is refused before the write.
