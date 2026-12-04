@@ -140,7 +140,9 @@ jobs:
             PREV_EPOCH=$(date -u -d "$PREV_BUILT" +%s 2>/dev/null || true)
             if [ -n "$PREV_EPOCH" ]; then
               AGE=$(( $(date -u +%s) - PREV_EPOCH ))
-              [ "$AGE" -lt 561600 ] && AGE_OK=false
+              # A built_at in the future (clock skew) gives a negative age;
+              # build rather than skip until the clock catches up.
+              [ "$AGE" -ge 0 ] && [ "$AGE" -lt 561600 ] && AGE_OK=false
             fi
           fi
 
@@ -171,7 +173,7 @@ jobs:
           # night regardless of whether anything had changed, and gone green
           # doing it. A hand dispatch still leaves this false and still builds.
           if [ "$AGE_OK" = false ]; then
-            echo "Skip: the last published build ($PREV_BUILT) is under a week old; the next weekly build runs once it is 6.5 days old. (nightly=${{ inputs.nightly }})"
+            echo "Skip: the last published build ($PREV_BUILT) is under 6.5 days old; the next weekly build runs once it is 6.5 days old. (nightly=${{ inputs.nightly }})"
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           elif [ "${{ inputs.nightly }}" = "true" ] && [ "$PREV" = "$HEAD" ] \
              && [ -n "$WEBUI" ] && [ "$PREV_WEBUI" = "$WEBUI" ]; then
