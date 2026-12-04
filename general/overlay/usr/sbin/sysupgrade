@@ -1134,6 +1134,22 @@ nor_write_at() {
 	[ "$(nor_read_at "$at" "$len" | md5sum | cut -d' ' -f1)" = "$(md5sum < "$f" | cut -d' ' -f1)" ]
 }
 
+# nor_write_at up to NOR_WRITE_TRIES times (3) until the flash reads back as $1.
+# The image is still in RAM, and giving up ends in a reboot onto whatever part
+# of it reached the flash, so a write that failed once is worth another go.
+NOR_WRITE_TRIES=${NOR_WRITE_TRIES:-3}
+nor_write_tries() {
+	local i=1
+	while ! nor_write_at "$1" "$2"; do
+		[ "$i" -lt "$NOR_WRITE_TRIES" ] || return 1
+		i=$((i + 1))
+		echo_c 33 "The flash does not read back as ${1##*/}; writing it again ($i of $NOR_WRITE_TRIES)."
+	done
+	# The loop's status is its body's last command, the message: a console
+	# that is gone by now must not turn a verified write into a failure.
+	return 0
+}
+
 # $2 bytes from absolute offset $1, read through the MTD character devices:
 # what is on the chip, past any cache mtdblock keeps.
 nor_read_at() {
@@ -1379,13 +1395,9 @@ do_update_firmware_split() {
 		die "The new firmware and the settings do not fit the flash ($(( (ovl + $(stat -c %s "$blob") - base) / 1024 )) KB of $(( (end - base) / 1024 )) KB). Nothing was written; -n upgrades without the settings."
 	mark_live_flash_dirty
 	echo "Writing $x at $(printf 0x%x "$base")"
-	# Once more before giving up: the image is still in RAM, and a failure here
-	# ends in a reboot onto whatever part of it reached the flash.
-	nor_write_at "$x" "$base" || {
-		echo_c 33 "The flash does not read back as the image; writing it again."
-		nor_write_at "$x" "$base"
-	} || die "Writing $x failed: the flash does not read back as the image."
-	nor_write_at "$blob" "$ovl" ||
+	nor_write_tries "$x" "$base" ||
+		die "Writing $x failed: the flash does not read back as the image."
+	nor_write_tries "$blob" "$ovl" ||
 		die "Writing the settings at $(printf 0x%x "$ovl") failed; the camera starts from defaults."
 	rm -f "$blob"
 	overlay_recreated=1
@@ -3250,6 +3262,14 @@ release_old_root() {
 	# attached, every volume under it is still open, and the kernel would go
 	# down and the rootfs then fail -- a half upgrade. Refusing here reboots
 	# onto the image that is still there, untouched.
+	#
+	# The overlay goes read-only first, while /proc/mounts still shows it at
+	# /mnt/overlay. After the lazy detach it is listed nowhere, so the
+	# quiesce_overlay() in the write path finds nothing to remount -- and a
+	# process init's kill-all could not end (one stuck in a driver) keeps the
+	# detached overlay alive, read-write, with its GC thread, on the flash
+	# about to be rewritten.
+	quiesce_overlay
 	busybox umount -l /mnt 2>&3 ||
 		die "Could not let go of the old root; nothing was written."
 	sync
