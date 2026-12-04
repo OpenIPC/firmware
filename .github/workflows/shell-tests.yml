@@ -303,6 +303,27 @@ jobs:
   # One umbrella context, matching build.yml's CI Gate and lint.yml's Lint Gate,
   # so branch protection names a stable check and a fifth job added below is
   # covered without a settings change.
+  status-led:
+    name: Status LEDs from a board map, the boot and the lease
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh .github/scripts/test_status_led.sh
+      - name: Re-run against the stripped forms that actually ship
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/usr/sbin/status-led > /tmp/status-led.stripped
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/etc/init.d/S01status-led > /tmp/S01status-led.stripped
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/usr/share/udhcpc/default.script.d/status-led > /tmp/status-led-hook.stripped
+          SRC=/tmp/status-led.stripped INIT=/tmp/S01status-led.stripped \
+            HOOK=/tmp/status-led-hook.stripped sh .github/scripts/test_status_led.sh
+
   shell-tests-gate:
     name: Shell Tests Gate
     needs:
@@ -317,6 +338,7 @@ jobs:
       - build-request
       - network-failover
       - vigil-supervise
+      - status-led
     # always() so the gate reports when a needed job fails, but not on a run
     # whose jobs the guard above deliberately skipped. Upstream the added
     # disjunct is true, so this reduces to always().
