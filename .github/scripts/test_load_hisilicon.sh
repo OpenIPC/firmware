@@ -332,6 +332,64 @@ T "mods=gpioi2c.ko $P $P nvp6134_ex.ko mux=0 dir=0xc4 crg=0x5524ff02 lvl=1 clk_a
 T "mods=gpioi2c.ko $P $P nvp6114_ex.ko mux=0x00000001 dir=0xc0 crg=0x5520ff02 lvl=0 clk_at_reset=0" "$(dec - never)" \
    "no vigil, no NVP6134 -> GPIO1_2 put back, the NVP6114's driver, the clock untouched"
 
+
+# ----- Part 8: hi3521a analog decoder reset -----
+# A Xiongmai DVR holds its decoder in reset on a GPIO (GPIO9_3 on the
+# AHB7004T-MH-V2, its pad shared with I2S2_MCLK; GPIO12_3 on the
+# AHB7008T-MH-V2), and the chip answers nothing on I2C until the line goes
+# high. Only when no decoder answers, each line in turn is pulsed and held
+# high, and a line after which none answers is put back as it was (pad
+# function, direction, level). ad_reset= names the board's line instead, or
+# none. The functions are the script's own, with devmem, i2ctransfer,
+# fw_printenv and usleep stubbed.
+echo
+echo "=== Part 8: hi3521a analog decoder reset ==="
+a21=general/package/hisilicon-osdrv-hi3521a/files/script/load_hisilicon
+fn8() { sed -n "/^$1() {/,/^}/p" "$a21"; }
+eval "$(fn8 ad_answers)"
+eval "$(fn8 release_line)"
+eval "$(fn8 release_ad)"
+grep -q '^	release_ad$' "$a21" && ok "insert_ko releases the decoder" || bad "insert_ko releases the decoder"
+rst() {   # $1: where the chip's reset is: none (answers) | 9_3 | 12_3 | absent; $2: ad_reset
+    s_line="$1"; s_env="$2"
+    # The pads as the demo pinmux leaves them: I2S2_MCLK, both GPIOs inputs, low.
+    printf '%s\n' "2 0 0 0 0" > "$probe_log"
+    devmem() {
+        read -r s_mux s_d9 s_l9 s_d12 s_l12 < "$probe_log"
+        a=$(($1))
+        if [ $# -eq 2 ]; then
+            case $a in $((0x120F00AC))) echo "$s_mux" ;; $((0x121E0400))) echo "$s_d9" ;;
+                $((0x121E0020))) echo "$((s_l9 ? 8 : 0))" ;; $((0x12210400))) echo "$s_d12" ;;
+                $((0x12210020))) echo "$((s_l12 ? 8 : 0))" ;; *) echo "unexpected read $1" >&2 ;; esac
+            return
+        fi
+        case $a in $((0x120F00AC))) s_mux=$(($3)) ;; $((0x121E0400))) s_d9=$(($3)) ;;
+            $((0x121E0020))) s_l9=$((($3 & 8) != 0)) ;; $((0x12210400))) s_d12=$(($3)) ;;
+            $((0x12210020))) s_l12=$((($3 & 8) != 0)) ;; *) echo "unexpected write $1" >&2 ;; esac
+        printf '%s\n' "$s_mux $s_d9 $s_l9 $s_d12 $s_l12" > "$probe_log"
+    }
+    i2ctransfer() {
+        read -r s_mux s_d9 s_l9 s_d12 s_l12 < "$probe_log"
+        case $s_line in
+        none) return 0 ;;
+        9_3) [ "$s_mux" = 0 ] && [ $((s_d9 & 8)) -ne 0 ] && [ "$s_l9" = 1 ] ;;
+        12_3) [ $((s_d12 & 8)) -ne 0 ] && [ "$s_l12" = 1 ] ;;
+        *) return 1 ;;
+        esac
+    }
+    fw_printenv() { [ -n "$s_env" ] && echo "$s_env"; }
+    usleep() { :; }
+    release_ad >/dev/null
+    read -r s_mux s_d9 s_l9 s_d12 s_l12 < "$probe_log"
+    echo "mux=$s_mux 9_3=$((s_d9 & 8 ? 1 : 0))/$s_l9 12_3=$((s_d12 & 8 ? 1 : 0))/$s_l12"
+}
+T "mux=2 9_3=0/0 12_3=0/0" "$(rst none '')" "a decoder answers -> no pad touched"
+T "mux=0 9_3=1/1 12_3=0/0" "$(rst 9_3 '')" "reset on GPIO9_3 (AHB7004T) -> pad to the GPIO, high; GPIO12_3 untouched"
+T "mux=2 9_3=0/0 12_3=1/1" "$(rst 12_3 '')" "reset on GPIO12_3 (AHB7008T) -> GPIO9_3 tried and put back, GPIO12_3 high"
+T "mux=2 9_3=0/0 12_3=0/0" "$(rst absent '')" "no decoder (an NVR) -> both lines put back as they were"
+T "mux=2 9_3=0/0 12_3=0/0" "$(rst 9_3 none)" "ad_reset=none -> no pad touched"
+T "mux=2 9_3=0/0 12_3=0/0" "$(rst 9_3 12_3)" "ad_reset=12_3 -> only that line tried, put back when nothing answers"
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "All load_hisilicon regression checks passed."

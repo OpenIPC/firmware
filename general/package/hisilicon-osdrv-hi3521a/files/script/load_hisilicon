@@ -188,6 +188,77 @@ vigil_image() {
 	[ -x /usr/bin/vigild ]
 }
 
+# A decoder on I2C0 answers. The controller's driver (i2c-hisilicon) takes
+# plain I2C transfers only, no SMBus (i2cget is refused), and the 8-bit
+# address (it shifts it right): one byte read from Nextchip's 0x60-0x66 or
+# Techwell's 0x50-0x56. Techpoint's 0x88-0x8e are past what i2ctransfer
+# takes (0x7f), so a Techpoint chip is not seen here: its board gets each
+# line pulsed once and put back, and vigil probes it as before.
+ad_answers() {
+	for a in 0x60 0x62 0x64 0x66 0x50 0x52 0x54 0x56; do
+		i2ctransfer -f -y 0 r1@$a >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+
+# The decoder's reset line, on boards that hold it until a GPIO lets it go:
+# before that the chip answers nothing on I2C, and whoever drives it (vigil,
+# or the vendor driver below) finds no decoder. Xiongmai DVRs are such
+# boards; their fvideo.ko drives the line high at start (V4.03.R11
+# firmware): GPIO9_3 on the AHB7004T-MH-V2 (Hi3520DV300), its pad taken from
+# I2S2_MCLK (muxctrl 0x120F00AC: 00 GPIO9_3, 10 I2S2_MCLK), GPIO12_3 on the
+# AHB7008T-MH-V2. As on the Hi3520DV200's Xiongmai boards (GPIO1_2): only
+# when no decoder answers, each line in turn is pulsed low and held high
+# (RSTB low at least 10 ms, then 100 ms before I2C), and a line after which
+# none answers either is put back as it was, its function, direction and
+# level. ad_reset=<bank>_<bit> in the U-Boot environment names the board's
+# line instead, ad_reset=none tries none.
+release_line() {
+	bank=${1%_*}
+	bit=${1#*_}
+	case "$bank$bit" in
+	''|*[!0-9]*)
+		echo "load_hisilicon: ad_reset '$1' is not <bank>_<bit>"
+		return 1
+		;;
+	esac
+	if [ "$bank" -gt 13 ] || [ "$bit" -gt 7 ]; then
+		echo "load_hisilicon: ad_reset '$1': no such GPIO"
+		return 1
+	fi
+	base=$((0x12150000 + bank * 0x10000))
+	mask=$((1 << bit))
+	data=$((base + (mask << 2)))	# the bit's own data address
+	mux=""
+	[ "$1" = 9_3 ] && mux=$(devmem 0x120F00AC 32)
+	dir=$(devmem $((base + 0x400)) 32)
+	lvl=$(devmem $data 32)
+
+	[ -n "$mux" ] && devmem 0x120F00AC 32 0
+	devmem $data 32 0
+	devmem $((base + 0x400)) 32 $((dir | mask))
+	usleep 20000
+	devmem $data 32 $mask
+	usleep 100000
+	if ad_answers; then
+		echo "load_hisilicon: decoder out of reset on GPIO${bank}_${bit}"
+		return 0
+	fi
+	devmem $data 32 "$lvl"
+	devmem $((base + 0x400)) 32 "$dir"
+	[ -n "$mux" ] && devmem 0x120F00AC 32 "$mux"
+	return 1
+}
+
+release_ad() {
+	lines=$(fw_printenv -n ad_reset 2>/dev/null)
+	[ "$lines" = none ] && return
+	ad_answers && return
+	for line in ${lines:-9_3 12_3}; do
+		release_line "$line" && return
+	done
+}
+
 insert_ad() {
 	if vigil_image; then
 		echo "vigil drives the decoder: no vendor driver for ad_type '$AD_TYPE'"
@@ -221,6 +292,8 @@ insert_ko() {
 	[ "$(fw_printenv -n pinmux 2>/dev/null)" = none ] || apply_pinmux
 	apply_crgctrl
 	apply_sysctl
+	# After the clocks: the decoder may run from VI_ADC_REFCLK (27 MHz).
+	release_ad
 
 	# One anonymous zone from the end of the kernel's memory to the end of
 	# DRAM; the boot logo U-Boot keeps in the top 8M is inside it, and is
