@@ -151,6 +151,9 @@ ALL_BOARDS = [
     # The V200 series: the xm530 family's kernel, built per chip.
     "xm530v200_lite", "xm533_lite", "xm535d1_lite", "xm535d2_lite", "xm535w1_lite",
     "xm232_lite",
+    # The XM8520D and XM8521DV200 DVRs: the same kernel, SATA and the split
+    # NOR layout, openxiongmai's open media modules.
+    "xm8520d_lite", "xm8521dv200_lite",
     # Ultimate
     "ssc333_ultimate", "ssc335_ultimate", "ssc335de_ultimate", "ssc337_ultimate",
     "ssc337de_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc378de_ultimate",

@@ -1,0 +1,101 @@
+#!/bin/sh
+# Loads openxiongmai's open drivers on the XM8521DV200 DVR (AHB88X08R boards)
+# in the order and with the parameters of the vendor's own loader. Every
+# module the vendor's loads has an open driver here but its watchdog, which
+# the kernel's sp805_wdt drives.
+
+# MMZ is the RAM above the kernel's mem=. OpenIPC's U-Boot keeps the RAM size
+# in totalmem; the boards' 256 MiB is assumed without it.
+MEM_ALL=$(fw_printenv -n totalmem 2>/dev/null | sed 's/[^0-9]//g')
+[ -n "$MEM_ALL" ] || MEM_ALL=256
+# the mem=<n>M argument wherever it is on the command line
+MEM_OS=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^mem=\([0-9]*\)M$/\1/p' | head -1)
+if [ -z "$MEM_OS" ] || [ "$MEM_OS" -ge "$MEM_ALL" ]; then
+	echo "load_xiongmai: no usable mem=<n>M below ${MEM_ALL}M on the kernel command line" >&2
+	exit 1
+fi
+MEM_START=$(printf "0x%03x00000" $((0x800 + MEM_OS)))
+MEM_LEN=$(printf "0x%03x00000" $((MEM_ALL - MEM_OS)))
+echo MEM_START="$MEM_START" MEM_LEN="$MEM_LEN"
+
+report_error() {
+	echo "******* Error: There's something wrong, please check! *****"
+	exit 1
+}
+
+# the media clocks, as the vendor's loader sets them, and the codec engines
+# taken out of reset
+set_pll() {
+	devmem 0x100200F0 32 0x0
+	devmem 0x20000000 32 0x1
+	devmem 0x20000048 32 0x04070701
+	devmem 0x2000004C 32 0x0040F40F
+	devmem 0x20000054 32 0x80707C07
+	devmem 0x20000064 32 0x8F979783
+	devmem 0x20000074 32 0x41030100
+	devmem 0x20000078 32 0x41050000
+	devmem 0x2000007C 32 0x4105410F
+	devmem 0x20000040 32 0x04D704D7
+	devmem 0x20000000 32 0x0
+	devmem 0x20040490 32 0x1
+	devmem 0x20040540 32 0x1
+	devmem 0x200405F0 32 0x1
+	devmem 0x200406A0 32 0x1
+	devmem 0x2000011C 32 0x1
+	devmem 0x20000120 32 0x0
+	devmem 0x20000120 32 0x7
+}
+
+insert_ko() {
+	set_pll
+	modprobe open_dma
+	modprobe open_i2c
+	modprobe open_mmz mmz_start="$MEM_START" mmz_size="$MEM_LEN" || report_error
+	modprobe open_sys
+	modprobe open_vb
+	modprobe open_log
+	modprobe open_ddr
+	modprobe open_vo hdmi=1
+	modprobe open_vi
+	modprobe open_vpss_isp
+	modprobe open_vpss
+	modprobe open_rgn
+	modprobe open_hevc
+	modprobe open_venc fifo_depth=10
+	modprobe open_vdec
+	modprobe open_h265d
+	modprobe open_jpeg
+	modprobe open_i2s
+	modprobe open_rtc
+	modprobe open_xm_ir gpio=10
+	modprobe open_dwc2
+	modprobe open_xm_usb0
+	modprobe open_at24c SCL=131 SDA=130
+	# the decoder's interrupt on the second core, as the vendor's
+	echo 2 > /proc/irq/84/smp_affinity
+}
+
+remove_ko() {
+	for m in open_at24c open_xm_usb0 open_dwc2 open_xm_ir open_rtc open_i2s \
+		open_jpeg open_h265d open_vdec open_venc open_hevc open_rgn open_vpss \
+		open_vpss_isp open_vi open_vo open_ddr open_log open_vb open_sys \
+		open_mmz open_i2c open_dma; do
+		rmmod -w $m 2>/dev/null
+	done
+}
+
+load_usage() {
+	echo "Usage: $0 [-option]"
+	echo "options:"
+	echo "    -i                  insert modules"
+	echo "    -r                  remove modules"
+	echo "    -h                  help information"
+}
+
+case "$1" in
+	-i) insert_ko ;;
+	-r) remove_ko ;;
+	-h) load_usage ;;
+	""|-a) remove_ko; insert_ko ;;
+	*) load_usage; exit 1 ;;
+esac

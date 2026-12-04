@@ -1,0 +1,95 @@
+#!/bin/sh
+# Loads openxiongmai's open drivers on the XM8520D DVR (AHB88X04R boards) in
+# the order and with the parameters of the vendor's own loader. Every module
+# the vendor's loads has an open driver here but its watchdog, which the
+# kernel's sp805_wdt drives.
+
+# MMZ is the RAM above the kernel's mem=. OpenIPC's U-Boot keeps the RAM size
+# in totalmem; the LM boards' 128 MiB is assumed without it.
+MEM_ALL=$(fw_printenv -n totalmem 2>/dev/null | sed 's/[^0-9]//g')
+[ -n "$MEM_ALL" ] || MEM_ALL=128
+# the mem=<n>M argument wherever it is on the command line
+MEM_OS=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^mem=\([0-9]*\)M$/\1/p' | head -1)
+if [ -z "$MEM_OS" ] || [ "$MEM_OS" -ge "$MEM_ALL" ]; then
+	echo "load_xiongmai: no usable mem=<n>M below ${MEM_ALL}M on the kernel command line" >&2
+	exit 1
+fi
+MEM_START=$(printf "0x%03x00000" $((0x800 + MEM_OS)))
+MEM_LEN=$(printf "0x%03x00000" $((MEM_ALL - MEM_OS)))
+echo MEM_START="$MEM_START" MEM_LEN="$MEM_LEN"
+
+report_error() {
+	echo "******* Error: There's something wrong, please check! *****"
+	exit 1
+}
+
+# the media clocks, as the vendor's loader sets them
+set_pll() {
+	devmem 0x20000000 32 0x1
+	devmem 0x2000003C 32 0xABABABAB
+	devmem 0x20000040 32 0x01037F7F
+	devmem 0x20000044 32 0x7F7F4F4F
+	devmem 0x20000048 32 0xFFFFFF06
+	devmem 0x2000004C 32 0x0000007F
+	devmem 0x20000060 32 0x00FFFFFF
+	devmem 0x2000006C 32 0xC106C104
+	devmem 0x20000070 32 0xC0060000
+	devmem 0x20000074 32 0x0000C109
+	devmem 0x20000010 32 0x12044A46
+	devmem 0x20000000 32 0x0
+	devmem 0x2000011C 32 0x1
+	devmem 0x100B0040 32 23
+	devmem 0x100B0060 32 6
+}
+
+insert_ko() {
+	set_pll
+	modprobe open_vga_i2c
+	modprobe open_i2c
+	modprobe open_mmz mmz_start="$MEM_START" mmz_size="$MEM_LEN" || report_error
+	modprobe open_sys
+	modprobe open_log
+	modprobe open_ddr
+	modprobe open_vb
+	modprobe open_vo
+	modprobe open_vi
+	modprobe open_vpss_isp
+	modprobe open_vpss
+	modprobe open_rgn
+	modprobe open_venc fifo_depth=10
+	modprobe open_h265e
+	modprobe open_vdec
+	modprobe open_h265d
+	modprobe open_i2s
+	modprobe open_acodec
+	modprobe open_rtc
+	modprobe open_xm_ir gpio=23
+	modprobe open_at24c
+	modprobe open_dwc2
+	modprobe open_xm_usb0
+}
+
+remove_ko() {
+	for m in open_xm_usb0 open_dwc2 open_at24c open_xm_ir open_rtc open_acodec \
+		open_i2s open_h265d open_vdec open_h265e open_venc open_rgn open_vpss \
+		open_vpss_isp open_vi open_vo open_vb open_ddr open_log open_sys \
+		open_mmz open_i2c open_vga_i2c; do
+		rmmod -w $m 2>/dev/null
+	done
+}
+
+load_usage() {
+	echo "Usage: $0 [-option]"
+	echo "options:"
+	echo "    -i                  insert modules"
+	echo "    -r                  remove modules"
+	echo "    -h                  help information"
+}
+
+case "$1" in
+	-i) insert_ko ;;
+	-r) remove_ko ;;
+	-h) load_usage ;;
+	""|-a) remove_ko; insert_ko ;;
+	*) load_usage; exit 1 ;;
+esac
