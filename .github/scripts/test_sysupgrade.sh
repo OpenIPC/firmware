@@ -213,19 +213,20 @@ if [ "$2" = upgrade ]; then
     [ -n "${STUB_UPGRADE:-}" ] && { echo "$STUB_UPGRADE"; exit 0; }
     exit 1
 fi
-# bootargs: what the env file holds (fw_setenv below writes it), none without one.
-if [ "$2" = bootargs ]; then
-    [ -f "${FLASH_LOG%/*}/env.bootargs" ] || exit 1
-    cat "${FLASH_LOG%/*}/env.bootargs"; exit 0
+# bootargs, and the mtdparts variable OpenIPC U-Boot refers to in them: what the env
+# file holds (fw_setenv below writes it), none without one.
+if [ "$2" = bootargs ] || [ "$2" = mtdparts ]; then
+    [ -f "${FLASH_LOG%/*}/env.$2" ] || exit 1
+    cat "${FLASH_LOG%/*}/env.$2"; exit 0
 fi
 echo "${STUB_SOC:-ssc338q}"'
 # STUB_SETENV_LIE: a bootloader env that does not keep what it is given.
 stub fw_setenv '
 echo "fw_setenv $*" >> "$FLASH_LOG"
-[ "$1" = bootargs ] || exit 0
-[ -f "${FLASH_LOG%/*}/env.bootargs" ] || exit 0
-if [ -n "${STUB_SETENV_LIE:-}" ]; then echo garbled > "${FLASH_LOG%/*}/env.bootargs"; exit 0; fi
-printf "%s\n" "$2" > "${FLASH_LOG%/*}/env.bootargs"'
+case "$1" in bootargs|mtdparts) ;; *) exit 0 ;; esac
+[ -f "${FLASH_LOG%/*}/env.$1" ] || exit 0
+if [ -n "${STUB_SETENV_LIE:-}" ]; then echo garbled > "${FLASH_LOG%/*}/env.$1"; exit 0; fi
+printf "%s\n" "$2" > "${FLASH_LOG%/*}/env.$1"'
 stub killall    'echo "killall $*" >> "$FLASH_LOG"; exit 0'
 stub ntpd       'exit 0'
 # Three shapes reach this.
@@ -727,7 +728,7 @@ reset_env() {
     unset STUB_MEM_AFTER_STOP STUB_MAJESTIC_PID STUB_STOP_FAILS WDOG WDOG_PROC
     unset STUB_VIGILD_PID STUB_VIGIL_STOP_FAILS
     unset STUB_PREPARE STUB_ABORT STUB_UMOUNT_BUSY STUB_UMOUNT_HIDES RUN_ENV FOLLOW_LOG STUB_UBI_SLOW
-    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs"
+    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs" "$SB/tmp/env.mtdparts"
     rm -rf "$SB/sys"
     printf '::sysinit:/etc/init.d/rcS\n::shutdown:/bin/umount -a -f\n::restart:/sbin/init\n' > "$SB/etc/inittab"
     echo 540 > "$SB/proc/min_free_kbytes"
@@ -4267,6 +4268,50 @@ if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebo
 else
     bad "split image under an older bootloader must install, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
 fi
+
+# OpenIPC's own U-Boot passes mtdparts=${mtdparts}, a variable its flash scan
+# sets at every boot. The reference is followed: a saved layout with the
+# firmware alias over the slots (what that U-Boot saves) is left alone.
+OIPC_ARGS='mem=${osmem} rmem=${rmem} console=ttyS1,115200 panic=20 root=/dev/mtdblock3 rootfstype=squashfs init=/init mtdparts=${mtdparts} ${extras}'
+split_env fixed
+printf '%s\n' "$OIPC_ARGS" > "$SB/tmp/env.bootargs"
+printf '%s\n' 'jz_sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),7168k@0x50000(firmware),-(rootfs_data)' > "$SB/tmp/env.mtdparts"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
+    ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log" &&
+    ! grep -q "fw_setenv mtdparts" "$SB/tmp/flash.log"; then
+    ok "OpenIPC U-Boot's mtdparts=\${mtdparts} with a firmware alias: installed, env left alone"
+else
+    bad "mtdparts=\${mtdparts} with a firmware alias, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# The variable without the alias: the rewrite goes into the variable, and
+# bootargs keep the reference.
+split_env fixed
+printf '%s\n' "$OIPC_ARGS" > "$SB/tmp/env.bootargs"
+printf '%s\n' 'jz_sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data)' > "$SB/tmp/env.mtdparts"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] &&
+    [ "$(cat "$SB/tmp/env.mtdparts")" = 'jz_sfc:256k(boot),64k(env),-(firmware)' ] &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = "$OIPC_ARGS" ]; then
+    ok "mtdparts=\${mtdparts} with fixed slots: the variable rewritten, bootargs untouched"
+else
+    bad "mtdparts=\${mtdparts} fixed slots, rc=$RC mtdparts='$(cat "$SB/tmp/env.mtdparts")' bootargs='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+
+# A reference to a variable the env does not hold: refused, nothing written.
+split_env fixed
+printf '%s\n' "$OIPC_ARGS" > "$SB/tmp/env.bootargs"
+rm -f "$SB/tmp/env.mtdparts"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+    ! grep -q "fw_setenv" "$SB/tmp/flash.log" &&
+    [ "$(flash_at 2 0x50000 0x50000 8)" != "$FW_HEAD" ]; then
+    ok "mtdparts=\${mtdparts} with no such variable saved: refused, nothing written"
+else
+    bad "mtdparts=\${mtdparts} unset, rc=$RC out='$OUT'"
+fi
+rm -f "$SB/tmp/env.mtdparts"
 
 # An image that leaves no block for the settings is refused before the write.
 SPLIT_SQ_USED=$((93 * 65536)) split_env split

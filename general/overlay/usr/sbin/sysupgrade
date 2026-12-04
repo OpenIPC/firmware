@@ -1208,10 +1208,17 @@ nor_split_map() {
 # The bootargs that boot a split firmware.bin ($2 bytes at $1), when the saved
 # ones would not: the split kernel only divides a partition named "firmware",
 # and a vendor U-Boot's fixed-slot mtdparts has none, so it mounts the old
-# rootfs slot (#2385). Prints nothing when no change is needed; fails when the
-# change cannot be made safely.
+# rootfs slot (#2385). Prints nothing when no change is needed, else
+# "<variable>=<value>" for nor_split_set_bootargs to save; fails when the change
+# cannot be made safely.
+#
+# OpenIPC's own U-Boot does not spell the layout out in bootargs: it passes
+# mtdparts=${mtdparts} and sets that variable from its flash scan at every boot.
+# The reference is followed to the saved value, and a rewrite, if one is needed,
+# goes into that variable: rewriting bootargs instead would freeze the layout
+# the scan keeps current.
 nor_split_bootargs() {
-	local base=$1 len=$2 args mp map rest
+	local base=$1 len=$2 args mp map rest var=
 	if ! args=$(fw_printenv -n bootargs 2>&3); then
 		# No env to read or change: the command line U-Boot passed this boot
 		# is what it will pass the new kernel.
@@ -1224,11 +1231,23 @@ nor_split_bootargs() {
 	case "$args" in *mtdparts=*) ;; *) return 0 ;; esac
 	mp=${args#*mtdparts=}
 	mp=${mp%%[ 	]*}
+	case "$mp" in
+		'${'*'}') var=${mp#??}; var=${var%?} ;;
+		'$'*) var=${mp#?} ;;
+	esac
+	if [ -n "$var" ]; then
+		case "$var" in ''|*[!A-Za-z0-9_]*) return 1 ;; esac
+		mp=$(fw_printenv -n "$var" 2>&3) || return 1
+	fi
 	map=$(nor_split_map "$base" "$len" "$mp") || return 1
 	[ "$map" = ok ] && return 0
+	if [ -n "$var" ]; then
+		echo "$var=${mp%%:*}:${map#rewrite }"
+		return 0
+	fi
 	rest=${args#*mtdparts=}
 	rest=${rest#"$mp"}
-	echo "${args%%mtdparts=*}mtdparts=${mp%%:*}:${map#rewrite }$rest"
+	echo "bootargs=${args%%mtdparts=*}mtdparts=${mp%%:*}:${map#rewrite }$rest"
 }
 
 # Put the env partition back as it was (busybox only, so the RAM root can too),
@@ -1242,13 +1261,14 @@ nor_split_env_restore() {
 		return 0
 	fi
 	echo_c 31 "The bootloader's settings could NOT be put back: the camera will not boot its current firmware until they are. From this shell, or U-Boot's, set:"
-	echo "  bootargs=$split_env_was"
+	echo "  ${split_env_var:-bootargs}=$split_env_was"
 	return 1
 }
 
-# Save the env partition, set the split bootargs, read them back.
+# Save the env partition, set the split layout's mtdparts (in bootargs, or the
+# variable bootargs refers to), read it back.
 nor_split_set_bootargs() {
-	local dev was
+	local dev was var=${split_bootargs%%=*} val=${split_bootargs#*=}
 	dev=$(get_device env)
 	case "$dev" in /dev/mtd[0-9]*) ;; *)
 		die "The bootloader passes the kernel a fixed-slot layout, and there is no env partition to keep a copy of before changing it. Nothing was written." ;;
@@ -1257,17 +1277,26 @@ nor_split_set_bootargs() {
 	split_env_copy=/tmp/env.before-split
 	dd if="$split_env_dev" of="$split_env_copy" bs=65536 2>&3 && [ -s "$split_env_copy" ] ||
 		die "Could not keep a copy of the bootloader's settings before changing them. Nothing was written."
-	split_env_was=$(fw_printenv -n bootargs 2>&3)
-	was=$(echo "$split_env_was" | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p')
+	split_env_var=$var
+	split_env_was=$(fw_printenv -n "$var" 2>&3)
+	if [ "$var" = bootargs ]; then
+		was=$(echo "$split_env_was" | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p')
+	else
+		was="$var=$split_env_was"
+	fi
 	split_env_saved=1
-	if ! fw_setenv bootargs "$split_bootargs" 2>&3 ||
-		[ "$(fw_printenv -n bootargs 2>&3)" != "$split_bootargs" ]; then
+	if ! fw_setenv "$var" "$val" 2>&3 ||
+		[ "$(fw_printenv -n "$var" 2>&3)" != "$val" ]; then
 		nor_split_env_restore &&
 			die "The bootloader did not take the split layout's mtdparts. Nothing was written."
 		die "The bootloader did not take the split layout's mtdparts, and its old settings could not be restored (above). Nothing else was written."
 	fi
 	echo_c 37 "\nBootloader: $was"
-	echo_c 37 "  becomes $(echo "$split_bootargs" | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p'), so the new kernel finds its own partitions."
+	if [ "$var" = bootargs ]; then
+		echo_c 37 "  becomes $(echo "$val" | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p'), so the new kernel finds its own partitions."
+	else
+		echo_c 37 "  becomes $var=$val, so the new kernel finds its own partitions."
+	fi
 }
 
 # Whether $1 answers with a 2xx, redirects followed.
@@ -3390,7 +3419,7 @@ enter_ramfs() {
 	# remote_update: verify_rootfs branches on it for an unmountable rootfs.
 	# lock_owned: die() needs it to know the lock is ours to remove.
 	export remote_update lock_owned split_overlay_mounted
-	export split_env_saved split_env_dev split_env_copy split_env_was
+	export split_env_saved split_env_dev split_env_copy split_env_was split_env_var
 	# wdog_userspace_owned: watchdog_keep must not claim a device nobody was
 	# petting, and the scan behind that answer needs a /proc this pivot is about
 	# to move and a majestic it is about to leave behind /mnt.
