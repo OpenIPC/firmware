@@ -5,17 +5,18 @@
 ################################################################################
 
 FULLHAN_OPENSDK_SITE = $(call github,openipc,openfullhan,$(FULLHAN_OPENSDK_VERSION))
-FULLHAN_OPENSDK_VERSION = 0110872e5300bce68e3f15ec8a3dfca2cc24e25e
+FULLHAN_OPENSDK_VERSION = e969ab77e789da8d6628f8e1de05b91691e6370d
 
 FULLHAN_OPENSDK_LICENSE = GPL-3.0
 FULLHAN_OPENSDK_LICENSE_FILES = LICENSE
 
-# After the vendor package, so a library built here wins over a prebuilt one
-# of the same name.
-FULLHAN_OPENSDK_DEPENDENCIES = fullhan-osdrv-fh8852v100
+# After the family's vendor package, so a library built here wins over a
+# prebuilt one of the same name.
+FULLHAN_OPENSDK_DEPENDENCIES = fullhan-osdrv-$(OPENIPC_SOC_FAMILY)
 
 # Sensors built for each family, by directory under libraries/sensor/.
 FULLHAN_OPENSDK_SENSORS_fh8852v100 = galaxycore_gc4653
+FULLHAN_OPENSDK_SENSORS_fh8852v200 = imagedesign_mis4001
 FULLHAN_OPENSDK_SENSORS = $(FULLHAN_OPENSDK_SENSORS_$(OPENIPC_SOC_FAMILY))
 FULLHAN_OPENSDK_SENSOR_DIR = $(@D)/libraries/sensor/$(OPENIPC_SOC_FAMILY)
 
