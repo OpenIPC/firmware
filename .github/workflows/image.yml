@@ -11,6 +11,8 @@ on:
 
 permissions:
   contents: write
+  # The resolve step reads the triggering build run's jobs.
+  actions: read
 
 jobs:
   toolchain:
@@ -61,6 +63,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           INPUT_BUILD_ID: ${{ inputs.build_id }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -eu
           # The release API has flaky days on workflow_run jobs (see
@@ -101,6 +104,18 @@ jobs:
             BUILD_ID=$(gh_retry gh release list --limit 200 --json tagName,createdAt \
               --jq "[.[] | select(.tagName | test(\"$re\"))] | sort_by(.createdAt) | last | .tagName // empty")
           fi
+          # build.yml's weekly gate completes a dispatched nightly without
+          # publishing anything, so its head SHA has no dated release. When
+          # that run's publish job was skipped, the build was skipped, not
+          # lost: there is nothing to assemble. A run that did publish and
+          # still has no release stays an error.
+          if [ -z "$BUILD_ID" ] && [ -z "$INPUT_BUILD_ID" ] && [ -n "$HEAD_SHA" ] \
+             && [ "$(gh_retry gh run view "$RUN_ID" --json jobs \
+                     --jq '[.jobs[] | select(.name == "Publish releases" and .conclusion != "skipped")] | length')" = 0 ]; then
+            echo "::notice::build run $RUN_ID published nothing (its gate skipped it); no images to assemble"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$BUILD_ID" ]; then
             echo "::error::no dated release found for ${SHA:-the newest build}; refusing to assemble another build's images"
             exit 1
@@ -120,6 +135,7 @@ jobs:
           echo "Assembling images for $BUILD_ID (sha=$GOT)"
 
       - name: Prepare
+        if: ${{ steps.resolve.outputs.skip != 'true' }}
         env:
           BUILD_ID: ${{ steps.resolve.outputs.build_id }}
         run: |
@@ -361,7 +377,7 @@ jobs:
       # the resolve step: with no build resolved nothing is uploaded, and the
       # body would be rewritten to name none.
       - name: Describe the release
-        if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.resolve.outputs.skip != 'true' }}
         env:
           BUILD_ID: ${{ steps.resolve.outputs.build_id }}
           SHA: ${{ steps.resolve.outputs.sha }}
@@ -383,7 +399,7 @@ jobs:
           cat release-body.md
 
       - name: Upload
-        if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.resolve.outputs.skip != 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: image

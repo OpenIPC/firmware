@@ -125,6 +125,26 @@ jobs:
           NOTES_PREV=$(gh release view nightly --json body -q .body 2>/dev/null || true)
           PREV=$(printf '%s\n' "$NOTES_PREV" | sed -n 's/^sha=//p' | head -1)
           PREV_WEBUI=$(printf '%s\n' "$NOTES_PREV" | sed -n 's/^webui=//p' | head -1)
+          PREV_BUILT=$(printf '%s\n' "$NOTES_PREV" | sed -n 's/^built_at=//p' | head -1)
+
+          # Weekly, not nightly. The release trigger still dispatches every
+          # night, and majestic and builder still run every night, but this
+          # stage publishes images at most once a week: a dispatched nightly
+          # builds only when the last published one is 6.5 days old or older
+          # (the half day absorbs the trigger's start time drifting from night
+          # to night, so the weekly slot does not slip a day each week). A hand
+          # dispatch still always builds. A missing or unparsable built_at
+          # falls through to building, as with the WebUI digest above.
+          AGE_OK=true
+          if [ "${{ inputs.nightly }}" = "true" ] && [ -n "$PREV_BUILT" ]; then
+            PREV_EPOCH=$(date -u -d "$PREV_BUILT" +%s 2>/dev/null || true)
+            if [ -n "$PREV_EPOCH" ]; then
+              AGE=$(( $(date -u +%s) - PREV_EPOCH ))
+              # A built_at in the future (clock skew) gives a negative age;
+              # build rather than skip until the clock catches up.
+              [ "$AGE" -ge 0 ] && [ "$AGE" -lt 561600 ] && AGE_OK=false
+            fi
+          fi
 
           # majestic-webui ships as a rolling `dist` release asset, so a WebUI fix
           # changes what the nightly would contain without ever moving this repo's
@@ -152,7 +172,10 @@ jobs:
           # which would have rebuilt the whole ~2000-runner-minute matrix every
           # night regardless of whether anything had changed, and gone green
           # doing it. A hand dispatch still leaves this false and still builds.
-          if [ "${{ inputs.nightly }}" = "true" ] && [ "$PREV" = "$HEAD" ] \
+          if [ "$AGE_OK" = false ]; then
+            echo "Skip: the last published build ($PREV_BUILT) is under 6.5 days old; the next weekly build runs once it is 6.5 days old. (nightly=${{ inputs.nightly }})"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ inputs.nightly }}" = "true" ] && [ "$PREV" = "$HEAD" ] \
              && [ -n "$WEBUI" ] && [ "$PREV_WEBUI" = "$WEBUI" ]; then
             echo "Skip: HEAD ($HEAD) already published as the latest nightly, majestic-webui dist unchanged ($WEBUI). (nightly=${{ inputs.nightly }})"
             echo "should_build=false" >> "$GITHUB_OUTPUT"
