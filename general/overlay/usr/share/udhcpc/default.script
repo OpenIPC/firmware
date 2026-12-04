@@ -212,12 +212,10 @@ case "$1" in
 		resolv_update add
 
 		# NTP servers from the lease (option 42, which udhcpc requests by
-		# default) for ntp-peers. A running daemon picked its peers at
-		# start, so a changed list restarts it - in the background, this
-		# script must not wait on ntpd.
-		if ntp-peers dhcp && pidof ntpd >/dev/null; then
-			/etc/init.d/S49ntpd restart >/dev/null 2>&1 &
-		fi
+		# default) for ntp-peers; a changed list restarts a running daemon
+		# below, after the one-shot step.
+		ntp_changed=
+		ntp-peers dhcp && ntp_changed=1
 
 		# Step the clock now that there is a route, but never let NTP
 		# hold the boot open. This script runs inside udhcpc, which runs
@@ -257,6 +255,18 @@ case "$1" in
 		# timeout` fallback sysupgrade's mount_rootfs needs is not needed
 		# here.
 		timeout -k 2 10 ntpd -q -N -n $(ntp-peers)
+
+		# A running daemon picked its peers at start, so a changed list
+		# restarts it - in the background, this script must not wait on
+		# ntpd. Only after the one-shot: S49ntpd finds its daemon by the
+		# name ntpd (start-stop-daemon -x), which the one-shot has too. A
+		# restart begun beside it could stop the old daemon before the
+		# one-shot existed and then, starting, take the one-shot for the
+		# daemon ("already running") - leaving no daemon once the one-shot
+		# exits. Seen on a Tenda CP3 V2.2 when option 42 changed.
+		if [ -n "$ntp_changed" ] && pidof ntpd >/dev/null; then
+			/etc/init.d/S49ntpd restart >/dev/null 2>&1 &
+		fi
 		;;
 esac
 

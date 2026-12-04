@@ -318,6 +318,18 @@ jobs:
           awk -f general/scripts/strip-shell-comments.awk \
             general/overlay/usr/sbin/ntp-peers > /tmp/ntp-peers.stripped
           SRC=/tmp/ntp-peers.stripped sh .github/scripts/test_ntp_peers.sh
+      # The hook's NTP lines against S49ntpd: busybox start-stop-daemon, as on
+      # the camera, finds the daemon by name.
+      - name: Install busybox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox-static
+      - run: sh .github/scripts/test_ntpd_restart.sh
+      - name: Re-run against the stripped hook that actually ships
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/usr/share/udhcpc/default.script > /tmp/default.script.stripped
+          HOOK=/tmp/default.script.stripped sh .github/scripts/test_ntpd_restart.sh
 
   shell-tests-gate:
     name: Shell Tests Gate
