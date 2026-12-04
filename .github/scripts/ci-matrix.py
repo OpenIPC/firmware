@@ -257,6 +257,9 @@ NO_BUILD_SCRIPTS = {
     "test_strip_shell_comments.sh", "test_sysupgrade.sh", "test_crashlog.sh", "test_failsafe_log.sh", "test_majestic_supervise.sh",
     "test_vigil_supervise.sh",
     "test_init_overlay.sh",
+    # NTP from DHCP option 42: ntp-peers and the hook's restart of ntpd,
+    # off-device in shell-tests.yml.
+    "test_ntp_peers.sh", "test_ntpd_restart.sh",
     # build-one.yml's request parser and its test: dispatch and shell-tests
     # only, never part of a board build.
     "build_request.sh", "test_build_request.sh",
