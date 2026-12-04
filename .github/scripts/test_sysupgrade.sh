@@ -4086,6 +4086,50 @@ else
     bad "setenv refused, rc=$RC out='$OUT'"
 fi
 
+# A "firmware" partition that does not start where the image goes is not one
+# the new kernel could divide: refused, not taken for a split map.
+xm_env 'console=ttyAMA0,115200 mtdparts=hi_sfc:256k(boot),256k(env),2048k(kernel),5120k(rootfs),-(rootfs_data),7168k@0x280000(firmware)'
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+    ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "a firmware partition away from the image's start is refused, nothing written"
+else
+    bad "misplaced firmware alias, rc=$RC out='$OUT'"
+fi
+
+# An env that cannot be read: the command line U-Boot passed decides. The
+# vendor's fixed slots there are refused; none at all is fine.
+xm_env; rm -f "$SB/tmp/env.bootargs"
+set_cmdline "$XM_ARGS"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "no readable env and a fixed-slot command line: refused, nothing written"
+else
+    bad "unreadable env, fixed cmdline, rc=$RC out='$OUT'"
+fi
+xm_env; rm -f "$SB/tmp/env.bootargs"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x80000 0x80000 8)" = "$FW_HEAD" ]; then
+    ok "no readable env and no mtdparts on the command line: the upgrade goes ahead"
+else
+    bad "unreadable env, plain cmdline, rc=$RC out='$OUT'"
+fi
+
+# The env cannot be put back: said, with the bootargs to set by hand.
+xm_env
+chmod a-w "$SB/dev/mtdblock1"
+STUB_SETENV_LIE=1 run -z --archive="$SB/tmp/fw.tgz"
+chmod u+w "$SB/dev/mtdblock1"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "could NOT be put back" &&
+    printf '%s' "$OUT" | grep -qF "bootargs=$XM_ARGS" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "an env that cannot be restored is reported, with the old bootargs to set"
+else
+    bad "env restore failure, rc=$RC out='$OUT'"
+fi
+
 # A 3.x kernel gives no partition offsets in sysfs (they came in 4.1): the
 # 3.18 of the Hi3516CV300 and Hi3519V101 families and Hi3536CV100, the 3.0
 # and 3.4 of the oldest SoCs. The offsets then follow from the partition
@@ -4208,16 +4252,20 @@ else
     bad "derived offsets over unrecognised partitions must refuse, rc=$RC out='$OUT'"
 fi
 
-# The same under an older bootloader, which spells out the fixed slots: any
-# U-Boot that loads the kernel from 0x50000 boots the split layout, since the
-# kernel finds its own partitions, so nothing about the bootloader is asked.
+# The same under an older bootloader, which spells out the fixed slots: it is
+# installed, and its saved mtdparts become the split layout's, since a kernel
+# that takes mtdparts from the command line would otherwise mount the old
+# rootfs slot (#2385).
 split_env fixed
-set_cmdline 'mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) mmz_allocator=gk'
+OLD_ARGS='mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) mmz_allocator=gk'
+set_cmdline "$OLD_ARGS"
+printf '%s\n' "$OLD_ARGS" > "$SB/tmp/env.bootargs"
 run -z --archive="$SB/tmp/fw.tgz"
-if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted; then
-    ok "split image under an older bootloader's fixed-slot command line: installed"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
+    grep -q 'mtdparts=sfc:256k(boot),64k(env),-(firmware) mmz_allocator=gk' "$SB/tmp/env.bootargs"; then
+    ok "split image under an older bootloader's fixed-slot command line: installed, mtdparts rewritten"
 else
-    bad "split image under an older bootloader must install, rc=$RC out='$OUT'"
+    bad "split image under an older bootloader must install, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
 fi
 
 # An image that leaves no block for the settings is refused before the write.
