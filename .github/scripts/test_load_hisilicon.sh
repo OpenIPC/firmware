@@ -346,6 +346,8 @@ echo
 echo "=== Part 8: hi3521a analog decoder reset ==="
 a21=general/package/hisilicon-osdrv-hi3521a/files/script/load_hisilicon
 fn8() { sed -n "/^$1() {/,/^}/p" "$a21"; }
+eval "$(fn8 i2c0_answers)"
+eval "$(fn8 ad_bus)"
 eval "$(fn8 ad_answers)"
 eval "$(fn8 release_line)"
 eval "$(fn8 release_ad)"
@@ -377,7 +379,8 @@ rst() {   # $1: where the chip's reset is: none (answers) | 9_3 | 12_3 | absent;
         *) return 1 ;;
         esac
     }
-    fw_printenv() { [ -n "$s_env" ] && echo "$s_env"; }
+    fw_printenv() { case $1 in -n) [ "$2" = ad_reset ] && [ -n "$s_env" ] && echo "$s_env" ;; esac; }
+    gpio_answers() { return 1; }	# Part 9 drives the GPIO bus
     usleep() { :; }
     release_ad >/dev/null
     read -r s_mux s_d9 s_l9 s_d12 s_l12 < "$probe_log"
@@ -389,6 +392,84 @@ T "mux=2 9_3=0/0 12_3=1/1" "$(rst 12_3 '')" "reset on GPIO12_3 (AHB7008T) -> GPI
 T "mux=2 9_3=0/0 12_3=0/0" "$(rst absent '')" "no decoder (an NVR) -> both lines put back as they were"
 T "mux=2 9_3=0/0 12_3=0/0" "$(rst 9_3 none)" "ad_reset=none -> no pad touched"
 T "mux=2 9_3=0/0 12_3=0/0" "$(rst 9_3 12_3)" "ad_reset=12_3 -> only that line tried, put back when nothing answers"
+
+# ----- Part 9: hi3521a decoder on bit-banged GPIOs -----
+# Xiongmai's AHB7004T-MH-V2 has its decoder's clock on GPIO12_6 and data on
+# GPIO12_7, the I2C0 pads crossed, so only a bit-banging driver reaches it.
+# gpio_answers is checked against a small I2C chip modelled on the bank's
+# PL061 registers (direction 0x400, masked data at mask << 2): it decodes a
+# START, eight address bits and the ACK from the writes and pulls SDA low
+# for its own address. ad_bus then picks the bus; ad_attach loads gpioi2c
+# with those pins and gives the pads to the GPIOs.
+echo
+echo "=== Part 9: hi3521a decoder on bit-banged GPIOs ==="
+eval "$(fn8 gpio_answers)"
+eval "$(fn8 ad_attach)"
+grep -q '^	ad_attach$' "$a21" && ok "insert_ko attaches the decoder's bus" || bad "insert_ko attaches the decoder's bus"
+bb() {   # $1: chip address (8-bit) or none; $2: its SCL bit; $3: its SDA bit; $4: ad_i2c
+    c_addr=$1; c_scl=$2; c_sda=$3; s_env=$4
+    # dir lvl mux_e0 mux_e4 scl sda bits nbits ack state(0 idle,1 addr,2 ackphase)
+    printf '%s\n' "0x10 0x1c 1 1 1 1 0 0 0 0" > "$probe_log"
+    devmem() {
+        read -r g_dir g_lvl m0 m1 p_scl p_sda bits nb s_k st < "$probe_log"
+        s_a=$(($1))
+        s_b=$((0x12210000))
+        if [ $# -eq 2 ]; then
+            case $s_a in
+            $((0x120F00E0))) echo "$m0" ;; $((0x120F00E4))) echo "$m1" ;;
+            $((s_b + 0x400))) echo "$g_dir" ;;
+            $((s_b + 0x3fc))) echo "$g_lvl" ;;
+            *)  s_m=$(( (s_a - s_b) >> 2 ))
+                # an input reads the line: high (pull-up) unless the chip
+                # pulls it; an output reads what is driven
+                s_v=$(( ((g_lvl & g_dir) | ~g_dir) & s_m ))
+                # the chip drives SDA low in the ACK clock when it was addressed
+                { [ "$st" = 2 ] || [ "$st" = 3 ]; } && [ "$s_k" = 1 ] && s_v=$((s_v & ~(1 << c_sda)))
+                echo "$s_v" ;;
+            esac
+            return
+        fi
+        case $s_a in
+        $((0x120F00E0))) m0=$(($3)) ;; $((0x120F00E4))) m1=$(($3)) ;;
+        $((s_b + 0x400))) g_dir=$(($3)) ;;
+        *)  s_m=$(( (s_a - s_b) >> 2 )); g_lvl=$(( (g_lvl & ~s_m) | ($3 & s_m) )) ;;
+        esac
+        if [ "$c_addr" != none ] && [ "$m0" = 0 ] && [ "$m1" = 0 ]; then
+            n_scl=$(( (g_lvl >> c_scl) & 1 )); n_sda=$(( (g_lvl >> c_sda) & 1 ))
+            if [ "$p_scl" = 1 ] && [ "$n_scl" = 1 ] && [ "$p_sda" = 1 ] && [ "$n_sda" = 0 ]; then
+                st=1; bits=0; nb=0; s_k=0	# START
+            elif [ "$p_scl" = 0 ] && [ "$n_scl" = 1 ]; then
+                if [ "$st" = 1 ]; then
+                    bits=$(( (bits << 1) | n_sda )); nb=$((nb + 1))
+                    if [ "$nb" = 8 ]; then st=2; [ $((bits)) = $((c_addr)) ] && s_k=1; fi
+                elif [ "$st" = 2 ]; then st=3; fi
+            elif [ "$p_scl" = 1 ] && [ "$n_scl" = 0 ] && [ "$st" = 3 ]; then
+                st=0; s_k=0
+            fi
+            p_scl=$n_scl; p_sda=$n_sda
+        fi
+        printf '%s\n' "$g_dir $g_lvl $m0 $m1 $p_scl $p_sda $bits $nb $s_k $st" > "$probe_log"
+    }
+    i2ctransfer() { return 1; }
+    fw_printenv() { case $1 in -n) [ "$2" = ad_i2c ] && [ -n "$s_env" ] && echo "$s_env" ;; esac; }
+    loaded=""
+    load() { loaded="$*"; }
+    ad_attach >/dev/null
+    read -r g_dir g_lvl m0 m1 _ < "$probe_log"
+    echo "load=[$loaded] pads=$m0/$m1 dir=$(printf 0x%x $g_dir) lvl=$(printf 0x%x $g_lvl)"
+}
+T "load=[open_gpioi2c gpio_bank=12 scl=6 sda=7] pads=0/0 dir=0x10 lvl=0x1c" "$(bb 0x60 6 7 '')" \
+   "NVP6114A on GPIO12_6 SCL / GPIO12_7 SDA (AHB7004T) -> gpioi2c with those pins, pads to GPIO"
+T "load=[open_gpioi2c gpio_bank=12 scl=6 sda=7] pads=0/0 dir=0x10 lvl=0x1c" "$(bb 0x62 6 7 '')" \
+   "a decoder at 0x62 there -> found the same way"
+T "load=[] pads=1/1 dir=0x10 lvl=0x1c" "$(bb none 6 7 '')" \
+   "no decoder anywhere (an NVR) -> nothing loaded, pads and GPIO12 as they were"
+T "load=[] pads=1/1 dir=0x10 lvl=0x1c" "$(bb 0x60 7 6 '')" \
+   "a decoder on the pads the SoC's way round -> left to the I2C0 controller"
+T "load=[open_gpioi2c gpio_bank=12 scl=7 sda=6] pads=0/0 dir=0x10 lvl=0x1c" "$(bb 0x60 7 6 gpio:12:7:6)" \
+   "ad_i2c=gpio:12:7:6 -> that bus, found there"
+T "load=[] pads=1/1 dir=0x10 lvl=0x1c" "$(bb 0x60 6 7 i2c0)" \
+   "ad_i2c=i2c0 -> the GPIO bus not tried"
 
 echo
 if [ "$fail" -eq 0 ]; then
