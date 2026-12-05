@@ -253,6 +253,8 @@ NO_BUILD_SCRIPTS = {
     "test_ca_bundle_lite.sh", "test_network_failover.sh",
     "lint-workflow-shell.py", "push_build.py", "soc_aliases.py",
     "test_automount.sh", "test_check_mac.sh", "test_excludes_report.sh",
+    # wlan-recover against fake sysfs, off-device in shell-tests.yml.
+    "test_wlan_recover.sh",
     "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_novatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_hisilicon_layout.sh", "test_push_build.py", "test_shell_parse.sh",
     "test_strip_shell_comments.sh", "test_sysupgrade.sh", "test_crashlog.sh", "test_failsafe_log.sh", "test_majestic_supervise.sh",
     "test_vigil_supervise.sh",
