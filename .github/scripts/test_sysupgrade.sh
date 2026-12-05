@@ -259,7 +259,9 @@ done
 out=""; prev=""; ranged=0; head=0; w=0; url=""
 for a in "$@"; do
     [ "$prev" = "-o" ] && out=$a
-    [ "$a" = "-r" ] && ranged=1
+    # -r 0-0 is probe_url asking for one byte: answered like any other
+    # request (STUB_CURL_RC); the other ranges are the gzip trailer probe.
+    [ "$prev" = "-r" ] && [ "$a" != "0-0" ] && ranged=1
     [ "$a" = "-sIL" ] && head=1
     [ "$a" = "-w" ] && w=1
     case "$a" in http*://*) url=$a ;; esac
@@ -2423,10 +2425,16 @@ rm -f "$SB/tmp/sysupgrade"
 # whole firmware written under the processes paging from it (hi3518ev200 twin,
 # 2026-11-25). The pivot_root stub records the attempt, which is only made once
 # the script has been staged.
+#
+# An online run, as only those self-update: the re-fetch hands back nothing (the
+# stub writes no .part), and the images come from the download stub.
 reset_env
-STUB_CURL_RC=7           # the re-fetch fails
+make_archive "$K" "$R"
+mkdir -p "$SB/keep" && mv "$SB/tmp/fw.tgz" "$SB/keep/dl.tgz"
 cp "$SB/sysupgrade" "$SB/tmp/sysupgrade"
-SCRIPT="$SB/tmp/sysupgrade" run --kernel="$K" --rootfs="$R"
+STUB_DL_FILE="$SB/keep/dl.tgz"
+SCRIPT="$SB/tmp/sysupgrade" run -k -r
+rm -rf "$SB/keep"
 if printf '%s\n' "$OUT" | grep -q 'Version checking failed' &&
    [ -e "$SB/tmp/sysupgrade" ] && grep -q "pivot_root" "$SB/tmp/flash.log"; then
     ok "a run started as /tmp/sysupgrade keeps itself through a failed re-fetch and still pivots"
@@ -4047,12 +4055,25 @@ else
     bad "vendor -> split, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
 fi
 
+# A firmware alias long enough, but beside a rootfs_data of its own: the kernel
+# divides the alias and gives its slack a rootfs_data too, two of that name,
+# and /init mounts neither. Rewritten like slots without an alias.
 xm_env 'console=ttyAMA0,115200 mtdparts=hi_sfc:256k(boot),256k(env),2048k(kernel),5120k(rootfs),-(rootfs_data),7168k@0x80000(firmware)'
 run -z --archive="$SB/tmp/fw.tgz"
-if [ "$RC" -eq 0 ] && ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log"; then
-    ok "a fixed-slot command line that already names firmware is left alone"
+if [ "$RC" -eq 0 ] &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = 'console=ttyAMA0,115200 mtdparts=hi_sfc:256k(boot),256k(env),-(firmware)' ]; then
+    ok "a firmware alias beside a rootfs_data of its own: rewritten to one firmware partition"
 else
-    bad "firmware alias present, rc=$RC log='$(cat "$SB/tmp/flash.log")'"
+    bad "firmware alias beside rootfs_data, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+
+# An alias with nothing beside it is the split layout already: left alone.
+xm_env 'console=ttyAMA0,115200 mtdparts=hi_sfc:256k(boot),256k(env),-(firmware)'
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log"; then
+    ok "a command line with one firmware partition is left alone"
+else
+    bad "firmware partition alone, rc=$RC log='$(cat "$SB/tmp/flash.log")'"
 fi
 
 xm_env 'mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs init=/init'
@@ -4061,6 +4082,51 @@ if [ "$RC" -eq 0 ] && ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log"; then
     ok "bootargs with no mtdparts (the device tree's partitions) are left alone"
 else
     bad "no mtdparts, rc=$RC log='$(cat "$SB/tmp/flash.log")'"
+fi
+
+# Saved bootargs with no mtdparts while the command line has fixed slots: a
+# U-Boot that composes the command line in bootcmd, which this cannot rewrite.
+# The new kernel would get the fixed slots: refused, nothing written.
+xm_env 'mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs init=/init'
+set_cmdline "$XM_ARGS"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one (mtdparts=hi_sfc:" &&
+    ! grep -q "fw_setenv" "$SB/tmp/flash.log" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "fixed slots only on the command line, not in the saved bootargs: refused, nothing written"
+else
+    bad "command-line-only fixed slots, rc=$RC out='$OUT'"
+fi
+
+# A partition the booted mtdparts marks read-only refuses the write before a
+# byte lands; found before the env is given the split layout.
+xm_env
+printf '0x800\n' > "$SB/sys/class/mtd/mtd2/flags"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "read-only to this kernel" &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = "$XM_ARGS" ] &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "a read-only kernel partition: refused before the env changes, nothing written"
+else
+    bad "read-only partition, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+rm -f "$SB/sys/class/mtd/mtd2/flags"
+
+# The env changed, then the write refused before its first block: nothing
+# reached the flash, so the env goes back for the old firmware instead of
+# leaving it to boot on the split mtdparts.
+xm_env
+before=$(md5sum < "$SB/dev/mtdblock1")
+chmod a-w "$SB/dev/mtdblock2"
+run -z --archive="$SB/tmp/fw.tgz"
+chmod u+w "$SB/dev/mtdblock2"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "nothing reached the chip" &&
+    printf '%s' "$OUT" | grep -q "back as they were" &&
+    [ "$(md5sum < "$SB/dev/mtdblock1")" = "$before" ] &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "a write refused before its first block: the env goes back for the old firmware"
+else
+    bad "write refused before the first block, rc=$RC out='$OUT'"
 fi
 
 # The kernel slot not where firmware.bin goes: refused before anything changes.
@@ -4270,8 +4336,10 @@ else
 fi
 
 # OpenIPC's own U-Boot passes mtdparts=${mtdparts}, a variable its flash scan
-# sets at every boot. The reference is followed: a saved layout with the
-# firmware alias over the slots (what that U-Boot saves) is left alone.
+# sets at every boot. The reference is followed: the saved layout, the firmware
+# alias over the slots beside a rootfs_data, is rewritten in the variable (the
+# scan replaces it at the next boot anyway; a U-Boot without the scan boots
+# the split layout from it).
 OIPC_ARGS='mem=${osmem} rmem=${rmem} console=ttyS1,115200 panic=20 root=/dev/mtdblock3 rootfstype=squashfs init=/init mtdparts=${mtdparts} ${extras}'
 split_env fixed
 printf '%s\n' "$OIPC_ARGS" > "$SB/tmp/env.bootargs"
@@ -4279,8 +4347,8 @@ printf '%s\n' 'jz_sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),7168k@0x50
 run -z --archive="$SB/tmp/fw.tgz"
 if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
     ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log" &&
-    ! grep -q "fw_setenv mtdparts" "$SB/tmp/flash.log"; then
-    ok "OpenIPC U-Boot's mtdparts=\${mtdparts} with a firmware alias: installed, env left alone"
+    [ "$(cat "$SB/tmp/env.mtdparts")" = 'jz_sfc:256k(boot),64k(env),-(firmware)' ]; then
+    ok "OpenIPC U-Boot's mtdparts=\${mtdparts} with a firmware alias: installed, the variable rewritten"
 else
     bad "mtdparts=\${mtdparts} with a firmware alias, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
@@ -4348,6 +4416,33 @@ else
     bad "mtdparts=\${mtdparts} unset, rc=$RC out='$OUT'"
 fi
 rm -f "$SB/tmp/env.mtdparts"
+
+# --force_ver skips the version check, not the checksum: an image changed
+# after its md5sum was made is refused, nothing written.
+split_env split
+(cd "$SB/stage" && printf X | dd of=firmware.bin.gk7205v200 bs=1 seek=100 conv=notrunc 2>/dev/null &&
+    tar cf - . | gzip > "$SB/tmp/fw.tgz")
+run -z --force_ver --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "Wrong checksum" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "--force_ver keeps the checksum: a changed image is refused, nothing written"
+else
+    bad "--force_ver and a bad checksum, rc=$RC out='$OUT'"
+fi
+
+# A gzip CRC error is the archive's own word that its contents are not what
+# went in; tar's success behind it does not count. Refused, nothing written.
+split_env split
+sz=$(stat -c %s "$SB/tmp/fw.tgz")
+b=$(xxd -p -s $((sz - 8)) -l 1 "$SB/tmp/fw.tgz")
+printf "\\$(printf %03o $((0x$b ^ 0xff)))" | dd of="$SB/tmp/fw.tgz" bs=1 seek=$((sz - 8)) conv=notrunc 2>/dev/null
+run -z --force_md5 --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "Cannot extract" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "an archive whose gzip CRC does not match is refused, nothing written"
+else
+    bad "gzip CRC error, rc=$RC out='$OUT'"
+fi
 
 # An image that leaves no block for the settings is refused before the write.
 SPLIT_SQ_USED=$((93 * 65536)) split_env split
