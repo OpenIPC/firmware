@@ -117,17 +117,21 @@ trap 'rm -f "$MANIFEST_CACHE"' EXIT
 # before the lock, even -- would find the first run's list and delete that
 # run's images. Empty until this run has unpacked something.
 unpacked_list=
-# Where the image is unpacked: /tmp, or the idle media zone (stage_in_mmz).
+# Where the image is unpacked: /tmp, a spare flash partition (stage_on_mtd), or
+# the idle media zone (stage_in_mmz).
 # The second phase is a fresh shell -- PID 1 after a hand-off, or the re-exec in
 # the RAM root without one -- that knows only what was exported, so the first
-# passes the zone on. Taken only where that path really is the stage's jffs2
-# mount, so a stray variable in the environment cannot point a run elsewhere.
+# passes the stage on. Taken only where it is /tmp/stage and that is the
+# stage's jffs2 or UBIFS mount, so a stray variable in the environment cannot
+# point a run elsewhere: the overlay of a NAND camera is UBIFS as well.
 stage_dir=/tmp
-[ -n "$handoff_stage_dir" ] &&
-	grep -q " $handoff_stage_dir jffs2 " /proc/mounts 2>/dev/null &&
-	stage_dir=$handoff_stage_dir
+[ "$handoff_stage_dir" = /tmp/stage ] &&
+	grep -qE " /tmp/stage (jffs2|ubifs) " /proc/mounts 2>/dev/null &&
+	stage_dir=/tmp/stage
 mmz_stage_mounted=
 mmz_phram_ours=
+mtd_stage_ubi=
+mtd_stage_mounted=
 unset _osr _plat _manifest_repo
 # Every online fetch verifies the server's certificate against the bundle the
 # image ships at /etc/ssl/certs/ca-certificates.crt (libcurl's built-in default
@@ -171,7 +175,7 @@ die() {
 		discard_unpacked
 		# Before majestic is back: its media buffers come from the zone the
 		# stage maps, and the zone's allocator does not know the stage is there.
-		release_mmz_stage
+		release_stage
 		restore_resources
 		# Only ever remove a lock this process owns. die() is reachable before
 		# create_lock has run (get_system_info, called from print_sysinfo, can
@@ -221,7 +225,7 @@ rootfs_image() {
 
 kernel_image() {
 	[ -n "$kernel_file" ] && { echo "$kernel_file"; return 0; }
-	[ "$ubi_layout" = "ubifs" ] && { echo "/tmp/fitImage.$image_soc"; return 0; }
+	[ "$ubi_layout" = "ubifs" ] && { echo "$stage_dir/fitImage.$image_soc"; return 0; }
 	echo "$stage_dir/uImage.$image_soc"
 }
 
@@ -983,8 +987,9 @@ mtd_geometry() {
 		size=$(cat "$d/size" 2>&3) && name=$(cat "$d/name" 2>&3) || continue
 		# Not the flash: the media zone mapped by stage_in_mmz is an MTD too,
 		# with no offset, and laid out after rootfs_data it made the chip 24 MB
-		# longer and every image "not a split-layout firmware.bin".
-		[ "$(cat "$d/type" 2>&3)" = ram ] && continue
+		# longer and every image "not a split-layout firmware.bin". A kernel
+		# with gluebi adds one for every UBI volume, the flash stage's included.
+		case "$(cat "$d/type" 2>&3)" in ram | ubi) continue ;; esac
 		if [ -r "$d/offset" ]; then
 			off=$(cat "$d/offset")
 			# Recursive DT subpartitions report mtd->part.offset relative to their
@@ -1708,13 +1713,14 @@ check_unpack_room() {
 	# RAM that tmpfs is made of. They are different numbers -- see
 	# check_unpack_ram -- and either can be the one that binds.
 	check_unpack_ram "$((need / 1024))" "$a"
-	# Staged in the media zone, the unpack does not touch /tmp: what has to fit
-	# is the stage, and only the archive stays behind in the tmpfs.
+	# Staged in the media zone or on a spare partition, the unpack does not
+	# touch /tmp: what has to fit is the stage, and only the archive stays
+	# behind in the tmpfs.
 	if [ "$stage_dir" != /tmp ]; then
 		free=$(df -k "$stage_dir" 2>&3 | awk 'END { print $(NF - 2) }')
 		[ -n "$free" ] && [ "$free" -gt 0 ] 2>&3 || return 0
 		[ "$((need / 1024))" -lt "$free" ] && return 0
-		die "No room to unpack $a in the media zone: needs $((need / 1024)) KB, $free KB free. Nothing was written."
+		die "No room to unpack $a in $stage_dir: needs $((need / 1024)) KB, $free KB free. Nothing was written."
 	fi
 	# Anchored on the Use% column rather than a field number, so a long device
 	# name that wraps the row does not shift the answer.
@@ -1820,6 +1826,11 @@ majestic_short_for_archive() {
 	case "$archive" in /tmp/*) ;; *) return 1 ;; esac
 	pidof majestic >/dev/null 2>&1 || return 1
 	need=$(archive_unpack_kb "$archive") || return 1
+	# A spare partition is settled here, on what its mounted volume holds, so
+	# this and the unpack agree on where the image goes. Kept running for a
+	# stage that is then refused, majestic would meet the unpack in RAM: the
+	# OOM this function exists for.
+	stage_on_mtd "$need" && return 1
 	usable_ram || return 1
 	need=$((need + UNPACK_RESERVE_KB))
 	[ "$need" -lt "$ram_kb" ] && return 1
@@ -1982,6 +1993,299 @@ release_mmz_stage() {
 	return 0
 }
 
+# Unpack onto a spare raw flash partition, for a board that names one.
+#
+# On a camera whose kernel is given a few tens of MB, an image in /tmp takes the
+# RAM majestic and the drivers live in: a 16 MB UBIFS rootfs did not fit beside
+# them, and an archive of it did not fit at all. A partition nothing else uses
+# can hold the image. It is erased, given one UBI volume and mounted under
+# /tmp, so the pivot to the RAM root carries it along as it does the media
+# zone, and the flash phase reads the image from there.
+#
+# The board names the partition with STAGE_MTD=<name> in $SYSUPGRADE_CONF. Only
+# that line is read, so the file cannot change anything else in this script.
+SYSUPGRADE_CONF=${SYSUPGRADE_CONF:-/etc/default/sysupgrade}
+
+# Set once stage_on_mtd has run, so the partition is erased and measured once
+# a run, whichever caller asks first.
+mtd_stage_tried=
+
+# Whether the partition the board names may take $1 KB (unknown when empty).
+# Leaves its name in $mtd_stage_name and its mtdN in $mtd_stage_mtd. When it
+# cannot, the reason is left in $mtd_stage_why, which stays empty where no
+# board asked for a stage.
+mtd_stage_usable() {
+	local need=${1:-0} dev n flags size peb io cap bad w ubi= odd=0 first= vols i=0
+	mtd_stage_why= mtd_stage_mtd=
+	mtd_stage_name=$(sed -n 's/^STAGE_MTD=//p' "$SYSUPGRADE_CONF" 2>&3 | tail -1 | tr -d "\"' ")
+	[ -n "$mtd_stage_name" ] || return 1
+	# The partitions OpenIPC boots and runs from, by the names its layouts
+	# give them. A setting that names one is a mistake, and acting on it
+	# would erase the camera.
+	case "$mtd_stage_name" in
+		boot* | u-boot* | uboot* | env | kernel | rootfs* | firmware | ubi)
+			mtd_stage_why="it holds part of the firmware"
+			return 1 ;;
+	esac
+	# The name is compared whole and as written: read as a pattern, a value
+	# such as .* would select whichever partition came first, and erase it.
+	dev=$(awk -v n="\"$mtd_stage_name\"" \
+		'substr($0, index($0, "\"")) == n { sub(":.*", "", $1); print $1; exit }' \
+		/proc/mtd 2>&3 | grep -m1 '^mtd[0-9]*$')
+	if [ -z "$dev" ]; then
+		mtd_stage_why="there is no such partition"
+		return 1
+	fi
+	n=${dev#mtd}
+	# The first bytes cannot tell a file system from free flash everywhere: a
+	# JFFS2 on NAND keeps its cleanmarkers in the OOB, so an empty one reads
+	# as erased. Mounted, it is in use whatever it starts with.
+	if awk -v b="/dev/mtdblock$n" -v c="/dev/$dev" -v d="$dev" -v m="mtd:$mtd_stage_name" \
+		'$1 == b || $1 == c || $1 == d || $1 == m { f = 1 } END { exit !f }' /proc/mounts 2>&3; then
+		mtd_stage_why="it is mounted"
+		return 1
+	fi
+	# MTD_WRITEABLE is clear on a partition the kernel was told is read-only.
+	flags=$(cat "$MTD_SYS/$dev/flags" 2>&3)
+	if [ -n "$flags" ] && [ $((flags & 0x400)) -eq 0 ] 2>&3; then
+		mtd_stage_why="it is read-only"
+		return 1
+	fi
+	# The most UBI can give a volume there: each eraseblock loses two headers
+	# of a write unit each (128 bytes in all on NOR), and four go to the volume
+	# table, wear-levelling and atomic LEB changes. The bad-block reserve on
+	# NAND depends on the whole chip, and UBIFS keeps some space for itself;
+	# stage_on_mtd measures the mounted volume and decides on that.
+	size=$(partition_size "/dev/$dev")
+	peb=$(awk -v d="$dev:" '$1 == d { print $3; exit }' /proc/mtd 2>&3)
+	case "$peb" in "" | *[!0-9a-f]*) peb=0 ;; *) peb=$((0x$peb)) ;; esac
+	io=$(cat "$MTD_SYS/$dev/writesize" 2>&3)
+	[ -n "$io" ] && [ "$io" -gt 128 ] 2>&3 || io=128
+	if [ -n "$size" ] && [ "$peb" -gt "$io" ] && [ "$need" -gt 0 ] 2>&3; then
+		cap=$(((size / peb - 4) * (peb - io) / 1024))
+		[ "$cap" -gt 0 ] || cap=0
+		if [ "$cap" -le "$need" ]; then
+			mtd_stage_why="UBI leaves at most $cap KB of it for a volume and the image needs $need KB"
+			return 1
+		fi
+	fi
+	# A boot loader may look in a spare partition for an update of its own and
+	# apply whatever it finds there on the next boot, so erasing one would drop
+	# a pending update. Only a blank partition, or one an earlier run left a UBI
+	# stage on, is taken. The first word of every eraseblock is read: a vendor
+	# file system can start with an erased block, and UBI puts an erase-counter
+	# header in each block it has used.
+	#
+	# A factory-bad block reads as whatever the chip returns, and busybox has no
+	# way to ask which blocks are bad. The kernel counts them in sysfs, so that
+	# many blocks that are neither erased nor UBI are let through, and the UBI
+	# headers are read from the first block that has one.
+	bad=$(cat "$MTD_SYS/$dev/bad_blocks" 2>&3)
+	case "$bad" in "" | *[!0-9]*) bad=0 ;; esac
+	[ "$peb" -gt 0 ] && [ -n "$size" ] || size=1 peb=1
+	while [ $((i * peb)) -lt "$size" ]; do
+		w=$(dd if="$MTDCHR$n" bs=4 skip=$((i * peb / 4)) count=1 2>&3 | xxd -p)
+		case "$w" in
+			ffffffff) ;;
+			55424923) [ -n "$ubi" ] || ubi=$i ;;
+			*)
+				odd=$((odd + 1))
+				[ -n "$first" ] || first="eraseblock $i starts with 0x$w"
+				[ -n "$w" ] || first="eraseblock $i cannot be read" ;;
+		esac
+		i=$((i + 1))
+	done
+	if [ "$odd" -gt "$bad" ]; then
+		mtd_stage_why="it holds data that is not an earlier stage ($first)"
+		return 1
+	fi
+	# Only a UBI image holding the single volume a stage makes, or none at all,
+	# is a stage. An attach on erased flash writes the volume table at once, so
+	# a run stopped before ubimkvol leaves an image with no volumes. One
+	# attached already is left to stage_on_mtd, which refuses it.
+	if [ -n "$ubi" ] && ! mtd_stage_ubi_of "$n" >&3; then
+		vols=$(mtd_ubi_volumes "$n" "$ubi") || vols=" none found"
+		case "$vols" in
+			"" | sysupgrade) ;;
+			*)
+				mtd_stage_why="it holds a UBI image that is not an earlier stage"
+				return 1 ;;
+		esac
+	fi
+	mtd_stage_mtd=$dev
+}
+
+# The names of the volumes in the UBI image on mtd number $1, one a line, read
+# off the flash with dd. $2 is an eraseblock with a UBI header, 0 by default. Attaching an image this run did not make would not be
+# read-only: UBI may scrub or erase eraseblocks as it attaches, and a kernel
+# with gluebi adds an MTD for every volume.
+#
+# Each eraseblock opens with an erase-counter header that gives where its
+# volume-ID header and its data start. The volume table is the data of the
+# layout volume, ID 0x7fffefff, in whichever eraseblocks UBI gave it, which
+# need not be the first. Its records are 172 bytes: the eraseblocks reserved
+# at 0, none for an unused record, the name's length at 14 and the name at 16.
+mtd_ubi_volumes() {
+	local dev=$MTDCHR$1 peb size h vid data i=0
+	peb=$(awk -v d="mtd$1:" '$1 == d { print $3; exit }' /proc/mtd 2>&3)
+	size=$(awk -v d="mtd$1:" '$1 == d { print $2; exit }' /proc/mtd 2>&3)
+	case "$peb:$size" in *[!0-9a-f:]* | :* | *:) return 1 ;; esac
+	peb=$((0x$peb)) size=$((0x$size))
+	[ "$peb" -gt 0 ] || return 1
+	h=$(dd if="$dev" bs=64 skip=$((${2:-0} * peb / 64)) count=1 2>&3 | xxd -p | tr -d '\n')
+	case "$h" in 55424923*) ;; *) return 1 ;; esac
+	[ "${#h}" -eq 128 ] || return 1
+	vid=$((0x$(echo "$h" | cut -c33-40))) data=$((0x$(echo "$h" | cut -c41-48)))
+	[ $((vid % 64)) -eq 0 ] && [ $((data % 64)) -eq 0 ] &&
+		[ "$vid" -lt "$data" ] && [ "$data" -lt "$peb" ] || return 1
+	while [ $((i * peb)) -lt "$size" ]; do
+		case "$(dd if="$dev" bs=64 skip=$(((i * peb + vid) / 64)) count=1 2>&3 | xxd -p | tr -d '\n')" in
+		55424921????????7fffefff*)
+			dd if="$dev" bs=64 skip=$(((i * peb + data) / 64)) count=344 2>&3 | xxd -p | tr -d '\n' |
+				awk 'function hex(s,  i, v) {
+					v = 0
+					for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
+					return v
+				}
+				{
+					for (r = 0; r < 128; r++) {
+						rec = substr($0, r * 344 + 1, 344)
+						if (length(rec) < 344) break
+						if (substr(rec, 1, 8) == "00000000") continue
+						n = hex(substr(rec, 29, 4)); name = ""
+						for (j = 0; j < n && j < 128; j++) name = name sprintf("%c", hex(substr(rec, 33 + 2 * j, 2)))
+						print name
+					}
+				}'
+			return 0 ;;
+		esac
+		i=$((i + 1))
+	done
+	return 1
+}
+
+# The UBI device attached to mtd number $1, as ubiN.
+mtd_stage_ubi_of() {
+	local d
+	for d in "$UBI_SYS"/ubi[0-9]*; do
+		case "${d##*/}" in *_*) continue ;; esac
+		[ "$(cat "$d/mtd_num" 2>&3)" = "$1" ] && { echo "${d##*/}"; return 0; }
+	done
+	return 1
+}
+
+# A UBI device number nothing has. The stage is attached under it, so it can
+# be detached by that number on every path out, whatever sysfs shows.
+mtd_stage_free_ubi() {
+	local d=0
+	while [ "$d" -lt 32 ]; do
+		[ -e "$UBI_SYS/ubi$d" ] || [ -e "/dev/ubi$d" ] || { echo "$d"; return 0; }
+		d=$((d + 1))
+	done
+	return 1
+}
+
+stage_on_mtd() {
+	local need=${1:-0} n d free
+	[ "$stage_dir" = /tmp ] && [ -z "$mtd_stage_tried" ] || return 1
+	mtd_stage_tried=1
+	if ! mtd_stage_usable "$need"; then
+		[ -n "$mtd_stage_why" ] &&
+			echo_c 33 "Not staging the image on flash partition \"$mtd_stage_name\": $mtd_stage_why."
+		return 1
+	fi
+	n=${mtd_stage_mtd#mtd}
+	# A partition some earlier run left attached is not touched: it may still
+	# be in use.
+	if mtd_stage_ubi_of "$n" >&3; then
+		echo_c 33 "Not staging the image on flash partition \"$mtd_stage_name\": it is attached to UBI already."
+		return 1
+	fi
+	if ! d=$(mtd_stage_free_ubi); then
+		echo_c 33 "Not staging the image on flash partition \"$mtd_stage_name\": no UBI device number is free."
+		return 1
+	fi
+	echo "Erasing flash partition \"$mtd_stage_name\" ($mtd_stage_mtd) for the image"
+	if ! busybox flash_eraseall -q "$MTDCHR$n" >&3 2>&3 ||
+		! busybox ubiattach -m "$n" -d "$d" /dev/ubi_ctrl >&3 2>&3; then
+		[ "$(mtd_stage_ubi_of "$n")" = "ubi$d" ] && mtd_stage_ubi=ubi$d
+		release_mtd_stage
+		echo_c 33 "Could not erase or attach flash partition \"$mtd_stage_name\"; the image stays in RAM."
+		return 1
+	fi
+	mtd_stage_ubi=ubi$d
+	if ! busybox ubimkvol "/dev/$mtd_stage_ubi" -N sysupgrade -m >&3 2>&3 ||
+		! mkdir -p /tmp/stage ||
+		! mount -t ubifs "$mtd_stage_ubi:sysupgrade" /tmp/stage 2>&3; then
+		echo_c 33 "Could not mount a volume on flash partition \"$mtd_stage_name\"; the image stays in RAM."
+		release_mtd_stage
+		return 1
+	fi
+	mtd_stage_mounted=1
+	free=$(df -k /tmp/stage 2>&3 | awk 'END { print $(NF - 2) }')
+	if [ "$need" -gt 0 ] 2>&3 && [ -n "$free" ] && [ "$free" -le "$need" ] 2>&3; then
+		echo_c 33 "Not staging the image on flash partition \"$mtd_stage_name\": its volume has $free KB and the image needs $need KB."
+		release_mtd_stage
+		return 1
+	fi
+	stage_dir=/tmp/stage
+	export handoff_stage_dir=$stage_dir
+	echo_c 33 "Staging the image on flash partition \"$mtd_stage_name\" ($mtd_stage_mtd, ${free:-?} KB free, mounted at /tmp/stage) instead of RAM."
+}
+
+release_mtd_stage() {
+	if [ "1" = "$mtd_stage_mounted" ]; then
+		umount /tmp/stage 2>&3
+		mtd_stage_mounted=
+	fi
+	if [ -n "$mtd_stage_ubi" ]; then
+		busybox ubidetach -d "${mtd_stage_ubi#ubi}" /dev/ubi_ctrl >&3 2>&3
+		mtd_stage_ubi=
+	fi
+	rmdir /tmp/stage 2>&3
+	stage_dir=/tmp
+	return 0
+}
+
+release_stage() {
+	release_mtd_stage
+	release_mmz_stage
+}
+
+# A --kernel or --rootfs outside /tmp cannot be reached once the hand-off lets
+# go of the old root (check_handoff). Copied onto the flash stage it can be, and
+# costs no RAM. A file the caller put in /tmp is already in RAM and stays where
+# it is.
+stage_local_images() {
+	local kf need=0 f sz kdir to
+	[ "1" = "$update_kernel" ] && kf=$kernel_file
+	for f in "$kf" "$rootfs_file"; do
+		[ -n "$f" ] || continue
+		case "$(path_after_pivot "$f")" in /mnt/*) ;; *) continue ;; esac
+		sz=$(stat -L -c %s "$f" 2>&3) || return 0
+		need=$((need + (sz + 1023) / 1024))
+	done
+	[ "$need" -gt 0 ] || return 0
+	stage_on_mtd "$need" || return 0
+	# A kernel and a rootfs of the same file name would land on each other:
+	# the kernel then goes in a directory of its own.
+	kdir=$stage_dir
+	[ -n "$kf" ] && [ "${kf##*/}" = "${rootfs_file##*/}" ] && kdir=$stage_dir/kernel
+	for f in "$kf" "$rootfs_file"; do
+		[ -n "$f" ] || continue
+		case "$(path_after_pivot "$f")" in /mnt/*) ;; *) continue ;; esac
+		to=$stage_dir
+		[ "$f" = "$kf" ] && to=$kdir
+		mkdir -p "$to" && cp "$f" "$to/" ||
+			die "Cannot copy $f onto flash partition \"$mtd_stage_name\". Nothing was written."
+		echo "Copied $f to $to/"
+	done
+	sync
+	case "$(path_after_pivot "$kf")" in /mnt/*) kernel_file=$kdir/${kf##*/} ;; esac
+	case "$(path_after_pivot "$rootfs_file")" in /mnt/*) rootfs_file=$stage_dir/${rootfs_file##*/} ;; esac
+	return 0
+}
+
 # Will the unpack fit in the RAM this camera has left? $1 KB, $2 what to call
 # the source in the message.
 #
@@ -2030,7 +2334,12 @@ release_mmz_stage() {
 # staging that runs out is not a clean fallback but an OOM kill in the middle
 # of the hand-off. So for that run it is reserved, at its real size.
 check_unpack_ram() {
-	local need=$1 src=$2 avail want stage=0 why
+	local need=$1 src=$2 avail want stage=0 why held
+	# A partition the board set aside comes first. Using it costs no RAM and
+	# leaves majestic running. It is tried when nobody could tell the size as
+	# well, since the RAM it spares is there whatever the size, and an image too
+	# big for it fails the unpack and refuses through die() with nothing written.
+	stage_on_mtd "$need"
 	[ -n "$need" ] && [ "$need" -gt 0 ] 2>&3 || return 0
 	usable_ram || return 0
 	avail=$ram_kb
@@ -2038,14 +2347,18 @@ check_unpack_ram() {
 On this kernel that tmpfs is ramfs, which cannot use the $ram_cma_kb KB free in the
 CMA (MMZ) area, so that is not counted."
 	need_handoff && stage=$(ramfs_stage_kb)
-	want=$((need + UNPACK_RESERVE_KB + stage))
+	# On the partition the image holds no RAM. The tools unpacking it and the
+	# RAM root still do.
+	held=$need
+	[ "$stage_dir" = /tmp ] || held=0
+	want=$((held + UNPACK_RESERVE_KB + stage))
 	# Where the media zone is a carve-out, it is the first choice and not a
 	# fallback. Passing this check is not the end of what the run needs: the
 	# rootfs peek mounts the new image, and its squashfs caches come out of the
 	# same RAM -- 4 MB more for a 1 MiB-block image, where a 64 MB hi3516cv608
 	# that had passed here ran out and thrashed until power was cut. In the
 	# zone, the image costs the OS nothing.
-	if mmz_stage_possible; then
+	if [ "$stage_dir" = /tmp ] && mmz_stage_possible; then
 		[ -z "$(pidof majestic 2>&3)" ] || stop_majestic_for_memory "$need"
 		stage_in_mmz "$need" && return 0
 	fi
@@ -2066,14 +2379,18 @@ CMA (MMZ) area, so that is not counted."
 	fi
 	# The image itself can go to the media zone; the tools unpacking it and the
 	# RAM root still need the OS's own memory.
-	[ $((UNPACK_RESERVE_KB + stage)) -lt "$avail" ] 2>&3 && stage_in_mmz "$need" && return 0
-	local out="Not enough memory to unpack $src: it needs $want KB -- $need KB of image
+	[ "$stage_dir" = /tmp ] && [ $((UNPACK_RESERVE_KB + stage)) -lt "$avail" ] 2>&3 &&
+		stage_in_mmz "$need" && return 0
+	local out="Not enough memory to unpack $src: it needs $want KB -- $held KB of image
 plus $UNPACK_RESERVE_KB KB for the tools unpacking it"
+	[ "$held" = "$need" ] || out="Not enough memory to unpack $src onto $stage_dir: it needs $want KB --
+$UNPACK_RESERVE_KB KB for the tools unpacking it"
 	[ "$stage" -gt 0 ] && out="$out and $stage KB for the RAM root
 the flash phase runs from"
-	out="$out -- and this camera has $avail KB free${majestic_stopped:+ with majestic stopped}.
-/tmp is a tmpfs, so the unpacked image is RAM.$why Nothing was written."
-	die "$out"
+	out="$out -- and this camera has $avail KB free${majestic_stopped:+ with majestic stopped}."
+	[ "$held" = "$need" ] && out="$out
+/tmp is a tmpfs, so the unpacked image is RAM.$why"
+	die "$out Nothing was written."
 }
 
 # Is there RAM left to flash from, once the RAM root is staged? Called by
@@ -2388,6 +2705,17 @@ download_firmware() {
 		# never trips the stall check.
 		curl --connect-timeout 30 $dl_meter --speed-limit 1024 --speed-time 60 -m 1800 \
 			-L $(tls_opts "$url") "$url" -o - | gzip -d | tar xvf - -C "$stage_dir" $(tar_excludes) >"$unpacked_list" && echo_c 32 "Received and unpacked" || die "Cannot retrieve $url"
+	fi
+	# Written back now, the stage's pages are cache that check_flash_ram may
+	# count as free. Left dirty, they are memory nothing can reclaim yet.
+	# Dropped as well, so the checksum below reads the image back from the
+	# stage. From the page cache it would pass on what tar wrote, and an
+	# ECC or UBIFS CRC error in the copy on flash would surface only in the
+	# flash phase, part-way into ubiupdatevol, with the rootfs volume left
+	# marked as being updated.
+	if [ "$stage_dir" != /tmp ]; then
+		sync
+		echo 3 2>&3 > /proc/sys/vm/drop_caches
 	fi
 	pick_image_soc
 	if [ "1" != "$skip_md5" ]; then
@@ -3305,7 +3633,7 @@ release_old_root() {
 	busybox umount -l /mnt 2>&3 ||
 		die "Could not let go of the old root; nothing was written."
 	sync
-	echo 3 > /proc/sys/vm/drop_caches 2>&3
+	echo 3 2>&3 > /proc/sys/vm/drop_caches
 }
 
 # A local image path as the RAM phase will see it. pivot_root parks the old
@@ -4459,7 +4787,7 @@ reboot_system() {
 		discard_unpacked
 		# Before majestic is back: its media buffers come from the zone the
 		# stage maps, and the zone's allocator does not know the stage is there.
-		release_mmz_stage
+		release_stage
 		restore_resources
 		rm $LOCK_FILE
 		restore_majestic
@@ -4806,6 +5134,8 @@ free_resources
 # which check_sdcard unmounts, and an archive there was then "not found" every
 # time. Everything after the unpack reads /tmp, so the card can go afterwards.
 [ "1" = "$remote_update" ] && [ -n "$archive" ] && download_firmware
+# Before check_sdcard for the same reason: a local image is often on the card.
+[ "1" != "$remote_update" ] && stage_local_images
 [ "1" != "$skip_unmount" ] && check_sdcard
 [ "1" = "$remote_update" ] && [ -z "$archive" ] && download_firmware
 

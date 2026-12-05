@@ -79,6 +79,7 @@ sed -e 's|"$1/etc/os-release"|"${1:-@SB@}@OSRELEASE@"|g' \
     -e "s|/proc/mounts|@SB@/proc/mounts|g" \
     -e "s|/proc/meminfo|@SB@/proc/meminfo|g" \
     -e "s|/proc/sys/vm/min_free_kbytes|@SB@/proc/min_free_kbytes|g" \
+    -e "s|echo 3 \(2>&3 \)\{0,1\}> /proc/sys/vm/drop_caches|echo drop_caches >> \"\$FLASH_LOG\"; echo 3 \1> @SB@/tmp/drop_caches|g" \
     -e "s|/proc/sys/vm/drop_caches|@SB@/tmp/drop_caches|g" \
     -e "s|/proc/sys/vm\\b|@SB@/proc/sys/vm|g" \
     -e "s|/etc/init.d/|@SB@/etc/init.d/|g" \
@@ -362,6 +363,10 @@ a=(); s=0
 for x in "\$@"; do
     case "\$x" in -s) s=1 ;; *) a+=("\$x") ;; esac
 done
+# A check is logged, so a test can tell what came before it.
+for x in "\$@"; do
+    [ "\$x" = -c ] && [ -n "\$FLASH_LOG" ] && echo "md5sum -c" >> "\$FLASH_LOG"
+done
 [ \$s -eq 1 ] && exec "$REAL_MD5" --status "\${a[@]}"
 exec "$REAL_MD5" "\${a[@]}"
 EOF
@@ -409,8 +414,26 @@ case "$applet" in
                             [ "1" = "$STUB_FLASHCP_FAIL" ] && exit 1 ;;
     # follow_start: the console tail and the log server, logged, not run.
     tail|nc)                echo "$applet $*" >> "$FLASH_LOG" ;;
-    kill|ubirmvol|ubimkvol)
-                            echo "$applet $*" >> "$FLASH_LOG" ;;
+    kill|ubirmvol)          echo "$applet $*" >> "$FLASH_LOG" ;;
+    ubimkvol)               echo "$applet $*" >> "$FLASH_LOG"
+                            exit "${STUB_UBIMKVOL_RC:-0}" ;;
+    # The spare-partition stage. Attaching makes the UBI device appear in
+    # sysfs against its mtd, under the number asked for, as on a camera;
+    # STUB_UBIATTACH_RC is a kernel without UBI, or a partition UBI will not
+    # take.
+    ubiattach)              echo "$applet $*" >> "$FLASH_LOG"
+                            [ "${STUB_UBIATTACH_RC:-0}" = 0 ] || exit "$STUB_UBIATTACH_RC"
+                            m= d=9
+                            while [ $# -gt 0 ]; do
+                                case "$1" in -m) m=$2; shift 2 ;; -d) d=$2; shift 2 ;; *) shift ;; esac
+                            done
+                            mkdir -p "$UBI_SYS/ubi$d"; echo "$m" > "$UBI_SYS/ubi$d/mtd_num" ;;
+    ubidetach)              echo "$applet $*" >> "$FLASH_LOG"
+                            d=
+                            while [ $# -gt 0 ]; do
+                                case "$1" in -d) d=$2; shift 2 ;; *) shift ;; esac
+                            done
+                            [ -n "$d" ] && rm -rf "$UBI_SYS/ubi$d" "$UBI_SYS/ubi${d}"_* ;;
     # UBI resizes the volume, and sysfs and the gluebi mtd of the volume in
     # /proc/mtd follow it, as on a camera.
     ubirsvol)               echo "$applet $*" >> "$FLASH_LOG"
@@ -650,6 +673,9 @@ make_archive() {
 }
 
 # --- runner ----------------------------------------------------------------
+# A run reads an empty settings file unless the test names another, whatever
+# the host keeps in /etc/default/sysupgrade.
+: > "$SB/etc/sysupgrade.none"
 # run <name> -- <args...>; sets $OUT (combined output) and $RC.
 OUT=""; RC=0
 run() {
@@ -697,6 +723,7 @@ run() {
         FLASH_RAM_FLOOR_KB="${FLASH_RAM_FLOOR_KB:-2048}" \
         UBI_SYS="$SB/sys/class/ubi" INITTAB="$SB/etc/inittab" handoff_wait=0 \
         FOLLOW_LOG="${FOLLOW_LOG:-}" STUB_UBI_SLOW="${STUB_UBI_SLOW:-}" \
+        SYSUPGRADE_CONF="$SB/etc/sysupgrade.none" \
         ${RUN_ENV:-} \
         sh "${SCRIPT:-$SB/sysupgrade}" "$@" 2>&1)
     RC=$?
@@ -3333,6 +3360,525 @@ else
     bad "RAM root on tmpfs '$on_tmpfs' KB, on ramfs '$on_ramfs' KB: expected 1000 KB apart"
 fi
 
+# --- the spare-partition stage: a board that names an unused raw partition in
+# /etc/default/sysupgrade has the image unpacked there, on a UBI volume
+# mounted under /tmp, and none of it in RAM.
+STAGE_CONF="$SB/etc/default/sysupgrade"
+STAGE_ENV="SYSUPGRADE_CONF=$STAGE_CONF MTD_SYS=$SB/sys/class/mtd MTDCHR=$SB/dev/mtd"
+# stage_setup <partition size, hex as /proc/mtd prints it> <first bytes, printf format> [mtd flags]
+BLANK_MTD="$SB/blank-mtd"
+head -c $((0x01b80000)) /dev/zero | tr '\0' '\377' > "$BLANK_MTD"
+stage_setup() {
+    reset_env; ubi_setup ubifs
+    mkdir -p "$SB/etc/default" "$SB/dev" "$SB/sys/class/mtd/mtd3"
+    printf '# a comment\nSTAGE_MTD=download\n' > "$STAGE_CONF"
+    printf 'mtd3: %s 00020000 "download"\n' "$1" >> "$SB/proc/mtd"
+    # Every eraseblock is read, so the partition is there in full, erased.
+    head -c $((0x$1)) "$BLANK_MTD" > "$SB/dev/mtd3"
+    printf "$2" | dd of="$SB/dev/mtd3" conv=notrunc 2>/dev/null
+    echo "${3:-0xc00}" > "$SB/sys/class/mtd/mtd3/flags"
+    rm -rf "$SB/tmp/stage"
+    # Big enough that RAM and the stage are told apart: 4 MB of image.
+    dd if=/dev/zero bs=1k count=4096 >> "$UFS" 2>/dev/null
+    make_archive "$UFIT" "$UFS"
+}
+stage_clean() { rm -f "$STAGE_CONF" "$SB/dev/mtd3"; rm -rf "$SB/tmp/stage" "$SB/sys/class/mtd"; }
+staged_on_mtd() { grep -q "flash_eraseall -q $SB/dev/mtd3" "$SB/tmp/flash.log"; }
+# ubi_setup leaves ubi0 in sysfs, so the stage is attached as ubi1.
+stage_released() {
+    local a d
+    a=$(logged_at "ubiattach -m 3 -d 1"); d=$(logged_at "ubidetach -d 1")
+    [ -n "$a" ] && [ -n "$d" ] && [ "$a" -lt "$d" ] && [ ! -d "$SB/tmp/stage" ] && [ ! -d "$SB/sys/class/ubi/ubi1" ]
+}
+# ubi_image <file> <volume>...: written over the partition from eraseblock
+# $UBI_AT (0 when unset), two eraseblocks as UBI leaves them, in 128 KiB
+# eraseblocks with the volume-ID header at 2048 and the data at 4096. The first
+# eraseblock is free and the second holds the volume table, listing the volumes
+# named, so a reader has to look past the first.
+ubi_image() {
+    local f=$1 ec vid tbl= v hex r=0
+    shift
+    ec=55424923''01000000''0000000000000002''00000800''00001000''00000000$(printf '%072d' 0)
+    vid=55424921''01010105''7fffefff$(printf '%0104d' 0)
+    for v in "$@"; do
+        hex=$(printf %s "$v" | xxd -p | tr -d '\n')
+        tbl=$tbl$(printf '000000ce''00000001''00000000''01''00''%04x%s%0*d%056d' \
+            "${#v}" "$hex" $((256 - ${#hex})) 0 0)
+        r=$((r + 1))
+    done
+    while [ "$r" -lt 128 ]; do tbl=$tbl$(printf '%0336d' 0)f116c36b; r=$((r + 1)); done
+    ff() { head -c "$1" /dev/zero | tr '\0' '\377'; }
+    {
+        printf %s "$ec" | xxd -r -p; ff $((131072 - 64))
+        printf %s "$ec" | xxd -r -p; ff $((2048 - 64))
+        printf %s "$vid" | xxd -r -p; ff $((4096 - 2048 - 64))
+        printf %s "$tbl" | xxd -r -p; ff $((131072 - 4096 - 22016))
+    } | dd of="$f" bs=131072 seek="${UBI_AT:-0}" conv=notrunc 2>/dev/null
+}
+# The checksum of the staged image is taken after a drop_caches that follows
+# the stage's mount, so it reads the image back from flash.
+md5_from_flash() {
+    awk -v m="mount ubifs rw $SB/tmp/stage" '
+        $0 == m { mounted = NR }
+        /^drop_caches$/ && mounted && !checked { dropped = NR }
+        /^md5sum -c$/ && !checked { checked = NR }
+        END { exit !(mounted && dropped > mounted && checked > dropped) }' "$SB/tmp/flash.log"
+}
+drops_before_md5() { awk '/^md5sum -c$/ { exit } /^drop_caches$/ { n++ } END { print n + 0 }' "$SB/tmp/flash.log"; }
+
+# What this archive needs in RAM, and what the RAM root takes, from a refusal.
+stage_setup 01b80000 '\377\377\377\377'
+rm -f "$STAGE_CONF"
+set_meminfo 1
+run -z -f --archive="$SB/tmp/fw.tgz"
+n=$(printf '%s' "$OUT" | sed -n 's/.*KB -- \([0-9]*\) KB of image.*/\1/p' | head -1)
+s=$(printf '%s' "$OUT" | sed -n 's/.* and \([0-9]*\) KB for the RAM root.*/\1/p' | head -1)
+if [ -n "$n" ] && [ -n "$s" ] && [ "$n" -gt 1024 ]; then
+    # Room for the tools and the RAM root, and for all of the image but 64 KB.
+    between=$((512 + s + n - 64))
+
+    # Without a stage that is a refusal for RAM.
+    stage_setup 01b80000 '\377\377\377\377'
+    rm -f "$STAGE_CONF"
+    STUB_PIVOT_RC=0
+    set_meminfo "$between"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "Not enough memory to unpack" && nothing_ubi && ! handed_off; then
+        ok "stage: without one, an image that does not fit in RAM is refused"
+    else
+        bad "stage: expected the RAM refusal without a stage, rc=$RC out='$OUT'"
+    fi
+
+    # With one, the same run unpacks onto the partition and hands off.
+    stage_setup 01b80000 '\377\377\377\377'
+    STUB_PIVOT_RC=0
+    set_meminfo "$between"
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if staged_on_mtd && handed_off && ! grep -q "ubiupdatevol" "$SB/tmp/flash.log" &&
+        grep -q "ubiattach -m 3 -d 1 /dev/ubi_ctrl" "$SB/tmp/flash.log" &&
+        grep -q "ubimkvol /dev/ubi1 -N sysupgrade -m" "$SB/tmp/flash.log" &&
+        grep -q "mount ubifs rw $SB/tmp/stage" "$SB/tmp/flash.log" &&
+        [ -f "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ] &&
+        printf '%s' "$OUT" | grep -q 'Staging the image on flash partition "download" (mtd3, .*mounted at '"$SB"'/tmp/stage) instead of RAM' &&
+        grep -q "handoff_stage_dir=.$SB/tmp/stage" "$SB/ram/sysupgrade.env"; then
+        ok "stage: the image is unpacked onto the named partition, out of RAM, and the run hands off"
+    else
+        bad "stage: expected the unpack on mtd3 and the hand-off, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+else
+    bad "stage: could not read the image and RAM-root figures from the refusal, n='$n' s='$s' out='$OUT'"
+fi
+set_meminfo
+
+# A partition that holds anything but erased flash or an earlier stage is
+# someone's data: a boot loader's pending update ("SPUB" here) is applied on
+# the next boot, and erasing it would drop that. Refused untouched, and the
+# run goes on in RAM.
+stage_setup 01b80000 'SPUB\001\002\003\004'
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if ! grep -q "mtd3\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
+    printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": it holds data that is not an earlier stage (eraseblock 0 starts with 0x53505542)' &&
+    [ ! -e "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ]; then
+    ok "stage: a partition holding a pending boot-loader update is never erased; the image goes to RAM"
+else
+    bad "stage: a SPUB partition must be left alone, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# An earlier stage, a UBI image whose one volume is "sysupgrade", is reused.
+# Its volume table is read off the flash, with nothing attached for it.
+stage_setup 01b80000 '\377\377\377\377'
+ubi_image "$SB/dev/mtd3" sysupgrade
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if staged_on_mtd && handed_off && [ "$(grep -c ubiattach "$SB/tmp/flash.log")" = 1 ] &&
+    [ "$(logged_at "flash_eraseall")" -lt "$(logged_at "ubiattach")" ]; then
+    ok "stage: a partition an earlier run left a UBI stage on is taken again"
+else
+    bad "stage: an earlier stage should be reused, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# Any other UBI image is someone's, however many volumes it has: read, never
+# attached, never erased, and the run goes on in RAM.
+for vols in rootfs "sysupgrade rootfs_data" "rootfs rootfs_data"; do
+    stage_setup 01b80000 '\377\377\377\377'
+    ubi_image "$SB/dev/mtd3" $vols
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if ! staged_on_mtd && handed_off && ! grep -q "ubiattach\|ubidetach" "$SB/tmp/flash.log" &&
+        printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": it holds a UBI image that is not an earlier stage' &&
+        [ ! -e "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ]; then
+        ok "stage: a UBI image holding '$vols' is never attached or erased; the image goes to RAM"
+    else
+        bad "stage: a UBI image holding '$vols' must be left alone, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+done
+
+# An attach on erased flash writes the volume table at once, so a run stopped
+# between ubiattach and ubimkvol leaves a UBI image with no volumes. That holds
+# nothing, and is taken.
+stage_setup 01b80000 '\377\377\377\377'
+ubi_image "$SB/dev/mtd3"
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if staged_on_mtd && handed_off && ! printf '%s' "$OUT" | grep -q "Not staging"; then
+    ok "stage: a UBI image with no volumes, left by a run stopped before ubimkvol, is taken"
+else
+    bad "stage: an empty UBI image should be taken, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A vendor file system whose first eraseblock happens to be erased: found by
+# the word at the start of a later block (a JFFS2 node, 0x1985), never erased.
+stage_setup 01b80000 '\377\377\377\377'
+printf '\205\031\003\340' | dd of="$SB/dev/mtd3" bs=131072 seek=5 conv=notrunc 2>/dev/null
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if ! staged_on_mtd && handed_off &&
+    printf '%s' "$OUT" | grep -q 'it holds data that is not an earlier stage (eraseblock 5 starts with 0x851903e0)'; then
+    ok "stage: data past an erased first eraseblock is found, and nothing is erased"
+else
+    bad "stage: a partition with data in eraseblock 5 must be refused, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A factory-bad first eraseblock reads as junk. With the kernel counting one
+# bad block, that one block is let through, and the earlier stage behind it,
+# whose headers start in eraseblock 1, is found and taken. Without the count
+# the same partition is refused.
+for badn in 1 0; do
+    stage_setup 01b80000 '\000\000\000\000'
+    UBI_AT=1 ubi_image "$SB/dev/mtd3" sysupgrade
+    echo "$badn" > "$SB/sys/class/mtd/mtd3/bad_blocks"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if [ "$badn" = 1 ] && staged_on_mtd && handed_off; then
+        ok "stage: a bad first eraseblock the kernel counts is passed over, and the stage behind it is taken"
+    elif [ "$badn" = 0 ] && ! staged_on_mtd && handed_off &&
+        printf '%s' "$OUT" | grep -q 'eraseblock 0 starts with 0x00000000'; then
+        ok "...and the same partition with no bad block counted is refused"
+    else
+        bad "stage: bad_blocks=$badn, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+done
+
+# A stage some earlier run left attached may still be in use: not erased,
+# and not detached either, since this run did not attach it.
+stage_setup 01b80000 '\377\377\377\377'
+ubi_image "$SB/dev/mtd3" sysupgrade
+mkdir -p "$SB/sys/class/ubi/ubi4"; echo 3 > "$SB/sys/class/ubi/ubi4/mtd_num"
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if ! staged_on_mtd && handed_off && ! grep -q "ubiattach\|ubidetach" "$SB/tmp/flash.log" &&
+    [ -d "$SB/sys/class/ubi/ubi4" ] &&
+    printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": it is attached to UBI already'; then
+    ok "stage: a stage partition attached already is left as it is; the image goes to RAM"
+else
+    bad "stage: an attached stage must be left alone, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# The partitions the firmware lives on are refused by name, whatever they
+# hold: an env that was never written reads as erased flash.
+for name in env ubi boot rootfs_data; do
+    stage_setup 01b80000 '\377\377\377\377'
+    printf 'STAGE_MTD=%s\n' "$name" > "$STAGE_CONF"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if ! grep -q "flash_eraseall\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
+        printf '%s' "$OUT" | grep -q "Not staging the image on flash partition \"$name\": it holds part of the firmware"; then
+        ok "stage: STAGE_MTD=$name is refused by its name, and nothing is erased"
+    else
+        bad "stage: STAGE_MTD=$name must be refused, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+done
+
+# Mounted, by its block device or its mtd, a partition is in use whatever its
+# first bytes are: a JFFS2 on NAND keeps its cleanmarkers in the OOB.
+for src in /dev/mtdblock3 mtd3 mtd:download; do
+    stage_setup 01b80000 '\377\377\377\377'
+    printf '%s /mnt/data jffs2 rw,relatime 0 0\n' "$src" >> "$SB/proc/mounts"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if ! grep -q "flash_eraseall\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
+        printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": it is mounted'; then
+        ok "stage: a partition mounted as $src is never erased"
+    else
+        bad "stage: a partition mounted as $src must be refused, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+    set_mounts
+done
+
+# The name is compared whole and as written: a pattern matches no partition.
+for name in '.*' 'down.*' 'download.'; do
+    stage_setup 01b80000 '\377\377\377\377'
+    printf 'STAGE_MTD=%s\n' "$name" > "$STAGE_CONF"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --archive="$SB/tmp/fw.tgz"
+    if ! grep -q "mtd3\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
+        printf '%s' "$OUT" | grep -q "Not staging the image on flash partition \"$name\": there is no such partition"; then
+        ok "stage: STAGE_MTD=$name names no partition, and nothing is erased"
+    else
+        bad "stage: STAGE_MTD=$name must match no partition, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+done
+
+# Too small for the image: refused before it is erased, and RAM takes it.
+stage_setup 00080000 '\377\377\377\377'
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if ! grep -q "mtd3\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
+    printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": UBI leaves at most 0 KB of it for a volume and the image needs' &&
+    [ ! -e "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ]; then
+    ok "stage: a partition too small for the image is not erased; the unpack falls back to RAM"
+else
+    bad "stage: a small partition must fall back to RAM, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# Read-only: refused as well.
+stage_setup 01b80000 '\377\377\377\377' 0x800
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if ! grep -q "mtd3\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
+    printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": it is read-only'; then
+    ok "stage: a read-only partition is not used"
+else
+    bad "stage: a read-only partition must be refused, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# UBI will not attach: nothing mounted, the unpack goes to RAM.
+stage_setup 01b80000 '\377\377\377\377'
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV STUB_UBIATTACH_RC=1"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if handed_off && [ ! -e "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ] && ! grep -q "mount ubifs rw $SB/tmp/stage" "$SB/tmp/flash.log" &&
+    printf '%s' "$OUT" | grep -q 'Could not erase or attach flash partition "download"; the image stays in RAM.'; then
+    ok "stage: a partition UBI will not attach leaves the unpack in RAM"
+else
+    bad "stage: a failed attach must fall back to RAM, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A refusal after the unpack (a checksum that does not match) takes the stage
+# down again: unmounted, detached, the mount point gone, nothing written.
+stage_setup 01b80000 '\377\377\377\377'
+rm -rf "$SB/stage"; mkdir -p "$SB/stage"
+cp "$UFIT" "$UFS" "$SB/stage/"
+(cd "$SB/stage" && md5sum fitImage.gk7205v500 > openipc.md5sum && echo "00000000000000000000000000000000  rootfs.ubifs.gk7205v500" >> openipc.md5sum)
+(cd "$SB/stage" && tar cf - . | gzip > "$SB/tmp/fw.tgz")
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "Wrong checksum" && staged_on_mtd && stage_released &&
+    ! grep -q "ubiupdatevol" "$SB/tmp/flash.log" && ! handed_off && ! rebooted; then
+    ok "stage: a refusal after the unpack unmounts and detaches the stage, nothing written"
+else
+    bad "stage: a refusal must release the stage, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A --rootfs outside /tmp is out of reach once the old root goes, and was
+# refused for it. Copied onto the stage it is in reach, and the run hands off.
+OUTSIDE=$(mktemp -d "${HOME:-/root}/.sysupgrade-test.XXXXXX" 2>/dev/null)
+if [ -n "$OUTSIDE" ]; then
+    stage_setup 01b80000 '\377\377\377\377'
+    cp "$UFS" "$OUTSIDE/"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z -f --rootfs="$OUTSIDE/rootfs.ubifs.gk7205v500"
+    if staged_on_mtd && handed_off && cmp -s "$UFS" "$SB/tmp/stage/rootfs.ubifs.gk7205v500" &&
+        printf '%s' "$OUT" | grep -q "Copied $OUTSIDE/rootfs.ubifs.gk7205v500 to $SB/tmp/stage/" &&
+        grep -q "ramfs_rootfs_file=.$SB/tmp/stage/rootfs.ubifs.gk7205v500" "$SB/ram/sysupgrade.env"; then
+        ok "stage: a --rootfs outside /tmp is copied onto the stage, and the hand-off can reach it"
+    else
+        bad "stage: an outside --rootfs should be staged, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+    rm -rf "$OUTSIDE"
+
+    # A --kernel and a --rootfs of the same file name are both kept: the
+    # kernel goes in a directory of its own on the stage. ubiblock, where the
+    # kernel is written apart from the rootfs.
+    OUTSIDE=$(mktemp -d "${HOME:-/root}/.sysupgrade-test.XXXXXX" 2>/dev/null)
+    reset_env; ubi_setup ubiblock
+    mkdir -p "$SB/etc/default" "$SB/dev" "$SB/sys/class/mtd/mtd3"
+    printf 'STAGE_MTD=download\n' > "$STAGE_CONF"
+    printf 'mtd3: 01b80000 00020000 "download"\n' >> "$SB/proc/mtd"
+    cp "$BLANK_MTD" "$SB/dev/mtd3"
+    echo 0xc00 > "$SB/sys/class/mtd/mtd3/flags"
+    rm -rf "$SB/tmp/stage"
+    mkdir -p "$OUTSIDE/k" "$OUTSIDE/r"
+    cp "$UK" "$OUTSIDE/k/image"; cp "$US" "$OUTSIDE/r/image"
+    STUB_PIVOT_RC=0
+    RUN_ENV="$STAGE_ENV"
+    run -z --kernel="$OUTSIDE/k/image" --rootfs="$OUTSIDE/r/image"
+    if staged_on_mtd && cmp -s "$UK" "$SB/tmp/stage/kernel/image" && cmp -s "$US" "$SB/tmp/stage/image" &&
+        grep -q "ramfs_kernel_file=.$SB/tmp/stage/kernel/image" "$SB/ram/sysupgrade.env" &&
+        grep -q "ramfs_rootfs_file=.$SB/tmp/stage/image" "$SB/ram/sysupgrade.env"; then
+        ok "stage: a --kernel and a --rootfs of the same name are staged apart"
+    else
+        bad "stage: same-named --kernel and --rootfs must not overwrite each other, rc=$RC env='$(cat "$SB/ram/sysupgrade.env" 2>/dev/null)' out='$OUT'"
+    fi
+    rm -rf "$OUTSIDE"
+fi
+
+# The checksum of a staged image is read back from flash: the pages tar left
+# in the cache are dropped between the unpack and the check. An unpack into
+# /tmp has nothing on flash to read, and drops nothing after free_resources.
+# The kernel names its SoC, so these runs need no -f, which skips the checksum.
+stage_setup 01b80000 '\377\377\377\377'
+make_fit_soc "$UFIT" gk7205v500; make_archive "$UFIT" "$UFS"
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z --archive="$SB/tmp/fw.tgz"
+if staged_on_mtd && handed_off && md5_from_flash; then
+    ok "stage: the staged image is checksummed after the page cache is dropped"
+else
+    bad "stage: expected drop_caches between the stage mount and md5sum, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+stage_setup 01b80000 '\377\377\377\377'
+make_fit_soc "$UFIT" gk7205v500; make_archive "$UFIT" "$UFS"
+rm -f "$STAGE_CONF"
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z --archive="$SB/tmp/fw.tgz"
+if ! staged_on_mtd && handed_off && grep -q "^md5sum -c$" "$SB/tmp/flash.log" && [ "$(drops_before_md5)" = 1 ]; then
+    ok "...and an image unpacked into /tmp is checksummed with no drop after free_resources"
+else
+    bad "/tmp unpack: expected one drop_caches (free_resources) before md5sum, got $(drops_before_md5), log='$(cat "$SB/tmp/flash.log")'"
+fi
+
+# Attached, but no volume will go on it: detached again by the number it was
+# attached under, and the unpack goes to RAM.
+stage_setup 01b80000 '\377\377\377\377'
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV STUB_UBIMKVOL_RC=1"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if staged_on_mtd && stage_released && handed_off && [ ! -e "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ] &&
+    printf '%s' "$OUT" | grep -q 'Could not mount a volume on flash partition "download"; the image stays in RAM.'; then
+    ok "stage: a stage that will not take a volume is detached, and the image goes to RAM"
+else
+    bad "stage: a failed ubimkvol must detach the stage, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# The stage is decided once, on what its mounted volume holds, and
+# majestic_short_for_archive goes by that decision. An image larger than the
+# volume but smaller than the partition is refused by the stage, and an
+# archive in /tmp then has majestic stopped for the unpack in RAM, as it would
+# with no stage (#2618).
+stage_setup 01b80000 '\377\377\377\377'
+REAL_DF=$(command -v df)
+stub df "case \"\$*\" in *tmp/stage*) echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'ubi1:sysupgrade 1000 0 1000 0% /tmp/stage' ;; *) exec $REAL_DF \"\$@\" ;; esac"
+set_meminfo 100
+STUB_MAJESTIC_PID=901 STUB_MEM_AFTER_STOP=60000
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$(grep -c "flash_eraseall -q $SB/dev/mtd3" "$SB/tmp/flash.log")" = 1 ] && stage_released &&
+    printf '%s' "$OUT" | grep -q 'Not staging the image on flash partition "download": its volume has 1000 KB and the image needs' &&
+    printf '%s' "$OUT" | grep -q "Short of memory by [0-9]* KB with majestic running" &&
+    grep -q "S95majestic stop" "$SB/tmp/flash.log" && ! grep -q "majestic_api prepare" "$SB/tmp/flash.log"; then
+    ok "stage: an image between the volume and the partition is refused once, and majestic is stopped for RAM"
+else
+    bad "stage: a volume too small must leave majestic_short_for_archive to stop majestic, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+rm -f "$SB/bin/df"
+# ...and with room on the volume, majestic keeps running and is only asked to
+# prepare: the RAM left holds the tools and the RAM root ($s KB, read from the
+# refusal above), and not the image.
+stage_setup 01b80000 '\377\377\377\377'
+make_fit_soc "$UFIT" gk7205v500; make_archive "$UFIT" "$UFS"
+set_meminfo $((512 + ${s:-1024} + 512))
+STUB_MAJESTIC_PID=901 STUB_MEM_AFTER_STOP=60000
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z --archive="$SB/tmp/fw.tgz"
+# The flash phase may still stop it for the RAM it flashes from; that comes
+# after the checksum.
+e=$(logged_at "flash_eraseall -q $SB/dev/mtd3"); p=$(logged_at "majestic_api prepare")
+m=$(logged_at "md5sum -c"); st=$(logged_at "S95majestic stop")
+if [ "$(grep -c "flash_eraseall -q $SB/dev/mtd3" "$SB/tmp/flash.log")" = 1 ] && [ -n "$e" ] && [ -n "$p" ] && [ "$e" -lt "$p" ] &&
+    [ -n "$m" ] && { [ -z "$st" ] || [ "$st" -gt "$m" ]; } && handed_off; then
+    ok "...while a stage with room keeps majestic running through the unpack"
+else
+    bad "stage with room: majestic must not be stopped for memory, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# The /etc/default/sysupgrade the image ships has the setting commented out:
+# no stage, no word about one, and the unpack goes to RAM as before.
+stage_setup 01b80000 '\377\377\377\377'
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV SYSUPGRADE_CONF=$PWD/general/overlay/etc/default/sysupgrade"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if ! grep -q "flash_eraseall\|ubiattach" "$SB/tmp/flash.log" && handed_off &&
+    ! printf '%s' "$OUT" | grep -q "flash partition"; then
+    ok "stage: the shipped default names no partition, and nothing changes"
+else
+    bad "stage: the shipped default must stage nothing, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A URL upgrade unpacks the download straight onto the stage, and checks it
+# from flash there.
+stage_setup 01b80000 '\377\377\377\377'
+make_fit_soc "$UFIT" gk7205v500; make_archive "$UFIT" "$UFS"
+mkdir -p "$SB/keep" && mv "$SB/tmp/fw.tgz" "$SB/keep/dl.tgz"
+STUB_DL_FILE="$SB/keep/dl.tgz"
+STUB_PIVOT_RC=0
+RUN_ENV="$STAGE_ENV"
+run -z --url=http://192.0.2.1/fw.tgz
+if staged_on_mtd && handed_off && md5_from_flash && [ -f "$SB/tmp/stage/rootfs.ubifs.gk7205v500" ] &&
+    grep -q "handoff_stage_dir=.$SB/tmp/stage" "$SB/ram/sysupgrade.env"; then
+    ok "stage: a URL upgrade is unpacked onto the stage and handed off"
+else
+    bad "stage: a URL upgrade should use the stage, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+rm -rf "$SB/keep"
+unset STUB_DL_FILE
+
+# Stage 2 takes the stage only where it really is the UBIFS mount: the images
+# are then read from there.
+stage_setup 01b80000 '\377\377\377\377'
+mkdir -p "$SB/tmp/stage"; cp "$UFS" "$SB/tmp/stage/"
+set_mounts no-overlay
+printf 'ubi9:sysupgrade %s/tmp/stage ubifs rw,relatime 0 0\n' "$SB" >> "$SB/proc/mounts"
+STAGE_S2="_ramfs_phase=1 _handoff=1 ubi_layout=ubifs kernel_device=/rom/boot/uImage ubi_rootfs_dev=/dev/ubi0_0 ubi_data_dev=/dev/ubi0_1 model=gk7205v500 skip_soc=1 skip_ver=1 root_on_flash=1 ram_root_shipped=1 overlay_kb=64"
+RUN_ENV="$STAGE_S2 update_rootfs=1 handoff_stage_dir=$SB/tmp/stage image_soc=gk7205v500"
+run
+if ubi_wrote "/dev/ubi0_0 $SB/tmp/stage/rootfs.ubifs.gk7205v500" && rebooted; then
+    ok "stage 2: the rootfs is written from the UBIFS stage the first phase mounted"
+else
+    bad "stage 2: expected the write from the stage, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+set_mounts
+RUN_ENV="$STAGE_S2 update_rootfs=1 handoff_stage_dir=$SB/tmp/stage image_soc=gk7205v500"
+run
+if ! grep -q "ubiupdatevol /dev/ubi0_0 $SB/tmp/stage" "$SB/tmp/flash.log"; then
+    ok "stage 2: a handoff_stage_dir that is not a stage mount is ignored"
+else
+    bad "stage 2: an unmounted handoff_stage_dir must not be read, log='$(cat "$SB/tmp/flash.log")'"
+fi
+# The overlay of a NAND camera is UBIFS too: a handoff_stage_dir naming it is
+# not a stage, mounted or not.
+mkdir -p "$SB/ovl"; cp "$UFS" "$SB/ovl/"
+printf 'ubi0:rootfs_data %s/ovl ubifs rw,relatime 0 0\n' "$SB" >> "$SB/proc/mounts"
+RUN_ENV="$STAGE_S2 update_rootfs=1 handoff_stage_dir=$SB/ovl image_soc=gk7205v500"
+run
+if ! grep -q "ubiupdatevol /dev/ubi0_0 $SB/ovl" "$SB/tmp/flash.log"; then
+    ok "stage 2: a handoff_stage_dir on another UBIFS mount is ignored"
+else
+    bad "stage 2: only /tmp/stage may be taken as the stage, log='$(cat "$SB/tmp/flash.log")'"
+fi
+rm -rf "$SB/ovl"
+set_mounts
+stage_clean
+
 # --- stage 2, as PID 1: release the old root, copy the settings out, rebuild
 # the volumes around the new image, put the settings back, reboot
 S2="_ramfs_phase=1 _handoff=1 ubi_layout=ubifs kernel_device=/rom/boot/uImage ubi_rootfs_dev=/dev/ubi0_0 ubi_data_dev=/dev/ubi0_1 model=gk7205v500 skip_soc=1 skip_ver=1 root_on_flash=1 ram_root_shipped=1 overlay_kb=64"
@@ -3906,6 +4452,22 @@ if printf '%s' "$OUT" | grep -q "Settings staged at $(printf 0x%x "$OVL")"; then
     ok "split layout: the overlay offset is the uImage and the squashfs, each to 64 KiB"
 else
     bad "split layout: expected the settings at $(printf 0x%x "$OVL"), out='$OUT'"
+fi
+
+# A kernel with gluebi adds an MTD for every UBI volume, a flash stage's
+# included. It has no offset and is not the chip: laid out after rootfs_data
+# it would make the chip longer and the split layout unrecognisable.
+split_env split
+mkdir -p "$SB/sys/class/mtd/mtd6"
+echo sysupgrade > "$SB/sys/class/mtd/mtd6/name"
+echo $((0x1600000)) > "$SB/sys/class/mtd/mtd6/size"
+echo ubi > "$SB/sys/class/mtd/mtd6/type"
+printf 'mtd6: 01600000 0001f000 "sysupgrade"\n' >> "$SB/proc/mtd"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted; then
+    ok "split layout: a UBI volume's MTD is left out of the flash geometry"
+else
+    bad "split layout with a gluebi MTD, rc=$RC out='$OUT'"
 fi
 
 # -n: a blob of length 0, which /init takes as "erase, restore nothing".

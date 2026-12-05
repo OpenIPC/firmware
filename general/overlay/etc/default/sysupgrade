@@ -1,0 +1,18 @@
+# Settings for sysupgrade. It reads the keys below from this file and nothing
+# else: one NAME=value per line, no spaces around the `=`.
+#
+# This file ships with everything commented out. A board that needs a setting
+# ships its own copy in its device overlay.
+
+# A raw flash partition, by its name in /proc/mtd, that sysupgrade may erase
+# and use to hold the new image while it upgrades. Without one the image is
+# unpacked into /tmp, which is RAM, and on a camera with little of it the
+# upgrade is refused or majestic is stopped to make room.
+#
+# sysupgrade puts a UBI volume on the partition and mounts it at /tmp/stage
+# for the length of the run. It leaves a partition alone when it is mounted,
+# read-only, smaller than the image, named like one the firmware lives on, or
+# holds anything but erased flash or an earlier stage, and unpacks into RAM as
+# before. Name only a partition that nothing else needs: sysupgrade erases it
+# on every upgrade.
+#STAGE_MTD=<name>
