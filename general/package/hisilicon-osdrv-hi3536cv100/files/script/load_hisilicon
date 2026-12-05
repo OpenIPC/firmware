@@ -65,7 +65,7 @@ insert_ko() {
   # One anonymous zone over everything above the kernel, as on hi3536dv100.
   # The SDK's load3536c also inserts sys_config (mode=demo|sck), which sets
   # the EVB's pinmux; a board's pins come from its bootloader and device
-  # tree instead, so it is left to be loaded by hand (open_sys_config).
+  # tree instead, so it is not loaded, and the image does not ship it.
   modprobe open_osal mmz=anonymous,0,$mmz_start,$mmz_size anony=1 || report_error
   modprobe open_base
   modprobe open_sys mem_total=$mem_total
