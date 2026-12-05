@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.90
+scr_version=1.0.91
 
 args="$@"
 LOCK_FILE=/tmp/sysupgrade.lock
@@ -1205,6 +1205,27 @@ nor_split_map() {
 	echo "rewrite $kpre-(firmware)"
 }
 
+# A saved mtdparts list ($1) with the bootloader's own variables filled in, as
+# U-Boot fills them in when it runs bootcmd: the OpenIPC U-Boot's default env
+# sizes the rootfs slot as ${rootmtd}, and nor_split_map can only add up sizes
+# that are spelled out. Fails for a variable the env does not hold, or one
+# whose value is not a plain size or name.
+nor_split_expand() {
+	local mp=$1 name val n=0
+	while :; do
+		case "$mp" in *'${'*'}'*) ;; *) break ;; esac
+		name=${mp#*'${'}
+		name=${name%%'}'*}
+		case "$name" in '' | *[!A-Za-z0-9_]*) return 1 ;; esac
+		val=$(fw_printenv -n "$name" 2>&3) || return 1
+		case "$val" in '' | *[!A-Za-z0-9_]*) return 1 ;; esac
+		mp="${mp%%'${'*}$val${mp#*'}'}"
+		n=$((n + 1))
+		[ "$n" -lt 16 ] || return 1
+	done
+	echo "$mp"
+}
+
 # The bootargs that boot a split firmware.bin ($2 bytes at $1), when the saved
 # ones would not: the split kernel only divides a partition named "firmware",
 # and a vendor U-Boot's fixed-slot mtdparts has none, so it mounts the old
@@ -1224,10 +1245,13 @@ nor_split_bootargs() {
 	case "$args" in *mtdparts=*) ;; *) return 0 ;; esac
 	mp=${args#*mtdparts=}
 	mp=${mp%%[ 	]*}
-	map=$(nor_split_map "$base" "$len" "$mp") || return 1
-	[ "$map" = ok ] && return 0
 	rest=${args#*mtdparts=}
 	rest=${rest#"$mp"}
+	# Only the mtdparts list is filled in: the rest of the line keeps its
+	# variables, for U-Boot to fill in at boot as it always has.
+	mp=$(nor_split_expand "$mp") || return 1
+	map=$(nor_split_map "$base" "$len" "$mp") || return 1
+	[ "$map" = ok ] && return 0
 	echo "${args%%mtdparts=*}mtdparts=${mp%%:*}:${map#rewrite }$rest"
 }
 

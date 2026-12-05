@@ -218,6 +218,12 @@ if [ "$2" = bootargs ]; then
     [ -f "${FLASH_LOG%/*}/env.bootargs" ] || exit 1
     cat "${FLASH_LOG%/*}/env.bootargs"; exit 0
 fi
+# env.vars: the other variables an env holds, a "name=value" a line. With the
+# file there, a name it does not list is one the env does not hold.
+if [ -f "${FLASH_LOG%/*}/env.vars" ] && [ "$2" != soc ]; then
+    grep -q "^$2=" "${FLASH_LOG%/*}/env.vars" || exit 1
+    sed -n "s/^$2=//p" "${FLASH_LOG%/*}/env.vars"; exit 0
+fi
 echo "${STUB_SOC:-ssc338q}"'
 # STUB_SETENV_LIE: a bootloader env that does not keep what it is given.
 stub fw_setenv '
@@ -727,7 +733,7 @@ reset_env() {
     unset STUB_MEM_AFTER_STOP STUB_MAJESTIC_PID STUB_STOP_FAILS WDOG WDOG_PROC
     unset STUB_VIGILD_PID STUB_VIGIL_STOP_FAILS
     unset STUB_PREPARE STUB_ABORT STUB_UMOUNT_BUSY STUB_UMOUNT_HIDES RUN_ENV FOLLOW_LOG STUB_UBI_SLOW
-    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs"
+    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs" "$SB/tmp/env.vars"
     rm -rf "$SB/sys"
     printf '::sysinit:/etc/init.d/rcS\n::shutdown:/bin/umount -a -f\n::restart:/sbin/init\n' > "$SB/etc/inittab"
     echo 540 > "$SB/proc/min_free_kbytes"
@@ -4129,6 +4135,52 @@ if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "could NOT be put back" &&
 else
     bad "env restore failure, rc=$RC out='$OUT'"
 fi
+
+# The OpenIPC U-Boot's own default env sizes the rootfs slot with a variable
+# (mtdparts=...,2048k(kernel),${rootmtd}(rootfs),-(rootfs_data)), which U-Boot
+# fills in when it runs bootcmd. Saved like that, the list could not be added
+# up, and every upgrade of a Tapo C310 V2.20 (ssc335, split layout) was refused
+# as "cannot turn into the split one". The list is read with the env's values;
+# the variables outside it stay for U-Boot.
+VAR_ARGS='mem=${osmem} console=ttyAMA0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=hi_sfc:256k(boot),256k(env),2048k(kernel),${rootmtd}(rootfs),-(rootfs_data) mmz=${mmz}'
+xm_env "$VAR_ARGS"
+printf 'rootmtd=5120k\n' > "$SB/tmp/env.vars"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = 'mem=${osmem} console=ttyAMA0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=hi_sfc:256k(boot),256k(env),-(firmware) mmz=${mmz}' ] &&
+    [ "$(flash_at 2 0x80000 0x80000 8)" = "$FW_HEAD" ] &&
+    blob_files 3 "$XM_OVL" 0x280000 | grep -q 'etc/marker'; then
+    ok "a slot sized by an env variable: read with its value, bootargs rewritten, the image and settings land"
+else
+    bad "mtdparts with an env variable, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+
+# A split map that names a variable needs no change, and gets none.
+xm_env 'console=ttyAMA0,115200 mtdparts=hi_sfc:256k(boot),${envsz}(env),-(firmware)'
+printf 'envsz=256k\n' > "$SB/tmp/env.vars"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log" &&
+    [ "$(flash_at 2 0x80000 0x80000 8)" = "$FW_HEAD" ]; then
+    ok "a split mtdparts that names an env variable is left alone"
+else
+    bad "split mtdparts with an env variable, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A variable the env does not hold, or one holding something other than a
+# plain size, leaves the layout unknown: refused before anything changes.
+for vars in 'other=1' 'rootmtd=${rootsize}' 'rootmtd=5120k(rootfs),64k'; do
+    xm_env "$VAR_ARGS"
+    printf '%s\n' "$vars" > "$SB/tmp/env.vars"
+    run -z --archive="$SB/tmp/fw.tgz"
+    if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+        ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log" &&
+        [ "$(cat "$SB/tmp/env.bootargs")" = "$VAR_ARGS" ] &&
+        [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+        ok "an env variable in mtdparts that cannot be filled in ($vars) is refused, nothing written"
+    else
+        bad "unfillable env variable ($vars), rc=$RC out='$OUT'"
+    fi
+done
 
 # A 3.x kernel gives no partition offsets in sysfs (they came in 4.1): the
 # 3.18 of the Hi3516CV300 and Hi3519V101 families and Hi3536CV100, the 3.0
