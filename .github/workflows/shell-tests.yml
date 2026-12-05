@@ -366,6 +366,9 @@ jobs:
           if [ "${{ needs.vigil-supervise.result }}" != "success" ]; then
             echo "::error::S95vigil supervisor tests did not succeed"; exit 1
           fi
+          if [ "${{ needs.wlan-recover.result }}" != "success" ]; then
+            echo "::error::wlan-recover tests did not succeed"; exit 1
+          fi
           if [ "${{ needs.camera-mac.result }}" != "success" ]; then
             echo "::error::the MAC the camera gives itself did not succeed"; exit 1
           fi
