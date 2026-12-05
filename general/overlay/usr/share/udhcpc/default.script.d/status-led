@@ -1,0 +1,8 @@
+#!/bin/sh
+# The lease as a status LED state (status-led does nothing on a board that
+# does not describe its LEDs): looking for an address, have one, lost it.
+case "$1" in
+	deconfig) exec status-led connecting ;;
+	bound | renew) exec status-led online ;;
+	leasefail | nak) exec status-led offline ;;
+esac
