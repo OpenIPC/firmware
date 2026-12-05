@@ -1,6 +1,8 @@
 config BR2_PACKAGE_NVTNPU_MODELS
 	bool "nvtnpu-models"
 	default n
+	# it brings kdrv_ai.ko along, which only that package installs
+	depends on BR2_PACKAGE_NOVATEK_OSDRV_NT9856X
 	help
 	  YOLOv8n object detector compiled for the CNN engine of the
 	  NT9856x (NT98562, NT98566), for majestic's object detection.
