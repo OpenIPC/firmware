@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 44c35d65e91e84d1628b05830d6f548f134b2ddf
+HISILICON_OPENSDK_VERSION = 8ea0e64f06275e2b4f984bf6625551ee6bbb5309
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
@@ -296,6 +296,7 @@ HISILICON_OPENSDK_SENSORS_hi3516cv200 = \
 	aptina_9m034/libsns_9m034 \
 	aptina_ar0230/libsns_ar0230 \
 	ar0130/libsns_ar0130 \
+	galaxycore_gc2053/libsns_gc2053 \
 	omnivision_ov2710/libsns_ov2710 \
 	omnivision_ov2718/libsns_ov2718 \
 	omnivision_ov9712/libsns_ov9712 \
