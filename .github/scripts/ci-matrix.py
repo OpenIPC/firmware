@@ -151,9 +151,8 @@ ALL_BOARDS = [
     # The V200 series: the xm530 family's kernel, built per chip.
     "xm530v200_lite", "xm533_lite", "xm535d1_lite", "xm535d2_lite", "xm535w1_lite",
     "xm232_lite",
-    # The XM8520D and XM8521DV200 DVRs: the same kernel, SATA and the split
-    # NOR layout, openxiongmai's open media modules.
-    "xm8520d_lite", "xm8521dv200_lite",
+    # xm8520d_lite and xm8521dv200_lite (the XM8520D and XM8521DV200 DVRs) are
+    # in WEEKLY_BOARDS
     # Ultimate
     "ssc333_ultimate", "ssc335_ultimate", "ssc335de_ultimate", "ssc337_ultimate",
     "ssc337de_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc378de_ultimate",
@@ -314,7 +313,9 @@ SMOKE_BOARDS = [
 # The Axera boards are new and not yet run on a camera, so a weekly image is
 # enough until they are (#2670); ax630c_lite (Sipeed MaixCAM2, an SD card
 # image) has been booted only in QEMU. rk3588_lite and rk3568_lite (SD-card and
-# eMMC images, about half an hour each) have run on no board yet.
+# eMMC images, about half an hour each) have run on no board yet. The XM8520D
+# and XM8521DV200 DVRs (the same kernel, SATA and the split NOR layout,
+# openxiongmai's open media modules) are built weekly as well.
 #
 # A pull request builds them only for a change nothing else covers: their own
 # defconfigs, their board directory, or a package no nightly board builds. A
@@ -327,7 +328,8 @@ SMOKE_BOARDS = [
 # nightly that skips because HEAD has not moved skips them too; they wait for the
 # next WEEKLY_DAY with a new commit.
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
-                 "ax630c_lite", "rk3588_lite", "rk3568_lite"]
+                 "ax630c_lite", "rk3588_lite", "rk3568_lite",
+                 "xm8520d_lite", "xm8521dv200_lite"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
