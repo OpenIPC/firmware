@@ -4759,6 +4759,31 @@ for c in gk7205v200 ssc338q hi3516cv6xx; do
         bad "--channel, $c: expected 'Download from $want', rc=$RC out='$OUT'"
     fi
 done
+# A board built weekly (ci-matrix.py's WEEKLY_BOARDS) is missing from the
+# weekday builds a channel names. --channel takes its newest build that has it;
+# --build still means the one build named, and refuses.
+printf '@channel stable nightly-2\nnightly-2 gk7205v200_lite nor %s\nnightly-1 gk7205v200_lite nor %s\nnightly-1 ssc338q_lite nor %s\n' \
+    "$F/openipc.gk7205v200-nor-lite.tgz" "$F/openipc.gk7205v200-nor-lite.tgz" \
+    "$F/openipc.ssc338q-nor-lite.tgz" > "$SB/manifest.flat"
+reset_env; set_meminfo 8192; STUB_DL_BYTES=8691055
+set_platform ssc338q_lite; STUB_SOC=ssc338q
+RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
+run -z --channel=stable
+if printf '%s' "$OUT" | grep -qF "Resolved nightly-1 for ssc338q_lite" &&
+    printf '%s' "$OUT" | grep -qF "Download from $F/openipc.ssc338q-nor-lite.tgz" && nothing_wrote; then
+    ok "--channel, a board missing from the channel's build takes its newest build"
+else
+    bad "--channel fallback: expected nightly-1, rc=$RC out='$OUT'"
+fi
+reset_env; set_meminfo 8192; STUB_DL_BYTES=8691055
+set_platform ssc338q_lite; STUB_SOC=ssc338q
+RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
+run -z --build=nightly-2
+if [ "$RC" != 0 ] && printf '%s' "$OUT" | grep -qF "No artifact for ssc338q_lite in nightly-2"; then
+    ok "--build, a build without this board is refused, not swapped for another"
+else
+    bad "--build=nightly-2 must refuse, rc=$RC out='$OUT'"
+fi
 rm -f "$SB/manifest.flat"
 unset STUB_SOC STUB_SPLIT_PUBLISHED
 

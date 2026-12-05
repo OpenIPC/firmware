@@ -2542,6 +2542,21 @@ download_firmware() {
 			[ -z "$build_id" ] && die "Unknown channel/build"
 			platform=$(manifest_platform)
 			url=$(resolve_url "$build_id" "$platform" "$(pkg_flash)")
+			# A channel names the newest build, and not every board is in
+			# every build: ci-matrix.py's WEEKLY_BOARDS are built on Sunday's
+			# nightly only, so on the other six days the channel's build has
+			# no artifact for them and --channel refused a camera whose
+			# image was published days before. A channel asks for this
+			# camera's newest image, so it takes the newest build that has
+			# one. --build names one build, and stays exactly that build.
+			if [ -z "$url" ] && [ -n "$channel" ]; then
+				local newest=$(manifest_builds | head -1)
+				if [ -n "$newest" ]; then
+					echo "$build_id has no $platform image; its newest is $newest"
+					build_id=$newest
+					url=$(resolve_url "$build_id" "$platform" "$(pkg_flash)")
+				fi
+			fi
 			[ -z "$url" ] && die "No artifact for $platform in $build_id"
 			# The manifest lists the plain package, which older cameras
 			# install from; the -split one sits beside it under its own name.
