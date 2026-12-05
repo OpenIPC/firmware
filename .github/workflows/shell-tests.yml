@@ -376,6 +376,9 @@ jobs:
           if [ "${{ needs.vigil-supervise.result }}" != "success" ]; then
             echo "::error::S95vigil supervisor tests did not succeed"; exit 1
           fi
+          if [ "${{ needs.ntp-peers.result }}" != "success" ]; then
+            echo "::error::NTP servers from DHCP option 42 tests did not succeed"; exit 1
+          fi
           if [ "${{ needs.camera-mac.result }}" != "success" ]; then
             echo "::error::the MAC the camera gives itself did not succeed"; exit 1
           fi
