@@ -139,8 +139,10 @@ insert_ko() {
     #insmod hdal/kdrv_dis/kdrv_dis.ko
 
     #ai
-    #insmod hdal/kdrv_ai/kdrv_ai.ko
-    #insmod hdal/kdrv_ai/kdrv_ai.ko ai_net_supported_num=1;
+    # The CNN engine, for majestic's object detection: installed only
+    # where the image carries a model for it (nvtnpu-models), which needs
+    # this driver and none of the kflow_* below.
+    [ -f hdal/kdrv_ai/kdrv_ai.ko ] && insmod hdal/kdrv_ai/kdrv_ai.ko ai_net_supported_num=1
     #insmod hdal/kflow_cnn/kflow_cnn.ko;
     #insmod hdal/kflow_nue/kflow_nue.ko;
     #insmod hdal/kflow_nue2/kflow_nue2.ko;

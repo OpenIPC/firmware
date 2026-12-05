@@ -1,0 +1,13 @@
+config BR2_PACKAGE_NVTNPU_MODELS
+	bool "nvtnpu-models"
+	default n
+	help
+	  YOLOv8n object detector compiled for the CNN engine of the
+	  NT9856x (NT98562, NT98566), for majestic's object detection.
+	  Eight classes: person, bicycle, car, motorcycle, bus, truck, cat
+	  and dog (majestic reports them as human, vehicle and animal).
+	  Also has novatek-osdrv-nt9856x install and load kdrv_ai.ko, the
+	  only part of the vendor's AI stack the model needs. Majestic uses
+	  it only on a board with more than 64 MB of DRAM. AGPL-3.0.
+
+	  https://github.com/OpenIPC/nvtnpu-models
