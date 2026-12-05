@@ -1,8 +1,15 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.90
+scr_version=1.0.91
 
 args="$@"
+# The arguments again, each quoted for eval: self_update runs the fetched copy
+# with them, and $args would split a path with a space in it into two options.
+args_q=
+for _a in "$@"; do
+	args_q="$args_q '$(printf '%s' "$_a" | sed "s/'/'\\\\''/g")'"
+done
+unset _a
 LOCK_FILE=/tmp/sysupgrade.lock
 # Cross-repo contract with majestic. While this exists, majestic is in charge of
 # putting itself back after a failed upgrade and must not be restarted from
@@ -172,6 +179,9 @@ die() {
 		# Before majestic is back: its media buffers come from the zone the
 		# stage maps, and the zone's allocator does not know the stage is there.
 		release_mmz_stage
+		# check_handoff may have taught init a ::restart: entry; a run that
+		# stops here takes it back, as ramfs_discard does.
+		untaught_init
 		restore_resources
 		# Only ever remove a lock this process owns. die() is reachable before
 		# create_lock has run (get_system_info, called from print_sysinfo, can
@@ -221,7 +231,7 @@ rootfs_image() {
 
 kernel_image() {
 	[ -n "$kernel_file" ] && { echo "$kernel_file"; return 0; }
-	[ "$ubi_layout" = "ubifs" ] && { echo "/tmp/fitImage.$image_soc"; return 0; }
+	[ "$ubi_layout" = "ubifs" ] && { echo "$stage_dir/fitImage.$image_soc"; return 0; }
 	echo "$stage_dir/uImage.$image_soc"
 }
 
@@ -239,9 +249,16 @@ rootfs_device() {
 # (none under -n). Bytes, or nothing when sysfs cannot say.
 UBIFS_OVERLAY_MIN_LEBS=24
 ubifs_rootfs_room() {
-	local r="$UBI_SYS/${ubi_rootfs_dev#/dev/}" d="$UBI_SYS/${ubi_data_dev#/dev/}" usable ebs debs=0 keep=0
+	local r="$UBI_SYS/${ubi_rootfs_dev#/dev/}" d="$UBI_SYS/${ubi_data_dev#/dev/}" usable ebs debs=0 keep=0 free
 	usable=$(cat "$r/usable_eb_size" 2>&3) && ebs=$(cat "$r/reserved_ebs" 2>&3) || return 0
 	[ -n "$ubi_data_dev" ] && debs=$(cat "$d/reserved_ebs" 2>&3 || echo 0)
+	# And the device's free blocks: rewrite_ubifs resizes into them too. A
+	# rootfs_data lost to a power cut between ubirmvol and ubimkvol leaves all
+	# of its blocks free, and without them every later upgrade was refused.
+	free=${ubi_rootfs_dev#/dev/}
+	free=$(cat "$UBI_SYS/${free%_*}/avail_eraseblocks" 2>&3 || echo 0)
+	case "$free" in ''|*[!0-9]*) free=0 ;; esac
+	debs=$((debs + free))
 	[ "1" = "$clear_overlay" ] || keep=$((${overlay_kb:-0} * 1024))
 	# $1 replaces the settings estimate, for the caller that has measured them.
 	[ -n "$1" ] && keep=$1
@@ -255,6 +272,7 @@ ubifs_rootfs_room() {
 rootfs_ubi_volume() {
 	[ "$ubi_layout" = "ubiblock" ] && { echo "$ubi_rootfs_dev"; return 0; }
 	[ -z "$ubi_layout" ] || return 0
+	[ -n "$rootfs_gluebi_vol" ] && { echo "$rootfs_gluebi_vol"; return 0; }
 	local m=$(get_device rootfs) d v= n=0
 	[ "$m" != "/dev/" ] && [ "$(cat "$MTD_SYS/${m#/dev/}/type" 2>&3)" = ubi ] ||
 		return 0
@@ -496,8 +514,10 @@ check_combined_fits() {
 	[ -n "$(nor_split_overlay_mp)" ] && split_overlay_mounted=1
 	[ $((ovl + blob)) -le "$end" ] ||
 		die "$x and the settings do not fit the flash: the image ends at $(printf 0x%x "$ovl"), the settings need $((blob / 1024)) KB, the flash ends at $(printf 0x%x "$end"). Nothing was written; -n upgrades without the settings."
+	nor_split_writable ||
+		die "The flash the image goes to is read-only to this kernel (a partition marked ro in the mtdparts it booted with). Nothing was written."
 	split_bootargs=$(nor_split_bootargs "$(nor_split_base)" "$(stat -c %s "$x")") ||
-		die "The bootloader passes the kernel a flash layout this upgrade cannot turn into the split one ($(fw_printenv -n bootargs 2>&3 | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p')). The new kernel would look for its root in the old place and not boot. Nothing was written."
+		die "The bootloader passes the kernel a flash layout this upgrade cannot turn into the split one ($({ fw_printenv -n bootargs 2>&3 | grep mtdparts= || cat /proc/cmdline 2>&3; } | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p' | head -1)). The new kernel would look for its root in the old place and not boot. Nothing was written."
 }
 
 # Every image this run will write, judged against its partition while the camera
@@ -741,7 +761,14 @@ is_ubifs() {
 # into a ubiblock one, flashes cleanly and never mounts again. The kernel's
 # rootfstype is fixed by the bootloader environment, which no upgrade rewrites.
 check_rootfs_format() {
-	[ -n "$ubi_layout" ] || return 0
+	# No UBI layout: the rootfs is a squashfs, in a NOR slot or a gluebi
+	# volume. A UBIFS image (the -nand- package's) written there does not
+	# mount, and nothing further along would have said so.
+	if [ -z "$ubi_layout" ]; then
+		is_ubifs "$1" &&
+			die "This camera boots a squashfs rootfs, and $1 is a UBIFS image (from a NAND package). Nothing was written."
+		return 0
+	fi
 	if [ "$ubi_layout" = "ubifs" ] && ! is_ubifs "$1"; then
 		die "This camera boots a UBIFS rootfs, and $1 is not one. Nothing was written."
 	fi
@@ -812,7 +839,7 @@ verify_ubifs_rootfs() {
 	elif [ -n "$fsoc" ]; then
 		echo "SoC from the $witness kernel beside it: $fsoc"
 		check_soc "$fsoc"
-	elif [ "1" = "$remote_update" ] && [ -z "$archive" ]; then
+	elif [ "1" = "$remote_update" ] && [ -z "$archive" ] && [ -z "$rootfs_file" ]; then
 		# A download, named for this camera's model. A local archive is
 		# named by whoever made it, so it does not count.
 		echo_c 33 "The image is pinned to '$model' by its artifact name."
@@ -859,7 +886,14 @@ verify_rootfs() {
 			die "$verdict"
 		fi
 		[ -n "$verdict" ] && echo "$verdict"
-		compare_versions "$system_version" "$rootfs_version" && exit_update=1
+		# The version string with the build's time stamp: GITHUB_VERSION is
+		# the branch, commit and day only, the same for every variant built
+		# from one commit (lite and ultimate, a builder profile and the generic
+		# image) and for every local build that day. Taken as "same version",
+		# the rootfs was skipped while the kernel, judged by its own time
+		# stamp, went down -- the half-upgrade this check sits here to prevent.
+		compare_versions "$system_version $system_stamp" \
+			"$rootfs_version $(get_system_stamp "$y")" && exit_update=1
 		umount "$y"
 	else
 		# Unmountable is not a defect in the image. It usually means the RUNNING
@@ -892,7 +926,9 @@ verify_rootfs() {
 			die "Cannot verify that an unmountable rootfs is built for this camera's device profile ('$system_platform'). Nothing was written. Pass --force_soc if you are sure it is."
 		elif soc_guarded_by_kernel "$2"; then
 			echo_c 33 "Skipping the rootfs version/SoC pre-check; the SoC is validated from the kernel image header instead."
-		elif [ "1" = "$remote_update" ]; then
+		elif [ "1" = "$remote_update" ] && [ -z "$rootfs_file" ]; then
+			# Only a downloaded image has the name: a --rootfs= file is the
+			# operator's, whatever else this run fetched.
 			echo_c 33 "Skipping the rootfs version/SoC pre-check; the image is pinned to '$model' by its artifact name."
 		else
 			losetup -d "$loop" 2>/dev/null
@@ -1165,6 +1201,29 @@ nor_read_at() {
 	done
 }
 
+# The md5 of the $2 bytes at absolute offset $1, read from the chip; fails
+# when they do not read whole. Two passes, the length and then the sum: the
+# image is too large to keep a copy of in RAM.
+nor_range_md5() {
+	local n
+	n=$(nor_read_at "$1" "$2" | wc -c) && [ "$n" -eq "$2" ] || return 1
+	nor_read_at "$1" "$2" | md5sum | cut -d' ' -f1
+}
+
+# Whether this kernel lets every partition the image goes through be written:
+# MTD_WRITEABLE (0x400) in each one's sysfs flags. A partition the booted
+# mtdparts marked "ro" (a vendor's 2048k(kernel)ro) refuses the write before a
+# byte lands -- after the env has been given the split layout. Unknown flags
+# count as writable, as they always have.
+nor_split_writable() {
+	local dev off size flags
+	nor_split_devs | while read -r dev off size; do
+		flags=$(cat "$MTD_SYS/$dev/flags" 2>&3) || continue
+		case "$flags" in 0x*|0X*|[0-9]*) ;; *) continue ;; esac
+		[ $((flags & 0x400)) -ne 0 ] || exit 1
+	done
+}
+
 # Running from the split layout: one "firmware" partition from the firmware
 # area to the end of the chip, the kernel's own partitions inside it.
 nor_split_running() {
@@ -1186,8 +1245,20 @@ mtdparts_bytes() {
 # written at $1: "ok" (a "firmware" partition there, long enough), or
 # "rewrite <parts>" (the fixed slots, the kernel's at $1: everything from it on
 # becomes -(firmware)). Fails for anything else.
+#
+# The fixed slots may carry a firmware alias over them, placed at $1: OpenIPC
+# U-Boot's scan gives it the kernel and rootfs slots, 7168k on the lite pair.
+# A split image is not held to those slots, and one larger than the alias is
+# the slots' rewrite, not a refusal: the alias goes with the slots.
+#
+# Nor is an alias long enough "ok" while a rootfs_data of its own sits beside
+# it. The kernel divides the alias, and the squashfs parser gives the slack
+# after the image a rootfs_data too (drivers/mtd/mtdpart.c, split_firmware):
+# two partitions of that name, and /init, which looks the overlay up by it,
+# mounts neither -- the settings start from defaults at every boot.
 nor_split_map() {
 	local base=$1 len=$2 mp=$3 e size name n eoff off=0 pre= kpre= kfound= placed= ended=
+	local fwseen= fwok= rdata=
 	case "$mp" in *';'*|*:*:*) return 1 ;; esac
 	[ "${mp%%:*}" != "$mp" ] || return 1
 	for e in $(echo "${mp#*:}" | tr ',' ' '); do
@@ -1200,15 +1271,20 @@ nor_split_map() {
 			*@*)
 				eoff=$(mtdparts_bytes "${size#*@}") || return 1
 				size=${size%%@*}
-				placed=1 ;;
+				[ "$name" = firmware ] || placed=1 ;;
 			*) [ -z "$ended" ] || return 1 ;;   # after "-", only placed entries
 		esac
 		if [ "$size" = - ]; then n=-; else n=$(mtdparts_bytes "$size") || return 1; fi
 		if [ "$name" = firmware ]; then
-			[ "$eoff" -eq "$base" ] && { [ "$n" = - ] || [ "$n" -ge "$len" ]; } || return 1
-			echo ok
-			return 0
+			[ "$eoff" -eq "$base" ] && [ -z "$fwseen" ] || return 1
+			fwseen=1
+			{ [ "$n" = - ] || [ "$n" -ge "$len" ]; } && fwok=1
+			# Judged once the whole list is read: too short, or beside a
+			# rootfs_data, it goes with the slots below or is refused there.
+			if [ "$n" = - ]; then ended=1; else off=$((eoff + n)); fi
+			continue
 		fi
+		[ "$name" = rootfs_data ] && rdata=1
 		if [ "$name" = kernel ] && [ "$eoff" -eq "$base" ] && [ -z "$kfound" ]; then
 			kfound=1
 			kpre=$pre
@@ -1216,6 +1292,10 @@ nor_split_map() {
 		if [ "$n" = - ]; then ended=1; else off=$((eoff + n)); fi
 		pre="$pre$e,"
 	done
+	if [ -n "$fwok" ] && [ -z "$rdata" ]; then
+		echo ok
+		return 0
+	fi
 	# The fixed slots in order, with nothing placed by @ to lose in the rewrite.
 	[ -n "$kfound" ] && [ -z "$placed" ] || return 1
 	echo "rewrite $kpre-(firmware)"
@@ -1244,7 +1324,17 @@ nor_split_bootargs() {
 		[ "$(nor_split_map "$base" "$len" "${mp%%[ 	]*}")" = ok ]
 		return
 	fi
-	case "$args" in *mtdparts=*) ;; *) return 0 ;; esac
+	case "$args" in *mtdparts=*) ;; *)
+		# The saved bootargs name no layout. Either the device tree carries
+		# the partitions -- and then the command line has none either -- or
+		# U-Boot composes the command line elsewhere (in bootcmd), which this
+		# cannot rewrite: what it passed this boot is what the new kernel gets.
+		args=$(cat /proc/cmdline 2>&3)
+		case "$args" in *mtdparts=*) ;; *) return 0 ;; esac
+		mp=${args#*mtdparts=}
+		[ "$(nor_split_map "$base" "$len" "${mp%%[ 	]*}")" = ok ]
+		return ;;
+	esac
 	mp=${args#*mtdparts=}
 	mp=${mp%%[ 	]*}
 	case "$mp" in
@@ -1269,9 +1359,13 @@ nor_split_bootargs() {
 # Put the env partition back as it was (busybox only, so the RAM root can too),
 # and check it is.
 nor_split_env_restore() {
-	[ "1" = "$split_env_saved" ] && [ -s "$split_env_copy" ] && [ -n "$split_env_dev" ] || return 0
-	if dd if="$split_env_copy" of="$split_env_dev" bs=65536 conv=fsync 2>&3 &&
-		cmp -s "$split_env_copy" "$split_env_dev"; then
+	[ "1" = "$split_env_saved" ] || return 0
+	# The copy was taken (split_env_saved says so) and is gone: /tmp lost on
+	# the way through the pivot. Say so as loudly as a failed write -- the
+	# camera does not boot its current firmware on the split mtdparts.
+	if [ -s "$split_env_copy" ] && [ -n "$split_env_dev" ] &&
+		dd if="$split_env_copy" of="$split_env_dev" bs=65536 conv=fsync 2>&3 &&
+		cmp -s "$split_env_copy" "${split_env_chr:-$split_env_dev}"; then
 		split_env_saved=
 		echo_c 33 "The bootloader's settings are back as they were."
 		return 0
@@ -1290,8 +1384,13 @@ nor_split_set_bootargs() {
 		die "The bootloader passes the kernel a fixed-slot layout, and there is no env partition to keep a copy of before changing it. Nothing was written." ;;
 	esac
 	split_env_dev=$MTDBLOCK${dev#/dev/mtd}
+	# Read (and checked) through the character device: fw_setenv writes there,
+	# behind mtdblock's page cache, so a copy read through mtdblock can be one
+	# from earlier in this uptime and putting it back would undo what came since.
+	split_env_chr=$MTDCHR${dev#/dev/mtd}
 	split_env_copy=/tmp/env.before-split
-	dd if="$split_env_dev" of="$split_env_copy" bs=65536 2>&3 && [ -s "$split_env_copy" ] ||
+	split_env_new=/tmp/env.split
+	dd if="$split_env_chr" of="$split_env_copy" bs=65536 2>&3 && [ -s "$split_env_copy" ] ||
 		die "Could not keep a copy of the bootloader's settings before changing them. Nothing was written."
 	split_env_var=$var
 	split_env_was=$(fw_printenv -n "$var" 2>&3)
@@ -1307,6 +1406,14 @@ nor_split_set_bootargs() {
 			die "The bootloader did not take the split layout's mtdparts. Nothing was written."
 		die "The bootloader did not take the split layout's mtdparts, and its old settings could not be restored (above). Nothing else was written."
 	fi
+	# What the env partition holds now. The flash phase writes only while it
+	# still holds this: a hand-off that went through just as its wait ran out
+	# found the old settings put back (hand_off_pid1), and the image must not
+	# go down under them.
+	dd if="$split_env_chr" of="$split_env_new" bs=65536 2>&3 && [ -s "$split_env_new" ] || {
+		nor_split_env_restore
+		die "Could not read back the bootloader's settings after changing them. Nothing was written."
+	}
 	echo_c 37 "\nBootloader: $was"
 	if [ "$var" = bootargs ]; then
 		echo_c 37 "  becomes $(echo "$val" | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p'), so the new kernel finds its own partitions."
@@ -1383,6 +1490,13 @@ do_update_firmware_split() {
 		die "$x runs past the end of its squashfs. Nothing was written."
 	end=$(nor_split_end)
 	[ -n "$end" ] || die "The flash layout is neither the split one nor fixed slots this upgrade can turn into it. Nothing was written."
+	# The env as nor_split_set_bootargs left it, or no write: a hand-off that
+	# went through just as hand_off_pid1 gave up on it finds the old settings
+	# put back, and the image must not go down under them.
+	if [ "1" = "$split_env_saved" ] && [ -s "$split_env_new" ] &&
+		! cmp -s "$split_env_new" "${split_env_chr:-$split_env_dev}"; then
+		die "The bootloader's settings are no longer the ones this run saved for the split layout (put back by a hand-off that gave up, or changed meanwhile). Nothing was written."
+	fi
 	rm -f "$blob" "$tgz"
 	quiesce_overlay
 	mp=$(nor_split_overlay_mp)
@@ -1402,8 +1516,13 @@ do_update_firmware_split() {
 		overlay_mounted_here=1
 	fi
 	if [ "1" != "$clear_overlay" ] && [ -n "$mp" ]; then
-		tar -C "$mp" -cf - . 2>&3 | gzip > "$tgz" ||
+		# tar's status carried past the pipe: a read error half-way used to
+		# leave a short archive that gzip closed cleanly and /init restored
+		# in part, saying nothing.
+		{ tar -C "$mp" -cf - . 2>&3; echo $? > "$tgz.rc"; } | gzip > "$tgz" &&
+			[ "$(cat "$tgz.rc" 2>&3)" = 0 ] ||
 			die "Could not copy the settings into RAM. Nothing was written; -n upgrades without them."
+		rm -f "$tgz.rc"
 		# Read-only, but still a filesystem on the flash about to be
 		# rewritten: let go of it before the write, or do not write.
 		if [ "1" = "$overlay_mounted_here" ]; then
@@ -1415,17 +1534,46 @@ do_update_firmware_split() {
 		# Length 0: the first boot erases the overlay and restores nothing.
 		: > "$tgz"
 	fi
-	printf 'OPENIPC-OVL1%012d' "$(stat -c %s "$tgz")" > "$blob"
-	cat "$tgz" >> "$blob" && rm -f "$tgz"
+	# Every step checked, and the result measured against what it should be:
+	# a /tmp that filled up cut the blob short without a word, and the size
+	# check and the read-back below then judged the short file.
+	local tsz bsz
+	tsz=$(stat -c %s "$tgz") &&
+		printf 'OPENIPC-OVL1%012d' "$tsz" > "$blob" &&
+		cat "$tgz" >> "$blob" &&
+		[ "$(stat -c %s "$blob")" -eq $((24 + tsz)) ] ||
+		die "Could not stage the settings in RAM (is /tmp full?). Nothing was written; -n upgrades without them."
+	rm -f "$tgz"
 	# To a whole 64 KiB block (busybox truncate has no %SIZE).
-	local bsz=$(stat -c %s "$blob")
-	head -c $(((65536 - bsz % 65536) % 65536)) /dev/zero >> "$blob"
+	bsz=$(stat -c %s "$blob")
+	head -c $(((65536 - bsz % 65536) % 65536)) /dev/zero >> "$blob" &&
+		[ $(($(stat -c %s "$blob") % 65536)) -eq 0 ] ||
+		die "Could not stage the settings in RAM (is /tmp full?). Nothing was written; -n upgrades without them."
 	[ $((ovl + $(stat -c %s "$blob"))) -le "$end" ] ||
 		die "The new firmware and the settings do not fit the flash ($(( (ovl + $(stat -c %s "$blob") - base) / 1024 )) KB of $(( (end - base) / 1024 )) KB). Nothing was written; -n upgrades without the settings."
+	# What the range the image covers holds before the write, when the env
+	# was changed for it. A write that fails with all of that range still as
+	# it was wrote nothing: the old firmware is whole, and the env goes back
+	# for it instead of leaving it to boot on the split mtdparts (die skips
+	# the restore once the flash is marked touched). The whole range, not the
+	# first block: one block that did not stick says nothing of the others.
+	# And only when the image itself differs from it -- an equal one says
+	# nothing either.
+	local was_md5= len
+	len=$(stat -c %s "$x")
+	if [ "1" = "$split_env_saved" ]; then
+		was_md5=$(nor_range_md5 "$base" "$len") || was_md5=
+		[ "$was_md5" = "$(md5sum < "$x" | cut -d' ' -f1)" ] && was_md5=
+	fi
 	mark_live_flash_dirty
 	echo "Writing $x at $(printf 0x%x "$base")"
-	nor_write_tries "$x" "$base" ||
+	if ! nor_write_tries "$x" "$base"; then
+		if [ -n "$was_md5" ] && [ "$(nor_range_md5 "$base" "$len")" = "$was_md5" ]; then
+			nor_split_env_restore
+			die "Writing $x failed: the flash does not read back as the image, and reads exactly as it did before the write -- nothing reached the chip, the old firmware is whole."
+		fi
 		die "Writing $x failed: the flash does not read back as the image."
+	fi
 	nor_write_tries "$blob" "$ovl" ||
 		die "Writing the settings at $(printf 0x%x "$ovl") failed; the camera starts from defaults."
 	rm -f "$blob"
@@ -1544,12 +1692,19 @@ tls_opts() {
 # ahead, which validates no certificate the bundle does not already trust.
 # Returns 0 only when the clock moved, so the caller knows a retry is worth it.
 clock_from_http() {
-	local hdr now web
+	local hdr now web stamp
 	hdr=$(curl -s -m 15 -I --proto =http "http://${MANIFEST_URL#*://}" 2>/dev/null \
 		| sed -n 's/^[Dd]ate: //p' | tr -d '\r')
 	web=$(TZ=UTC0 date -D '%a, %d %b %Y %H:%M:%S' -d "${hdr% GMT}" +%s 2>/dev/null)
 	now=$(date +%s)
 	[ -n "$web" ] && [ "$web" -gt "$now" ] || return 1
+	# Plain HTTP, so anyone in the path can name the date. Forward-only as it
+	# is, one far in the future would make every certificate look expired
+	# until NTP came back: nothing past twenty years from this image's build.
+	stamp=$(grep '^TIME_STAMP=' /etc/os-release 2>&3 | cut -d= -f2)
+	case "$stamp" in ''|*[!0-9]*) ;; *)
+		[ "$web" -le $((stamp + 20 * 366 * 86400)) ] || return 1 ;;
+	esac
 	date -s "@$web" >/dev/null 2>&1 || return 1
 	echo_c 33 "Clock was behind; set from the HTTP Date header: $(date)"
 }
@@ -1582,8 +1737,11 @@ For a private server with a self-signed certificate, add --insecure." ;;
 	esac
 }
 
+# One byte, not the file: a mirror that answers the GET directly (no redirect
+# to stop at) used to send the whole image here, under fetch_url's 60 s cap --
+# a slow link failed "Check your network!" before the real download began.
 probe_url() {
-	fetch_url "$1" /dev/null "Check your network!"
+	fetch_url "$1" /dev/null "Check your network!" -r 0-0
 }
 
 fetch_manifest() {
@@ -1634,7 +1792,9 @@ resolve_model_alias() {
 # Not "everything the archive brought": a plain `-k` downloads both halves and
 # writes one, and whether the other arrived intact is not this run's business.
 images_this_run() {
-	[ -f "$stage_dir/firmware.bin.$image_soc" ] && { echo "$stage_dir/firmware.bin.$image_soc"; return 0; }
+	# image_combined, not the file: a firmware.bin some earlier run or hand
+	# left in /tmp is not this run's image (download_firmware decides).
+	[ "1" = "$image_combined" ] && { echo "$stage_dir/firmware.bin.$image_soc"; return 0; }
 	[ "1" = "$update_kernel" ] && kernel_image
 	[ "1" = "$update_rootfs" ] && rootfs_image
 	return 0
@@ -1647,7 +1807,27 @@ images_this_run() {
 # Refusing those would block a perfectly good archive from installing at all --
 # a worse failure than the one this guard exists to catch.
 md5_names() {
-	awk '{ n = $2; sub(/^[*]/, "", n); while (sub(/^[.]\//, "", n)) ; print n }' "$stage_dir"/*.md5sum 2>&3
+	local m
+	m=$(md5_files)
+	[ -n "$m" ] || return 0
+	(cd "$stage_dir" && awk '{ n = $2; sub(/^[*]/, "", n); while (sub(/^[.]\//, "", n)) ; print n }' $m) 2>&3
+}
+
+# This run's unpack, one bare name per line.
+unpacked_names() {
+	awk '{ n = $0; while (sub(/^[.]\//, "", n)) ; print n }' "$unpacked_list" 2>&3
+}
+
+# Whether this run's unpack produced $1.
+unpacked_has() {
+	[ -n "$unpacked_list" ] && unpacked_names | grep -qxF "$1"
+}
+
+# The checksum manifests this run unpacked -- not every *.md5sum in the
+# staging directory: one an earlier run left there would vouch for its own
+# images, or fail every run for an image that is gone.
+md5_files() {
+	unpacked_names | grep -x '[^/]*[.]md5sum'
 }
 
 # An image no manifest mentions has not been checksummed, and must not pass for
@@ -1666,6 +1846,9 @@ check_md5_covered() {
 	local f
 	for f in $(images_this_run); do
 		[ -f "$f" ] || continue
+		# An image the operator named (--kernel=, --rootfs=) comes with no
+		# manifest; check_images_unpacked passes it over too.
+		[ "$f" = "$kernel_file" ] || [ "$f" = "$rootfs_file" ] && continue
 		md5_names | grep -qxF "${f##*/}" && continue
 		die "Nothing checksums ${f##*/}: its .md5sum never arrived, so the check
 above could not see this file. The download is incomplete. Nothing was written."
@@ -2048,6 +2231,10 @@ CMA (MMZ) area, so that is not counted."
 	if mmz_stage_possible; then
 		[ -z "$(pidof majestic 2>&3)" ] || stop_majestic_for_memory "$need"
 		stage_in_mmz "$need" && return 0
+		# The zone did not take it, and majestic may be gone now: what is
+		# free has changed, and the reading above is from before.
+		usable_ram || return 0
+		avail=$ram_kb
 	fi
 	[ "$want" -lt "$avail" ] && return 0
 	# --vigil: the NVR application holds RAM too; it goes before majestic.
@@ -2337,7 +2524,16 @@ download_firmware() {
 	if [ -n "$archive" ]; then
 		[ ! -f "$archive" ] && die "File $archive not found"
 		check_unpack_room "$archive"
-		gzip -d "$archive" -c | tar xvf - -C "$stage_dir" $(tar_excludes) >"$unpacked_list" && echo_c 32 "Local archive unpacked" || die "Cannot extract $archive"
+		[ "$(xxd -p -l 2 "$archive" 2>&3)" = 1f8b ] ||
+			die "$archive is not a .tgz (no gzip header). Nothing was written."
+		# gzip's status carried past the pipe: without it a CRC error -- the
+		# only thing that catches a flipped bit in stored blocks -- was lost
+		# behind tar's success.
+		{ gzip -d "$archive" -c; echo $? > "$unpacked_list.gz"; } |
+			tar xvf - -C "$stage_dir" $(tar_excludes) >"$unpacked_list" &&
+			[ "$(cat "$unpacked_list.gz" 2>&3)" = 0 ] && echo_c 32 "Local archive unpacked" ||
+			{ rm -f "$unpacked_list.gz"; die "Cannot extract $archive"; }
+		rm -f "$unpacked_list.gz"
 	else
 		if [ -n "$channel" ] || [ -n "$build_id" ]; then
 			fetch_manifest
@@ -2387,16 +2583,24 @@ download_firmware() {
 		# link completes. -m stays as a far outer backstop against a trickle that
 		# never trips the stall check.
 		curl --connect-timeout 30 $dl_meter --speed-limit 1024 --speed-time 60 -m 1800 \
-			-L $(tls_opts "$url") "$url" -o - | gzip -d | tar xvf - -C "$stage_dir" $(tar_excludes) >"$unpacked_list" && echo_c 32 "Received and unpacked" || die "Cannot retrieve $url"
+			-L $(tls_opts "$url") "$url" -o - | { gzip -d; echo $? > "$unpacked_list.gz"; } |
+			tar xvf - -C "$stage_dir" $(tar_excludes) >"$unpacked_list" &&
+			[ "$(cat "$unpacked_list.gz" 2>&3)" = 0 ] && echo_c 32 "Received and unpacked" ||
+			{ rm -f "$unpacked_list.gz"; die "Cannot retrieve $url"; }
+		rm -f "$unpacked_list.gz"
 	fi
 	pick_image_soc
 	if [ "1" != "$skip_md5" ]; then
-		(cd "$stage_dir" && md5sum -s -c *.md5sum) || die "Wrong checksum!"
+		# Decided from this run's unpack before the checks that ask for it.
+		unpacked_has "firmware.bin.$image_soc" && image_combined=1
+		m=$(md5_files)
+		[ -n "$m" ] || die "No checksums came with the images. Nothing was written."
+		(cd "$stage_dir" && md5sum -s -c $m) || die "Wrong checksum!"
 		check_md5_covered
 	fi
 	# The split NOR image (a uImage and the rootfs in one firmware.bin):
-	# flashed as a unit by do_update_firmware.
-	[ -f "$stage_dir/firmware.bin.$image_soc" ] && image_combined=1
+	# flashed as a unit by do_update_firmware. This run's, not a leftover.
+	unpacked_has "firmware.bin.$image_soc" && image_combined=1
 	[ "1" = "$image_soc_forced" ] && check_images_unpacked
 	return 0
 }
@@ -2520,9 +2724,21 @@ watchdog_owner() {
 # reboot cannot exec -- the #2231 failure, where the binary lives on the
 # partition just overwritten -- it bites and recovers the camera instead of
 # leaving it wedged forever.
+# Alive for as long as the shell that started it (its $$): one that died
+# mid-write -- the OOM killer on a small board -- leaves a camera that is
+# better reset by the dog than fed forever with half an image on the flash.
+flasher_alive() {
+	case "$(awk '/^State:/ { print $2; exit }' "$WDOG_PROC/$1/status" 2>&3)" in
+		'' | Z | X) return 1 ;;
+	esac
+	return 0
+}
+
 watchdog_keep() {
+	local flasher=$$
 	while :; do
 		[ -f "$WDOG_RELEASE" ] && return 0
+		flasher_alive "$flasher" || return 0
 		# The open cannot be the test. `exec` is a special builtin, so a
 		# redirection it cannot satisfy takes this shell down -- and while the
 		# owner is alive the open IS refused (measured: EPERM), so probing with
@@ -2532,10 +2748,13 @@ watchdog_keep() {
 		# moment between the two, this keeper dies and the run is no worse off
 		# than it was before there was one.
 		if ! wd_holder=$(watchdog_owner); then
-			exec 9>"$WDOG"
+			# The owner's files can outlive its fds for a moment as it exits:
+			# an open refused then is tried again, not the end of the keeper.
+			command exec 9>"$WDOG" 2>&3 || { sleep 1; continue; }
 			echo_c 33 "\nWatchdog: its owner is gone; petting $WDOG until the reboot."
 			while :; do
 				[ -f "$WDOG_RELEASE" ] && return 0
+				flasher_alive "$flasher" || return 0
 				printf 1 >&9
 				sleep 3
 			done
@@ -2701,6 +2920,9 @@ free_resources() {
 	# succeeds, so a missing pidfile would read as a live supervisor.
 	# --vigil: vigild shows this run and is stopped just before the flash.
 	[ "1" = "$vigil_update" ] || stop_vigil
+	# rc.local has nothing to stop unless rc.local.stop exists, and then
+	# nothing to start again either: restore_resources asks.
+	[ -x /etc/rc.local.stop ] && rclocal_stopped=1
 	/etc/init.d/S99rc.local stop
 	/etc/init.d/S60crond stop
 	/etc/init.d/S49ntpd stop
@@ -2782,9 +3004,14 @@ restore_resources() {
 	[ "1" = "$services_stopped" ] || return 0
 	echo_c 37 "\nRestarting the services stopped for the upgrade"
 	local s
-	for s in S01syslogd S02fakehwclock S02klogd S49ntpd S60crond S99rc.local; do
+	for s in S01syslogd S02fakehwclock S02klogd S49ntpd S60crond; do
 		[ -x /etc/init.d/$s ] && /etc/init.d/$s start >/dev/null 2>&1
 	done
+	# S99rc.local start runs /etc/rc.local again, and in the foreground: one
+	# with a loop in it hung every refused run here, lock held. Only when its
+	# stop did something, and not waited for.
+	[ "1" = "$rclocal_stopped" ] && [ -x /etc/init.d/S99rc.local ] &&
+		/etc/init.d/S99rc.local start >/dev/null 2>&1 </dev/null &
 
 	# Retract the warning free_resources sent. Reaching here means the camera
 	# is staying up -- an abort, or a deliberate --no_reboot -- so a collector
@@ -2896,6 +3123,11 @@ restore_majestic() {
 # that has not completed, a staged root the flash is still executing from —
 # rmdir fails harmlessly where a recursive delete would pull the floor out from
 # under the flash. An empty directory is all there is to remove.
+# The names `export -p` lists.
+exported_names() {
+	command export -p 2>&3 | sed -n 's/^export \([A-Za-z_][A-Za-z0-9_]*\).*/\1/p'
+}
+
 ramfs_discard() {
 	untaught_init
 	# Only ever detach a tmpfs of our own. RAM_ROOT is overridable from the
@@ -2958,11 +3190,34 @@ ramfs_discard() {
 # moved away, which is when writing to that name creates a file instead of
 # discarding output. See the note beside the `exec 3>` at the top.
 ramfs_unwind() {
+	local broken=
 	cd / 2>&3
 	mount -o move "$RAM_ROOT/tmp" /tmp 2>&3
 	mount -o move "$RAM_ROOT/proc" /proc 2>&3
 	mount -o move "$RAM_ROOT/dev" /dev 2>&3
 	mount -o move "$RAM_ROOT/sys" /sys 2>&3
+	# Still in the old root: what was exported for the flash phase goes back
+	# to plain variables, so the services restarted from here do not inherit it.
+	# Unset and set again, which keeps the value and drops the export:
+	# `export -n` is not in every sh this runs under (dash has none).
+	local v val
+	for v in $(exported_names); do
+		case "$ramfs_env_before" in *" $v "*) continue ;; esac
+		eval "val=\${$v}"
+		unset "$v" 2>&3 && eval "$v=\$val"
+	done
+	# The emergency reboot below needs the env put back first (the split
+	# layout's mtdparts are saved before the pivot), and its copy and device
+	# may still be where the moves left them, under the RAM root: so before
+	# that goes.
+	if [ ! -c /dev/null ] || [ ! -r /proc/mounts ] ||
+		! grep -q " /tmp " /proc/mounts 2>&3; then
+		broken=1
+		[ -s "$split_env_copy" ] || split_env_copy=$RAM_ROOT$split_env_copy
+		[ -e "$split_env_dev" ] || split_env_dev=$RAM_ROOT$split_env_dev
+		[ -e "$split_env_chr" ] || split_env_chr=$RAM_ROOT$split_env_chr
+		nor_split_env_restore
+	fi
 	# Lazy as a fallback: /sys carries submounts (debugfs, configfs) and a
 	# move-back that does not take leaves the tmpfs busy. Observed on an ssc30kq,
 	# where the plain umount left /ram mounted -- harmless on its own, but a
@@ -2982,8 +3237,7 @@ ramfs_unwind() {
 	#
 	# Deliberately not reboot_system(): -x must not be honoured here, and there
 	# is no state left worth tidying.
-	if [ ! -c /dev/null ] || [ ! -r /proc/mounts ] ||
-		! grep -q " /tmp " /proc/mounts 2>&3; then
+	if [ "1" = "$broken" ]; then
 		echo_c 31 "\nCould not restore /dev, /proc or /tmp after a failed pivot."
 		echo_c 31 "Rebooting instead of flashing in a broken environment."
 		echo_c 31 "Nothing was written; the camera comes back on its current firmware."
@@ -3162,6 +3416,16 @@ stage_handoff() {
 	printf '#!/bin/sh\n. /sysupgrade.env\nexec /bin/busybox ash /sysupgrade\n' \
 		> "$RAM_ROOT/sbin/init" 2>&3 || return 1
 	chmod +x "$RAM_ROOT/sbin/init" 2>&3
+	# For an init that rereads its inittab here, after the pivot: a SIGHUP
+	# from teach_init_restart still pending behind a boot that never
+	# finished (busybox init takes signals only between its stages) is
+	# handled first, before the QUIT. With no /etc/inittab in this root it
+	# falls back to its built-in one, whose shutdown "umount -a -r" finds
+	# the umount staged above, unmounts the RAM /tmp with the images and the
+	# env copy in it, and leaves this root read-only. Only the entry the
+	# hand-off needs, so a reread changes nothing else.
+	mkdir -p "$RAM_ROOT/etc" 2>&3 &&
+		echo "::restart:/sbin/init" > "$RAM_ROOT/etc/inittab" 2>&3 || return 1
 	[ -x "$RAM_ROOT/sbin/init" ]
 }
 
@@ -3200,8 +3464,15 @@ release_boot_scripts() {
 hand_off_pid1() {
 	# Relative: the cwd is the new root (enter_ramfs cd'd into it), so this is
 	# the /sysupgrade.env that /sbin/init sources.
-	export -p > ./sysupgrade.env 2>&3
-	echo "export _handoff=1" >> ./sysupgrade.env
+	# `command`: export is a special builtin, and one whose redirection fails
+	# takes the shell with it -- here past the pivot, with nothing to reboot.
+	command export -p > ./sysupgrade.env 2>&3 &&
+		echo "export _handoff=1" >> ./sysupgrade.env 2>&3 || {
+		echo_c 31 "Cannot write the state the flash phase needs; rebooting (nothing was flashed)"
+		nor_split_env_restore
+		./bin/busybox reboot -d 1 -f
+		exit 1
+	}
 	echo_c 37 "\nHanding PID 1 over to the RAM root."
 	# "This console goes quiet" was all it used to say, and over SSH it never
 	# came back: the hand-off kills dropbear, so a flash that went fine looked
@@ -3259,7 +3530,9 @@ follow_urls() {
 #     (measured on hi3516ev300).
 # Best effort throughout: when any piece is missing the flash runs as before.
 follow_start() {
-	[ -n "$FOLLOW_LOG" ] && : > "$FOLLOW_LOG" 2>&3 || return 0
+	# `command`: a failed redirection on `:`, a special builtin, would end
+	# this shell -- PID 1 here, so a kernel panic -- whatever follows the ||.
+	[ -n "$FOLLOW_LOG" ] && command : > "$FOLLOW_LOG" 2>&3 || return 0
 	busybox tail -n +1 -f "$FOLLOW_LOG" 2>&3 &
 	exec >> "$FOLLOW_LOG" 2>&1
 	follow_tail=1
@@ -3336,6 +3609,11 @@ path_after_pivot() {
 # flashes in place, exactly as before — a camera that cannot build a ramfs is
 # still better off upgrading than not.
 enter_ramfs() {
+	# What was exported before this run exported anything for the flash phase:
+	# a pivot that fails takes back the rest (ramfs_unwind), or the services
+	# restarted after it carry update_rootfs=1, skip_soc=1 and the like into
+	# every sysupgrade they start later.
+	ramfs_env_before=" $(exported_names | tr '\n' ' ') "
 	# Before touching it: is the mount point already part of the image? Recorded
 	# here rather than beside the mkdir below because every early return leads to
 	# ramfs_discard too, and it needs the answer on all of them.
@@ -3451,7 +3729,7 @@ enter_ramfs() {
 	# needs the same answer ramfs_discard does. It cannot recompute it -- by then
 	# $RAM_ROOT names a directory in the NEW root, not the one being judged.
 	export ram_root_shipped
-	export kernel_version system_version rootfs_version mount_wait abort_wait
+	export kernel_version system_version system_stamp rootfs_version mount_wait abort_wait
 	# rootfs_unmountable/rootfs_mount_err: read_candidate_build's mount of the
 	# same image failed; verify_rootfs takes its word rather than retrying.
 	export rootfs_unmountable rootfs_mount_err
@@ -3470,6 +3748,12 @@ enter_ramfs() {
 	# ramfs_kernel_file/ramfs_rootfs_file: the image paths as the pivot will
 	# leave them, worked out above before the mounts moved.
 	export ramfs_kernel_file ramfs_rootfs_file
+	# split_env_chr/split_env_new: the env read past mtdblock, and the split
+	# layout's env the flash phase must still find before it writes.
+	# rclocal_stopped: restore_resources starts rc.local only if it was stopped.
+	# rootfs_gluebi_vol: found while /sys is certainly here.
+	rootfs_gluebi_vol=$(rootfs_ubi_volume)
+	export split_env_chr split_env_new rclocal_stopped rootfs_gluebi_vol
 
 	cd "$RAM_ROOT" || { ramfs_unwind; return 1; }
 	# After this the old root is at ./mnt and still mounted — deliberately: the
@@ -3543,66 +3827,139 @@ sync_time() {
 	echo_c 33 "$(date)"
 }
 
+# Whether dotted version $1 is newer than $2 (1.0.91 over 1.0.90).
+version_newer() {
+	awk -v a="$1" -v b="$2" 'BEGIN {
+		if (a !~ /^[0-9]+([.][0-9]+)*$/) exit 1
+		n = split(a, x, "."); m = split(b, y, ".")
+		for (i = 1; i <= (n > m ? n : m); i++) {
+			if (x[i] + 0 > y[i] + 0) exit 0
+			if (x[i] + 0 < y[i] + 0) exit 1
+		}
+		exit 1
+	}'
+}
+
+# A default route in the routing table: without one nothing on the internet is
+# reachable, and an archive run decides that at once instead of waiting on a
+# DNS lookup or a connect to time out.
+has_default_route() {
+	awk 'NR > 1 && $2 == "00000000" { f = 1 } END { exit !f }' "$NET_ROUTE" 2>&3
+}
+
+# Fetch master's script to /tmp/sysupgrade.part, connect timeout $1 seconds.
+# A certificate refused for the date is tried once more after the clock is
+# set from the HTTP Date header, as fetch_url does: an archive run skips the
+# NTP sync, and a camera's clock can be far enough behind for that.
+# $2 caps each attempt as a whole.
+self_update_fetch() {
+	local rc
+	curl -s -f -L --connect-timeout "$1" --speed-limit 1024 --speed-time 30 -m "$2" \
+		--proto =https --proto-redir =https $curl_insecure -o /tmp/sysupgrade.part \
+		"https://raw.githubusercontent.com/OpenIPC/firmware/master/general/overlay/usr/sbin/sysupgrade"
+	rc=$?
+	if [ "$rc" -eq 60 ] && clock_from_http; then
+		curl -s -f -L --connect-timeout "$1" --speed-limit 1024 --speed-time 30 -m "$2" \
+			--proto =https --proto-redir =https $curl_insecure -o /tmp/sysupgrade.part \
+			"https://raw.githubusercontent.com/OpenIPC/firmware/master/general/overlay/usr/sbin/sysupgrade"
+		rc=$?
+	fi
+	return "$rc"
+}
+
 self_update() {
-	if echo "$args" | grep -E "\-(k|r|w|url|channel|build)" >/dev/null 2>&1; then
+	# The options that go online, matched whole: a pattern over the joined
+	# arguments also matched --rootfs=, --web and any path with "-r" in it.
+	#
+	# An archive run too -- the WebUI's upload and vigil's upgrade are both
+	# --archive, and they are how most cameras are upgraded, so a script on
+	# the camera that cannot do the job could otherwise never be replaced
+	# from where people upgrade. It is best effort there: with no default
+	# route the run is offline at once, and with one the connect is given
+	# seconds, not half a minute; the clock is not synced (the archive needs
+	# no network). A failure of any kind goes on with the installed script.
+	#
+	# --web used to return here (#2190): a master from before that flag
+	# would have refused it. Only a newer master is run now (below), and
+	# every one since knows --web.
+	local a online= archived= ct=30 mt=600
+	eval "set -- $args_q"
+	for a in "$@"; do
+		case "$a" in
+			-k | -r | --url=* | --channel=* | --build=*) online=1 ;;
+			--archive=*) archived=1 ;;
+		esac
+	done
+	if [ "1" = "$online" ]; then
 		sync_time
-		# The WebUI flow must not re-exec a freshly downloaded sysupgrade: a
-		# pre-patch master copy would reject --web. Time is synced; carry on.
-		[ "1" = "$web_update" ] && return
-		echo -e "\nChecking for sysupgrade update..."
-		# What lands in /tmp/sysupgrade is exec'd as root a few lines down, so:
-		# verified TLS, https only (no redirect may step down to http), -f so an
-		# error page is not kept, and staged through a rename so a transfer that
-		# died half-way cannot leave a truncated script that still carries the
-		# shebang and a foreign scr_version. And only the copy THIS run fetched is
-		# ever looked at: whatever an earlier run left behind (one made with
-		# --insecure, say) is removed first, so a failed fetch cannot fall
-		# through to it.
-		#
-		# Except the copy this run IS. The shell would go on reading the
-		# unlinked inode, but enter_ramfs copies the script by its name into
-		# the RAM root, and with the name gone and the re-fetch failed it
-		# could not: the pivot was abandoned and a fixed-slot camera's whole
-		# move to the split layout was written in place, under the processes
-		# paging from it -- bus errors, the settings blob never written, and
-		# a camera that neither came back nor rebooted (reproduced on a
-		# hi3518ev200 twin). That copy was fetched by the previous run, which
-		# exec'd it; a fetch that fails here does not consult it again.
-		[ "$(readlink -f "$0" 2>/dev/null)" = /tmp/sysupgrade ] ||
-			rm -f /tmp/sysupgrade
-		rm -f /tmp/sysupgrade.part
-		if curl -s -f -L --proto =https --proto-redir =https $curl_insecure -o /tmp/sysupgrade.part \
-			"https://raw.githubusercontent.com/OpenIPC/firmware/master/general/overlay/usr/sbin/sysupgrade" \
-			&& mv /tmp/sysupgrade.part /tmp/sysupgrade \
-			&& grep -q "#!/bin/sh" /tmp/sysupgrade; then
-			dstv=$(grep scr_version /tmp/sysupgrade | head -1 | cut -f 2 -d '=')
-			if ! [ "$scr_version" = "$dstv" ]; then
-				echo "A new version is available, trying to activate updated script..."
-				chmod +x /tmp/sysupgrade
-				echo -e "Done. Restarting...\n"
-				exec /tmp/sysupgrade $args
-				exit 1
-			else
-				echo "Same version. No update required."
-			fi
-		else
-			rm -f /tmp/sysupgrade.part
-			echo -e "\nVersion checking failed, proceeding with the installed version."
-		fi
+	elif [ "1" = "$archived" ] && has_default_route; then
+		# A slow server must not hold a local upgrade either: 20 s for the
+		# whole of each attempt (the script is a few hundred KB), on top of
+		# clock_from_http's 15 s at most.
+		ct=5 mt=20
 	else
 		echo -e "\nOffline operations."
+		return 0
+	fi
+	echo -e "\nChecking for sysupgrade update..."
+	# What lands in /tmp/sysupgrade is exec'd as root a few lines down, so:
+	# verified TLS, https only (no redirect may step down to http), -f so an
+	# error page is not kept, and staged through a rename so a transfer that
+	# died half-way cannot leave a truncated script that still carries the
+	# shebang and a foreign scr_version. And only the copy THIS run fetched is
+	# ever looked at: whatever an earlier run left behind (one made with
+	# --insecure, say) is removed first, so a failed fetch cannot fall
+	# through to it.
+	#
+	# Except the copy this run IS. The shell would go on reading the
+	# unlinked inode, but enter_ramfs copies the script by its name into
+	# the RAM root, and with the name gone and the re-fetch failed it
+	# could not: the pivot was abandoned and a fixed-slot camera's whole
+	# move to the split layout was written in place, under the processes
+	# paging from it -- bus errors, the settings blob never written, and
+	# a camera that neither came back nor rebooted (reproduced on a
+	# hi3518ev200 twin). That copy was fetched by the previous run, which
+	# exec'd it; a fetch that fails here does not consult it again.
+	[ "$(readlink -f "$0" 2>/dev/null)" = /tmp/sysupgrade ] ||
+		rm -f /tmp/sysupgrade
+	rm -f /tmp/sysupgrade.part
+	#
+	# Timeouts, so a stalled connection cannot hold a cron or scripted run
+	# forever. The copy is judged as the .part and only then put in place: a
+	# page that is not the script must not replace this run's own file when
+	# this run is /tmp/sysupgrade (enter_ramfs copies it by name). And only a
+	# NEWER copy is run: an older master would undo what this one carries --
+	# a build ahead of master tested online ran master's script instead.
+	if self_update_fetch "$ct" "$mt" && [ "$(head -1 /tmp/sysupgrade.part)" = "#!/bin/sh" ]; then
+		dstv=$(grep '^scr_version=' /tmp/sysupgrade.part | head -1 | cut -f 2 -d '=')
+		if version_newer "$dstv" "$scr_version"; then
+			echo "A new version is available ($dstv), trying to activate updated script..."
+			mv /tmp/sysupgrade.part /tmp/sysupgrade && chmod +x /tmp/sysupgrade || {
+				rm -f /tmp/sysupgrade.part
+				echo -e "\nCould not put the new version in place, proceeding with the installed version."
+				return 0
+			}
+			echo -e "Done. Restarting...\n"
+			# The same arguments, --web and --archive= among them: the new
+			# copy runs this upgrade, not a new one.
+			eval "exec /tmp/sysupgrade $args_q"
+			exit 1
+		else
+			rm -f /tmp/sysupgrade.part
+			echo "No newer version (${dstv:-unknown} on master). No update required."
+		fi
+	else
+		rm -f /tmp/sysupgrade.part
+		echo -e "\nVersion checking failed, proceeding with the installed version."
 	fi
 }
 
-check_sdcard() {
-	echo_c 33 "\nUnmounting SD card"
-	stoplist="autoupdate-kernel.img autoupdate-rootfs.img autoupdate-uboot.img"
-	local busy=0
-	while [ -n "$(mount | grep /mnt/mmc)" ]; do
-		local d=$(mount | grep /mnt/mmc | tail -1 | awk '{print $3}')
-		echo_c 34 "$d"
-		local f
-		for f in $stoplist; do
+# Refuse while a recovery file sits on a mounted card ($1, or every one):
+# U-Boot's SD autoupdate would write it over the new image at the next boot.
+sd_recovery_check() {
+	local d f
+	for d in ${1:-$(mount | grep /mnt/mmc | awk '{print $3}')}; do
+		for f in autoupdate-kernel.img autoupdate-rootfs.img autoupdate-uboot.img; do
 			echo "- checking for $d/$f"
 			if [ -f "$d/$f" ]; then
 				# die(), not a bare exit. check_sdcard runs after create_lock
@@ -3619,17 +3976,32 @@ check_sdcard() {
 				die "Cannot upgrade! Recovery file $d/$f found on the mounted SD card. Remove the card from the slot and restart sysupgrade."
 			fi
 		done
+	done
+}
+
+check_sdcard() {
+	echo_c 33 "\nUnmounting SD card"
+	local busy=0
+	while [ -n "$(mount | grep /mnt/mmc)" ]; do
+		local d=$(mount | grep /mnt/mmc | tail -1 | awk '{print $3}')
+		echo_c 34 "$d"
+		sd_recovery_check "$d"
+		# Started from a directory on the card, this run is what keeps it
+		# busy, and the five tries below ended in "in use" naming nobody.
+		case "$PWD/" in "$d"/*)
+			die "sysupgrade was started from $PWD, on the SD card, and that keeps the card from being unmounted. Run it from another directory (cd /tmp). Nothing was written." ;;
+		esac
 		# Checked, and bounded. A busy card -- majestic recording to it, a
 		# shell sitting in it -- refuses the umount, and an unchecked loop then
 		# found the same mount again and spun forever, holding the lock.
 		local entry=$(grep " $d " /proc/mounts | tail -1)
-		if umount $d 2>/dev/null; then
+		if umount "$d" 2>/dev/null; then
 			[ -n "$entry" ] && sd_unmounted="$sd_unmounted
 $entry"
 		else
 			busy=$((busy + 1))
 			if [ "$busy" -ge 5 ]; then
-				die "Cannot unmount $d: it is in use$(sd_holders $d). Stop whatever is using the card, or remove it, and restart sysupgrade."
+				die "Cannot unmount $d: it is in use$(sd_holders "$d"). Stop whatever is using the card, or remove it, and restart sysupgrade."
 			fi
 			sleep 1
 		fi
@@ -3654,6 +4026,38 @@ sd_holders() {
 }
 
 create_lock() {
+	# Taking over a stale lock is a read, a remove and a create: two runs
+	# doing it at once could each remove the other's new lock and both go on.
+	# So it is done under a mutex: a symlink whose target is the owner's pid,
+	# made in one step by ln (atomic, and never there without its owner, as
+	# a directory with a pid file in it would be for a moment). One left by a
+	# run killed inside this window -- Ctrl-C, a dropped session -- is taken
+	# over when its owner is gone, rather than refusing every later run until
+	# a reboot. A new name: ln onto a directory an older run left would make
+	# the link inside it and succeed.
+	local m rc
+	if ! ln -s "$$" "$LOCK_FILE.m" 2>/dev/null; then
+		m=$(readlink "$LOCK_FILE.m" 2>/dev/null)
+		if [ -n "$m" ] && ! kill -0 "$m" 2>/dev/null; then
+			rm -f "$LOCK_FILE.m"
+			ln -s "$$" "$LOCK_FILE.m" 2>/dev/null
+		else
+			false
+		fi || {
+			echo_c 31 "\nAnother sysupgrade process is taking the lock right now!"
+			echo "If none is, remove $LOCK_FILE.m and try again."
+			exit 1
+		}
+	fi
+	create_lock_held
+	rc=$?
+	rm -f "$LOCK_FILE.m"
+	[ "$rc" -eq 0 ] || exit 1
+	# Ownership, so die() can tell "my lock" from "somebody else's".
+	lock_owned=1
+}
+
+create_lock_held() {
 	if [ -f $LOCK_FILE ]; then
 		# The lock names its owner, so a run that was killed -- an ssh session
 		# dropped mid-upgrade -- no longer refuses every later one until a
@@ -3667,17 +4071,15 @@ create_lock() {
 		else
 			echo_c 31 "\nAnother sysupgrade process is already running!"
 			[ -z "$owner" ] && echo "If none is, remove $LOCK_FILE and try again."
-			exit 1
+			return 1
 		fi
 	fi
-	# Created with noclobber, so of two runs taking over the same stale lock
-	# only one gets it; the other finds it again and is refused.
+	# Created with noclobber: a run that never went through create_lock (an
+	# older sysupgrade) is still not overwritten.
 	if ! (set -C; echo $$ >$LOCK_FILE) 2>/dev/null; then
 		echo_c 31 "\nAnother sysupgrade process is already running!"
-		exit 1
+		return 1
 	fi
-	# Ownership, so die() can tell "my lock" from "somebody else's".
-	lock_owned=1
 }
 
 get_device() {
@@ -3864,6 +4266,8 @@ get_system_info() {
 	fi
 	kernel_version=$(get_kernel_version "$kernel_device")
 	system_version=$(get_system_version "")
+	# Read here, with the rest: the flash phase has no /etc/os-release.
+	system_stamp=$(get_system_stamp "")
 	system_platform=$(get_system_platform "")
 	flash_type=$(ipcinfo -F)
 	# 1 when the running filesystem is served from the flash this run may
@@ -3954,6 +4358,10 @@ pkg_flash() {
 
 get_system_version() {
 	grep "GITHUB_VERSION" "$1/etc/os-release" | head -1 | cut -d= -f2 | sed 's/"//g'
+}
+
+get_system_stamp() {
+	grep '^TIME_STAMP=' "$1/etc/os-release" 2>/dev/null | head -1 | cut -d= -f2
 }
 
 get_system_build() {
@@ -4186,17 +4594,21 @@ release_field() {
 # -- on a mount that hangs, that is mount_wait seconds each.
 read_candidate_build() {
 	local x n loop err ofs= soc= verdict= refusal= y=/tmp/rootfs.peek
-	to_build=$build_id to_version= to_note= kernel_only=
+	to_build=$build_id to_version= to_note= kernel_only= wipe_only=
 	if [ "1" = "$image_combined" ]; then
 		# firmware.bin: the uImage, then the squashfs at the next 64 KiB boundary.
 		x=$stage_dir/firmware.bin.$image_soc
 		n=$(nor_split_blocks "$x") && ofs="-o $((n * 65536))"
 	elif [ "1" = "$update_rootfs" ]; then
 		x=$(rootfs_image)
-	else
+	elif [ "1" = "$update_kernel" ]; then
 		# The rootfs carries the BUILD_ID, and it is not being written: the
 		# camera stays on the build it runs, with another kernel under it.
 		kernel_only=1
+		return 0
+	else
+		# -n alone: no image at all, only the settings go.
+		wipe_only=1
 		return 0
 	fi
 	[ -f "$x" ] || return 0
@@ -4251,7 +4663,9 @@ print_transition() {
 	local from=$(get_build_id) to rb listed
 	from_build=${from:-unknown}
 	to=${to_build:-unknown}
-	if [ "1" = "$kernel_only" ]; then
+	if [ "1" = "$wipe_only" ]; then
+		to="$from_build (only the settings are wiped)"
+	elif [ "1" = "$kernel_only" ]; then
 		to="$from_build, with the kernel from ${to_build:-$(kernel_image)} (the rootfs stays)"
 	elif [ -n "$to_version" ]; then
 		to="$to ($to_version)"
@@ -4384,6 +4798,9 @@ Where:
       --history         List the upgrades this camera has been through since
                         its last factory reset (from, to, when).
   -f, --force_all       Do not validate anything.
+      --force_md5       Do not check the images' checksums.
+      --force_soc       Do not check the SoC (or device profile) they are built for.
+      --force_ver       Write them even when the version is the one installed.
   -n, --wipe_overlay    Wipe overlay partition.
   -x, --no_reboot       Do not reboot after updating. Ignored when the update
                         rewrites the flash the camera is running from, which
@@ -4460,6 +4877,9 @@ reboot_system() {
 		# Before majestic is back: its media buffers come from the zone the
 		# stage maps, and the zone's allocator does not know the stage is there.
 		release_mmz_stage
+		# check_handoff may have taught init a ::restart: entry; a run that
+		# stops here takes it back, as ramfs_discard does.
+		untaught_init
 		restore_resources
 		rm $LOCK_FILE
 		restore_majestic
@@ -4484,7 +4904,7 @@ reboot_system() {
 	echo_c 37 "\nUnconditional reboot"
 	follow_flush
 	# Let the dog go, without the magic 'V' -- see watchdog_keep.
-	[ -n "$wdog_keeper" ] && : > "$WDOG_RELEASE"
+	[ -n "$wdog_keeper" ] && command : > "$WDOG_RELEASE" 2>&3
 	busybox reboot -d 1 -f
 	# As PID 1 (a handed-off flash phase) the shell must outlive that delayed
 	# reboot: PID 1 exiting is a kernel panic, which does reboot -- after
@@ -4525,6 +4945,16 @@ else
 	# whether it would have fitted is not this run's business.
 	[ "1" = "$update_rootfs" ] && [ "1" != "$exit_update" ] &&
 		check_rootfs_fits "$(rootfs_image)"
+	# A gluebi rootfs volume that has to grow is grown before the kernel is
+	# written, not by do_update_rootfs after it: ubirsvol can be refused (the
+	# old root still holding the volume), and refused then it left the new
+	# kernel over the old rootfs. Grown here, do_update_rootfs finds it long
+	# enough and does not try again.
+	if [ "1" = "$update_rootfs" ] && [ "1" != "$exit_update" ]; then
+		gvol=$(rootfs_ubi_volume)
+		[ -n "$gvol" ] && [ "$ubi_layout" != "ubiblock" ] &&
+			grow_rootfs_volume "$(rootfs_image)" "$gvol"
+	fi
 	[ "1" = "$update_kernel" ] && do_update_kernel "$kernel_file"
 	[ "1" = "$update_rootfs" ] && do_update_rootfs "$rootfs_file"
 fi
@@ -4552,7 +4982,7 @@ for i in "$@"; do
 		--kernel=*)
 			update_kernel=1
 			kernel_file="${i#*=}"
-			[ "$kernel_file" != ${kernel_file#/mnt/mmc} ] && skip_unmount=1
+			[ "$kernel_file" != "${kernel_file#/mnt/mmc}" ] && skip_unmount=1
 			shift
 			;;
 
@@ -4565,7 +4995,7 @@ for i in "$@"; do
 		--rootfs=*)
 			update_rootfs=1
 			rootfs_file="${i#*=}"
-			[ "$rootfs_file" != ${rootfs_file#/mnt/mmc} ] && skip_unmount=1
+			[ "$rootfs_file" != "${rootfs_file#/mnt/mmc}" ] && skip_unmount=1
 			shift
 			;;
 
@@ -4609,14 +5039,31 @@ for i in "$@"; do
 			update_kernel=1
 			update_rootfs=1
 			remote_update=1
-			skip_selfupdate=1
 			archive="${i#*=}"
 			shift
 			;;
 
-		-f | --force_all | --force_md5 | --force_soc | --force_ver)
+		-f | --force_all)
 			skip_md5=1
 			skip_soc=1
+			skip_ver=1
+			shift
+			;;
+
+		# Each its own check. --force_ver used to switch off the checksum as
+		# well, so reinstalling the same version flashed whatever the
+		# download or the card handed over, bit flips included.
+		--force_md5)
+			skip_md5=1
+			shift
+			;;
+
+		--force_soc)
+			skip_soc=1
+			shift
+			;;
+
+		--force_ver)
 			skip_ver=1
 			shift
 			;;
@@ -4806,7 +5253,12 @@ free_resources
 # which check_sdcard unmounts, and an archive there was then "not found" every
 # time. Everything after the unpack reads /tmp, so the card can go afterwards.
 [ "1" = "$remote_update" ] && [ -n "$archive" ] && download_firmware
-[ "1" != "$skip_unmount" ] && check_sdcard
+# An image on the card keeps the card mounted, but not its recovery files.
+if [ "1" != "$skip_unmount" ]; then
+	check_sdcard
+else
+	sd_recovery_check
+fi
 [ "1" = "$remote_update" ] && [ -z "$archive" ] && download_firmware
 
 # Now that every image is on the camera, and while the camera is still whole.
@@ -4867,6 +5319,11 @@ command -v bootcount-clear >/dev/null 2>&1 && bootcount-clear
 # A camera that ever ran the pre-verify U-Boot has verify=n saved in flash,
 # where it still overrides the built-in default; drop the key so the kernel
 # image is CRC-checked on boot again.
+# From the first env write on: a Ctrl-C or a dropped ssh session that lands
+# while fw_setenv erases the env sector takes the env with it.
+trap '' HUP INT TERM PIPE
+signals_ignored=1
+
 if command -v fw_setenv >/dev/null 2>&1; then
 	fw_setenv verify 2>/dev/null ||
 		echo_c 33 "Warning: could not clear a saved verify=n; a corrupt kernel may not be caught on boot."
@@ -4879,8 +5336,7 @@ fi
 # stray Ctrl-C, etc.) must not kill flashcp mid-write — that leaves the rootfs
 # partition partially erased and unbootable. SIG_IGN is inherited across
 # fork+exec, so this also shields the busybox flashcp child. See issue #2024.
-trap '' HUP INT TERM PIPE
-signals_ignored=1
+# (Set above, before the first env write.)
 echo_c 37 "\nProtected: flashing continues even if this terminal disconnects."
 
 # Only a run that rewrites the flash the camera is served from needs to leave
