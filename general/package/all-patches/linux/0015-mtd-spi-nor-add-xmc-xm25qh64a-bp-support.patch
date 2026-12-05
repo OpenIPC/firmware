@@ -1,0 +1,60 @@
+--- a/drivers/mtd/spi-nor/spi-nor.c
++++ b/drivers/mtd/spi-nor/spi-nor.c
+@@ -445,8 +445,7 @@
+ 
+ #ifdef CONFIG_HISI_SPI_BLOCK_PROTECT
+ 	if ((nor->level) && (addr < nor->end_addr)) {
+-		dev_err(nor->dev, "Error: The erase area was locked\n");
+-		return -EINVAL;
++		if (!nor->flash_unlock || nor->flash_unlock(nor, 0, nor->mtd.size)) { dev_err(nor->dev, "Error: The erase area was locked\n"); spi_nor_unlock_and_unprep(nor, SPI_NOR_OPS_ERASE); return -EINVAL; }
+ 	}
+ #endif
+ 	/* whole-chip erase? */
+@@ -763,7 +762,11 @@
+ 	ret = write_sr(nor, status_new);
+ 	if (ret)
+ 		return ret;
+-	return spi_nor_wait_till_ready(nor);
++	ret = spi_nor_wait_till_ready(nor);
++#ifdef CONFIG_HISI_SPI_BLOCK_PROTECT
++	if (!ret && !(status_new & mask)) { nor->level = 0; nor->end_addr = 0; }
++#endif
++	return ret;
+ }
+ 
+ /*
+@@ -1388,7 +1391,7 @@
+ 			SPI_NOR_QUAD_READ), PARAMS(paragon), CLK_MHZ_2X(80) },
+ 
+ 	/* Xinxin MXC */
+-	{ "xm25qh64a", INFO(0x207017, 0, 64 * 1024, 128, SECT_4K | SPI_NOR_DUAL_READ | SPI_NOR_QUAD_READ) },
++	{ "xm25qh64a", INFO(0x207017, 0, 64 * 1024, 128, SECT_4K | SPI_NOR_DUAL_READ | SPI_NOR_QUAD_READ | SPI_NOR_HAS_LOCK | SPI_NOR_HAS_TB) },
+ 	{ "xm25qh128a", INFO(0x207018, 0, 64 * 1024, 256, SECT_4K | SPI_NOR_DUAL_READ | SPI_NOR_QUAD_READ) },
+ 
+ 	{ },
+@@ -1522,8 +1525,7 @@
+ 
+ #ifdef CONFIG_HISI_SPI_BLOCK_PROTECT
+ 	if (nor->level && (to < nor->end_addr)) {
+-		dev_err(nor->dev, "Error: The DMA write area was locked\n");
+-		return -EINVAL;
++		if (!nor->flash_unlock || nor->flash_unlock(nor, 0, nor->mtd.size)) { dev_err(nor->dev, "Error: The DMA write area was locked\n"); spi_nor_unlock_and_unprep(nor, SPI_NOR_OPS_WRITE); return -EINVAL; }
+ 	}
+ #endif
+ 	write_enable(nor);
+@@ -1893,6 +1895,7 @@
+ 		nor->level = hisi_bp_to_level(nor, info, BP_NUM_3);
+ 		break;
+ 	case SNOR_MFR_WINBOND:
++	case 0x20:
+ 		/* BP bit convert to lock level */
+ 		if (chipsize <= _16M)
+ 			nor->level = hisi_bp_to_level(nor, info, BP_NUM_3);
+@@ -2214,6 +2217,7 @@
+ 	/* NOR protection support for STmicro/Micron chips and similar */
+ 	if (JEDEC_MFR(info) == SNOR_MFR_MICRON ||
+ 	    JEDEC_MFR(info) == SNOR_MFR_WINBOND ||
++		JEDEC_MFR(info) == 0x20 ||
+ 		info->flags & SPI_NOR_HAS_LOCK) {
+ 		nor->flash_lock = stm_lock;
+ 		nor->flash_unlock = stm_unlock;
