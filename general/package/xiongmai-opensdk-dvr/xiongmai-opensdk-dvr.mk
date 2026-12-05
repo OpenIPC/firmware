@@ -21,11 +21,18 @@ XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS = drivers/xm_mmz drivers/xm_v200_sys \
 	drivers/xm_dvr_i2s drivers/xm_v200_rtc drivers/xm_dvr_ir \
 	drivers/xm_dvr_at24c drivers/dwc2 drivers/xm_v200_usb0
 
+ifneq ($(filter xm8520d xm8536d,$(OPENIPC_SOC_MODEL)),)
+# The XM8536D NVR's vendor drivers take the XM8520D's ioctls and base
+# addresses (VI 0x30000000, VO 0x31000000, VPSS 0x33000000, var 0x36000000,
+# h265d 0x21100000), so it gets the XM8520D's variants.
+# Both: the XM530's audio codec and the rotator (loaded on the XM8536D only,
+# as its vendor loader does).
+XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS += drivers/xm_v200_acodec drivers/xm_v200_var
 ifeq ($(OPENIPC_SOC_MODEL),xm8520d)
-# its own H.265 encoder (a VC8000E), the XM530's audio codec, the I2C bus
-# by its VGA output; and its rotator, which nothing loads
-XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS += drivers/xm_dvr_h265e \
-	drivers/xm_v200_acodec drivers/xm_dvr_vga_i2c drivers/xm_v200_var
+# its own H.265 encoder (a VC8000E) and the I2C bus by its VGA output; the
+# XM8536D's vendor loader loads neither
+XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS += drivers/xm_dvr_h265e drivers/xm_dvr_vga_i2c
+endif
 XIONGMAI_OPENSDK_DVR_MODULE_MAKE_OPTS = MMZ_ALLOCATOR=list \
 	DDR_CHIP=xm8520d I2C_CHIP=xm8520d RTC_CHIP=xm8520d USB0_CHIP=xm8520d \
 	VDEC_CHIP=xm8520d VENC_LAYOUT=xm8520d RGN_CHIP=xm8520d \
