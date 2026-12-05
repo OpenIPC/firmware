@@ -66,6 +66,20 @@ VIGIL_CONF_OPTS += \
 	-DHI3521DV100_LIB_DIR=$(TOOLCHAIN_EXTERNAL_INSTALL_DIR)/sdk/lib
 endif
 
+ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3536CV100),y)
+# Hi3536CV100: vigil's hi3521dv100 platform (the same die) as its third
+# model, built against the SDK headers openhisilicon carries
+# (Hi3536CV100_SDK_V1.0.4.0) and the static MPP archives
+# hisilicon-osdrv-hi3536cv100 keeps, linked into vigild: the SDK's shared
+# libraries are uClibc-only.
+VIGIL_DEPENDENCIES = hisilicon-opensdk hisilicon-osdrv-hi3536cv100
+VIGIL_CONF_OPTS += \
+	-DVIGIL_PLATFORM=hi3521dv100 \
+	-DHI3521DV100_MODEL=hi3536cv100 \
+	-DHI3521DV100_INCLUDE_DIR=$(HISILICON_OPENSDK_DIR)/kernel/include/hi3536cv100 \
+	-DHI3521DV100_LIB_DIR=$(HISILICON_OSDRV_HI3536CV100_PKGDIR)/files/lib
+endif
+
 ifeq ($(BR2_PACKAGE_SIGMASTAR_OSDRV_INFINITY2M),y)
 # The MI headers opensigmastar carries for the i2m NVR SDK libraries that
 # sigmastar-osdrv-infinity2m ships.
