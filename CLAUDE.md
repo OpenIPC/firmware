@@ -173,6 +173,11 @@ Summarised from `pr_compliance_checklist.yaml`; the reasoning is in `best_practi
   the board's defconfig installs. `ipctool` looks installed and is not: the package ships
   `ipcinfo`, and `/usr/sbin/ipctool` is an `extutils` arm that downloads the tool at first use.
 - **No runtime patching of vendor blob memory**, and no `kallsyms` address hooking.
+- **No hook points in shared scripts.** A shared `load_<vendor>` or `openipc-claim` does
+  not source a board file or run a directory of steps. A board difference goes in that
+  board's device tree in OpenIPC/linux, which its builder profile selects. Buttons,
+  status LEDs and board power go to `reset-button` and `gpio.conf`, not to a new
+  overlay script.
 - **`*_SITE` points at an OpenIPC-org repository or a documented upstream**, never a personal
   fork, and a `*_VERSION` bump never becomes less specific than the pin it replaces — a full
   40-character SHA for anything new. `Config.in` help text must name the URL the `.mk` fetches.

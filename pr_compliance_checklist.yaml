@@ -169,6 +169,28 @@ pr_compliances:
       states the package must not be enabled on generic SoC defconfigs, or it collides
       with an existing first-class package at the same installed path.
 
+  - title: "No hook points in shared scripts"
+    compliance_label: true
+    objective: >
+      A shared load_<vendor> script serves a whole SoC family, and openipc-claim is root's
+      login shell and the gate where the EULA is accepted. A hook point in either one
+      hands its behaviour to a file nobody reviewed, and the interface is a guess until
+      a consumer exists. #3059 had load_anyka source an optional board file and call
+      board_ak_isp, board_sensor and board_modules from it, and no image shipped that
+      file. #3092 had openipc-claim run every executable in /etc/openipc/claim.d.
+    success_criteria: >
+      A board difference goes into the board's device tree in OpenIPC/linux, selected
+      from its builder profile, or into a device-tree overlay shipped from that profile.
+      A sensor goes in as an additive case arm in load_<vendor>. A module the whole
+      family can use is loaded by the package for every board.
+    failure_criteria: >
+      The diff makes a shared load_<vendor>, a shared init script or openipc-claim
+      source a board-supplied file, call a function the script does not define itself,
+      run every executable in a directory, or load a module for one named board. The
+      per-device seams that already exist are not hook points under this gate and stay
+      the sanctioned route: S30customizer running /usr/share/openipc/customizer.sh and
+      muxes.sh, the gpio.conf pin map, late-overlays.list and the excludes lists.
+
   - title: "A patch against an OpenIPC package is a bridge, not a substitute"
     compliance_label: true
     objective: >
