@@ -296,6 +296,7 @@ HISILICON_OPENSDK_SENSORS_hi3516cv200 = \
 	aptina_9m034/libsns_9m034 \
 	aptina_ar0230/libsns_ar0230 \
 	ar0130/libsns_ar0130 \
+	galaxycore_gc2053/libsns_gc2053 \
 	omnivision_ov2710/libsns_ov2710 \
 	omnivision_ov2718/libsns_ov2718 \
 	omnivision_ov9712/libsns_ov9712 \
