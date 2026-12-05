@@ -307,6 +307,12 @@ if [ "$head" = "1" ]; then
     exit 0
 fi
 [ "$out" = "-" ] && [ -n "${STUB_DL_FILE:-}" ] && cat "$STUB_DL_FILE"
+# self_update: master'"'"'s script, when a test supplies one. Each fetch is noted.
+case "$url" in */general/overlay/usr/sbin/sysupgrade)
+    echo "$url" >> "${FLASH_LOG%/*}/self-fetches"
+    [ -n "${STUB_SELF_SCRIPT:-}" ] && [ -n "$out" ] && cp "$STUB_SELF_SCRIPT" "$out"
+    ;;
+esac
 # manifest_lists_build: the rollback line streams the index to awk and stages
 # nothing in /tmp (#2976). STUB_MANIFEST_RC is a transfer that did not finish.
 case "$out:$url" in :*/manifest.flat)
@@ -676,7 +682,7 @@ run() {
         STUB_IMG_BUILD_ID="${STUB_IMG_BUILD_ID:-}" \
         HISTORY_FILE="$SB/etc/sysupgrade.history" \
         STUB_UPGRADE="${STUB_UPGRADE:-}" \
-        STUB_DL_FILE="${STUB_DL_FILE:-}" \
+        STUB_DL_FILE="${STUB_DL_FILE:-}" STUB_SELF_SCRIPT="${STUB_SELF_SCRIPT:-}" \
         STUB_FLASHCP_FAIL="${STUB_FLASHCP_FAIL:-0}" \
         STUB_FLASHCP_FAIL_DEV="${STUB_FLASHCP_FAIL_DEV:-}" \
         STUB_REMOUNT_RC="${STUB_REMOUNT_RC:-0}" \
@@ -723,7 +729,8 @@ reset_env() {
     unset STUB_IMG_MODULES STUB_IMG_ZEROTIER
     rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route" "$SB/etc/zerotier.conf"
     set_platform ssc338q_lite
-    unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC
+    unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC STUB_SELF_SCRIPT
+    rm -f "$SB/tmp/self-fetches"
     unset STUB_BIND_RC
     rm -f "$SB"/tmp/inittab.handoff*
     unset STUB_DL_BYTES STUB_ISIZE STUB_RANGE_IGNORED UNPACK_RESERVE_KB FLASH_RAM_FLOOR_KB
@@ -2442,6 +2449,67 @@ else
     bad "the running /tmp/sysupgrade was removed or the pivot was not attempted, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
 rm -f "$SB/tmp/sysupgrade"
+
+# --- self-update on the archive route and from the WebUI -------------------
+# The WebUI's upload and vigil's upgrade are --archive runs, and most cameras
+# are upgraded through them: a script there that cannot do the job has to be
+# replaceable from there. A newer master is run with the same arguments; an
+# older one is not; with no default route nothing is fetched at all.
+SELF_NEW="$SB/self-new.sh"
+printf '#!/bin/sh\nscr_version=99.0.0\necho "NEW SCRIPT RAN: $*"\nexit 0\n' > "$SELF_NEW"
+SELF_OLD="$SB/self-old.sh"
+printf '#!/bin/sh\nscr_version=0.0.1\necho "OLD SCRIPT RAN"\nexit 0\n' > "$SELF_OLD"
+
+reset_env
+make_archive "$K" "$R"
+STUB_SELF_SCRIPT="$SELF_NEW"
+run --archive="$SB/tmp/fw.tgz"
+if printf '%s\n' "$OUT" | grep -q 'Offline operations' && [ ! -s "$SB/tmp/self-fetches" ] &&
+    ! printf '%s\n' "$OUT" | grep -q 'NEW SCRIPT RAN'; then
+    ok "an archive run with no default route is offline at once: nothing fetched"
+else
+    bad "archive run without a route, out='$OUT'"
+fi
+rm -f "$SB/tmp/sysupgrade"
+
+reset_env
+set_wifi eth0 r8152 wired
+make_archive "$K" "$R"
+STUB_SELF_SCRIPT="$SELF_NEW"
+run --web --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ -s "$SB/tmp/self-fetches" ] &&
+    printf '%s\n' "$OUT" | grep -qxF "NEW SCRIPT RAN: --web --archive=$SB/tmp/fw.tgz" &&
+    nothing_wrote; then
+    ok "a WebUI archive run with a route runs a newer master, with the same arguments"
+else
+    bad "WebUI archive self-update, rc=$RC out='$OUT'"
+fi
+rm -f "$SB/tmp/sysupgrade"
+
+reset_env
+set_wifi eth0 r8152 wired
+make_archive "$K" "$R"
+STUB_SELF_SCRIPT="$SELF_OLD"
+run --archive="$SB/tmp/fw.tgz"
+if [ -s "$SB/tmp/self-fetches" ] && printf '%s\n' "$OUT" | grep -q 'No newer version (0.0.1 on master)' &&
+    ! printf '%s\n' "$OUT" | grep -q 'OLD SCRIPT RAN' && [ ! -e "$SB/tmp/sysupgrade" ]; then
+    ok "an older master is not run, and not left in /tmp"
+else
+    bad "older master, rc=$RC out='$OUT'"
+fi
+rm -f "$SB/tmp/sysupgrade"
+
+# --web online (-k -r): #2190 returned before the fetch, for a master that did
+# not know --web yet. Every newer one does.
+reset_env
+STUB_SELF_SCRIPT="$SELF_NEW"
+run --web -k -r
+if [ "$RC" -eq 0 ] && printf '%s\n' "$OUT" | grep -qxF "NEW SCRIPT RAN: --web -k -r"; then
+    ok "a WebUI online run self-updates too"
+else
+    bad "WebUI online self-update, rc=$RC out='$OUT'"
+fi
+rm -f "$SB/tmp/sysupgrade" "$SELF_NEW" "$SELF_OLD"
 
 # --- aborting on a recovery file left on the SD card ------------------------
 # check_sdcard runs AFTER create_lock and free_resources, so how it leaves is
@@ -5351,7 +5419,7 @@ grep -qE 'curl[^|#]* -k( |$)' "$SRC" \
 grep -q '^\s*--insecure)' "$SRC" \
     && ok "--insecure is the explicit, per-run opt-out" \
     || bad "--insecure is gone; a private mirror with a self-signed certificate has no way in"
-awk '/^self_update\(\)/,/^}/' "$SRC" | grep -q -- '--proto =https' \
+awk '/^self_update_fetch\(\)/,/^}/' "$SRC" | grep -q -- '--proto =https' \
     && ok "self_update fetches the script it will exec over https only" \
     || bad "self_update must pin --proto/--proto-redir to https: a redirect to http hands root to the network"
 awk '/^self_update\(\)/,/^}/' "$SRC" | grep -qE 'mv [^ ]*sysupgrade\.part' \

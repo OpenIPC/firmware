@@ -3836,75 +3836,113 @@ version_newer() {
 	}'
 }
 
+# A default route in the routing table: without one nothing on the internet is
+# reachable, and an archive run decides that at once instead of waiting on a
+# DNS lookup or a connect to time out.
+has_default_route() {
+	awk 'NR > 1 && $2 == "00000000" { f = 1 } END { exit !f }' "$NET_ROUTE" 2>&3
+}
+
+# Fetch master's script to /tmp/sysupgrade.part, connect timeout $1 seconds.
+# A certificate refused for the date is tried once more after the clock is
+# set from the HTTP Date header, as fetch_url does: an archive run skips the
+# NTP sync, and a camera's clock can be far enough behind for that.
+self_update_fetch() {
+	local rc
+	curl -s -f -L --connect-timeout "$1" --speed-limit 1024 --speed-time 60 -m 600 \
+		--proto =https --proto-redir =https $curl_insecure -o /tmp/sysupgrade.part \
+		"https://raw.githubusercontent.com/OpenIPC/firmware/master/general/overlay/usr/sbin/sysupgrade"
+	rc=$?
+	if [ "$rc" -eq 60 ] && clock_from_http; then
+		curl -s -f -L --connect-timeout "$1" --speed-limit 1024 --speed-time 60 -m 600 \
+			--proto =https --proto-redir =https $curl_insecure -o /tmp/sysupgrade.part \
+			"https://raw.githubusercontent.com/OpenIPC/firmware/master/general/overlay/usr/sbin/sysupgrade"
+		rc=$?
+	fi
+	return "$rc"
+}
+
 self_update() {
 	# The options that go online, matched whole: a pattern over the joined
 	# arguments also matched --rootfs=, --web and any path with "-r" in it.
-	local a online=
+	#
+	# An archive run too -- the WebUI's upload and vigil's upgrade are both
+	# --archive, and they are how most cameras are upgraded, so a script on
+	# the camera that cannot do the job could otherwise never be replaced
+	# from where people upgrade. It is best effort there: with no default
+	# route the run is offline at once, and with one the connect is given
+	# seconds, not half a minute; the clock is not synced (the archive needs
+	# no network). A failure of any kind goes on with the installed script.
+	#
+	# --web used to return here (#2190): a master from before that flag
+	# would have refused it. Only a newer master is run now (below), and
+	# every one since knows --web.
+	local a online= archived= ct=30
 	eval "set -- $args_q"
 	for a in "$@"; do
-		case "$a" in -k | -r | --url=* | --channel=* | --build=*) online=1 ;; esac
+		case "$a" in
+			-k | -r | --url=* | --channel=* | --build=*) online=1 ;;
+			--archive=*) archived=1 ;;
+		esac
 	done
 	if [ "1" = "$online" ]; then
 		sync_time
-		# The WebUI flow must not re-exec a freshly downloaded sysupgrade: a
-		# pre-patch master copy would reject --web. Time is synced; carry on.
-		[ "1" = "$web_update" ] && return
-		echo -e "\nChecking for sysupgrade update..."
-		# What lands in /tmp/sysupgrade is exec'd as root a few lines down, so:
-		# verified TLS, https only (no redirect may step down to http), -f so an
-		# error page is not kept, and staged through a rename so a transfer that
-		# died half-way cannot leave a truncated script that still carries the
-		# shebang and a foreign scr_version. And only the copy THIS run fetched is
-		# ever looked at: whatever an earlier run left behind (one made with
-		# --insecure, say) is removed first, so a failed fetch cannot fall
-		# through to it.
-		#
-		# Except the copy this run IS. The shell would go on reading the
-		# unlinked inode, but enter_ramfs copies the script by its name into
-		# the RAM root, and with the name gone and the re-fetch failed it
-		# could not: the pivot was abandoned and a fixed-slot camera's whole
-		# move to the split layout was written in place, under the processes
-		# paging from it -- bus errors, the settings blob never written, and
-		# a camera that neither came back nor rebooted (reproduced on a
-		# hi3518ev200 twin). That copy was fetched by the previous run, which
-		# exec'd it; a fetch that fails here does not consult it again.
-		[ "$(readlink -f "$0" 2>/dev/null)" = /tmp/sysupgrade ] ||
-			rm -f /tmp/sysupgrade
-		rm -f /tmp/sysupgrade.part
-		#
-		# Timeouts, so a stalled connection cannot hold a cron or scripted
-		# run forever. The copy is judged as the .part and only then put in
-		# place: a page that is not the script must not replace this run's
-		# own file when this run is /tmp/sysupgrade (enter_ramfs copies it by
-		# name). And only a NEWER copy is run: an older master would undo what
-		# this one carries -- a build ahead of master tested online ran
-		# master's script instead.
-		if curl -s -f -L --connect-timeout 30 --speed-limit 1024 --speed-time 60 -m 600 \
-			--proto =https --proto-redir =https $curl_insecure \
-			-o /tmp/sysupgrade.part \
-			"https://raw.githubusercontent.com/OpenIPC/firmware/master/general/overlay/usr/sbin/sysupgrade" \
-			&& [ "$(head -1 /tmp/sysupgrade.part)" = "#!/bin/sh" ]; then
-			dstv=$(grep '^scr_version=' /tmp/sysupgrade.part | head -1 | cut -f 2 -d '=')
-			if version_newer "$dstv" "$scr_version"; then
-				echo "A new version is available ($dstv), trying to activate updated script..."
-				mv /tmp/sysupgrade.part /tmp/sysupgrade && chmod +x /tmp/sysupgrade || {
-					rm -f /tmp/sysupgrade.part
-					echo -e "\nCould not put the new version in place, proceeding with the installed version."
-					return 0
-				}
-				echo -e "Done. Restarting...\n"
-				eval "exec /tmp/sysupgrade $args_q"
-				exit 1
-			else
-				rm -f /tmp/sysupgrade.part
-				echo "No newer version (${dstv:-unknown} on master). No update required."
-			fi
-		else
-			rm -f /tmp/sysupgrade.part
-			echo -e "\nVersion checking failed, proceeding with the installed version."
-		fi
+	elif [ "1" = "$archived" ] && has_default_route; then
+		ct=5
 	else
 		echo -e "\nOffline operations."
+		return 0
+	fi
+	echo -e "\nChecking for sysupgrade update..."
+	# What lands in /tmp/sysupgrade is exec'd as root a few lines down, so:
+	# verified TLS, https only (no redirect may step down to http), -f so an
+	# error page is not kept, and staged through a rename so a transfer that
+	# died half-way cannot leave a truncated script that still carries the
+	# shebang and a foreign scr_version. And only the copy THIS run fetched is
+	# ever looked at: whatever an earlier run left behind (one made with
+	# --insecure, say) is removed first, so a failed fetch cannot fall
+	# through to it.
+	#
+	# Except the copy this run IS. The shell would go on reading the
+	# unlinked inode, but enter_ramfs copies the script by its name into
+	# the RAM root, and with the name gone and the re-fetch failed it
+	# could not: the pivot was abandoned and a fixed-slot camera's whole
+	# move to the split layout was written in place, under the processes
+	# paging from it -- bus errors, the settings blob never written, and
+	# a camera that neither came back nor rebooted (reproduced on a
+	# hi3518ev200 twin). That copy was fetched by the previous run, which
+	# exec'd it; a fetch that fails here does not consult it again.
+	[ "$(readlink -f "$0" 2>/dev/null)" = /tmp/sysupgrade ] ||
+		rm -f /tmp/sysupgrade
+	rm -f /tmp/sysupgrade.part
+	#
+	# Timeouts, so a stalled connection cannot hold a cron or scripted run
+	# forever. The copy is judged as the .part and only then put in place: a
+	# page that is not the script must not replace this run's own file when
+	# this run is /tmp/sysupgrade (enter_ramfs copies it by name). And only a
+	# NEWER copy is run: an older master would undo what this one carries --
+	# a build ahead of master tested online ran master's script instead.
+	if self_update_fetch "$ct" && [ "$(head -1 /tmp/sysupgrade.part)" = "#!/bin/sh" ]; then
+		dstv=$(grep '^scr_version=' /tmp/sysupgrade.part | head -1 | cut -f 2 -d '=')
+		if version_newer "$dstv" "$scr_version"; then
+			echo "A new version is available ($dstv), trying to activate updated script..."
+			mv /tmp/sysupgrade.part /tmp/sysupgrade && chmod +x /tmp/sysupgrade || {
+				rm -f /tmp/sysupgrade.part
+				echo -e "\nCould not put the new version in place, proceeding with the installed version."
+				return 0
+			}
+			echo -e "Done. Restarting...\n"
+			# The same arguments, --web and --archive= among them: the new
+			# copy runs this upgrade, not a new one.
+			eval "exec /tmp/sysupgrade $args_q"
+			exit 1
+		else
+			rm -f /tmp/sysupgrade.part
+			echo "No newer version (${dstv:-unknown} on master). No update required."
+		fi
+	else
+		rm -f /tmp/sysupgrade.part
+		echo -e "\nVersion checking failed, proceeding with the installed version."
 	fi
 }
 
@@ -4976,7 +5014,6 @@ for i in "$@"; do
 			update_kernel=1
 			update_rootfs=1
 			remote_update=1
-			skip_selfupdate=1
 			archive="${i#*=}"
 			shift
 			;;
