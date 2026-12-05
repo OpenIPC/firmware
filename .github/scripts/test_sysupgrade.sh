@@ -4285,6 +4285,22 @@ else
     bad "mtdparts=\${mtdparts} with a firmware alias, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
 
+# The alias is the kernel and rootfs slots, 7168k: a split image larger than
+# that (one the 8 MiB lite flash still holds) is the slots' rewrite, not a
+# refusal. Every fixed-slot camera on OpenIPC U-Boot has this alias.
+SPLIT_FIT_BLOCKS=40 SPLIT_SQ_USED=$((79 * 65536)) split_env fixed
+printf '%s\n' "$OIPC_ARGS" > "$SB/tmp/env.bootargs"
+printf '%s\n' 'jz_sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),7168k@0x50000(firmware),-(rootfs_data)' > "$SB/tmp/env.mtdparts"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(stat -c %s "$SB/tmp/firmware.bin.gk7205v200")" -gt $((7168 * 1024)) ] &&
+    [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
+    [ "$(cat "$SB/tmp/env.mtdparts")" = 'jz_sfc:256k(boot),64k(env),-(firmware)' ] &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = "$OIPC_ARGS" ]; then
+    ok "mtdparts=\${mtdparts}, a split image past the 7168k firmware alias: the variable rewritten"
+else
+    bad "split image past the firmware alias, rc=$RC mtdparts='$(cat "$SB/tmp/env.mtdparts")' out='$OUT'"
+fi
+
 # The variable without the alias: the rewrite goes into the variable, and
 # bootargs keep the reference.
 split_env fixed

@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.90
+scr_version=1.0.91
 
 args="$@"
 LOCK_FILE=/tmp/sysupgrade.lock
@@ -1186,8 +1186,13 @@ mtdparts_bytes() {
 # written at $1: "ok" (a "firmware" partition there, long enough), or
 # "rewrite <parts>" (the fixed slots, the kernel's at $1: everything from it on
 # becomes -(firmware)). Fails for anything else.
+#
+# The fixed slots may carry a firmware alias over them, placed at $1: OpenIPC
+# U-Boot's scan gives it the kernel and rootfs slots, 7168k on the lite pair.
+# A split image is not held to those slots, and one larger than the alias is
+# the slots' rewrite, not a refusal: the alias goes with the slots.
 nor_split_map() {
-	local base=$1 len=$2 mp=$3 e size name n eoff off=0 pre= kpre= kfound= placed= ended=
+	local base=$1 len=$2 mp=$3 e size name n eoff off=0 pre= kpre= kfound= placed= ended= fwshort=
 	case "$mp" in *';'*|*:*:*) return 1 ;; esac
 	[ "${mp%%:*}" != "$mp" ] || return 1
 	for e in $(echo "${mp#*:}" | tr ',' ' '); do
@@ -1200,14 +1205,20 @@ nor_split_map() {
 			*@*)
 				eoff=$(mtdparts_bytes "${size#*@}") || return 1
 				size=${size%%@*}
-				placed=1 ;;
+				[ "$name" = firmware ] || placed=1 ;;
 			*) [ -z "$ended" ] || return 1 ;;   # after "-", only placed entries
 		esac
 		if [ "$size" = - ]; then n=-; else n=$(mtdparts_bytes "$size") || return 1; fi
 		if [ "$name" = firmware ]; then
-			[ "$eoff" -eq "$base" ] && { [ "$n" = - ] || [ "$n" -ge "$len" ]; } || return 1
-			echo ok
-			return 0
+			[ "$eoff" -eq "$base" ] && [ -z "$fwshort" ] || return 1
+			if [ "$n" = - ] || [ "$n" -ge "$len" ]; then
+				echo ok
+				return 0
+			fi
+			# Too short: rewritten with the slots below, or refused there.
+			fwshort=1
+			off=$((eoff + n))
+			continue
 		fi
 		if [ "$name" = kernel ] && [ "$eoff" -eq "$base" ] && [ -z "$kfound" ]; then
 			kfound=1
