@@ -1,0 +1,11 @@
+config BR2_PACKAGE_HISILICON_OSDRV_HI3536CV100
+	bool "hisilicon-osdrv-hi3536cv100"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_HISILICON_OPENSDK
+	help
+	  hisilicon-osdrv-hi3536cv100 - the load_hisilicon script for the
+	  Hi3536CV100 NVR SoC, and the static archives of its SDK's
+	  libraries for applications to link. The kernel modules come
+	  from hisilicon-opensdk, which this selects.
+
+	  https://openipc.org
