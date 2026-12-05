@@ -892,7 +892,7 @@ verify_rootfs() {
 		# image) and for every local build that day. Taken as "same version",
 		# the rootfs was skipped while the kernel, judged by its own time
 		# stamp, went down -- the half-upgrade this check sits here to prevent.
-		compare_versions "$system_version $(get_system_stamp "")" \
+		compare_versions "$system_version $system_stamp" \
 			"$rootfs_version $(get_system_stamp "$y")" && exit_update=1
 		umount "$y"
 	else
@@ -1201,13 +1201,13 @@ nor_read_at() {
 	done
 }
 
-# The md5 of the 64 KiB at absolute offset $1, read from the chip; empty when
-# it does not read whole.
-nor_block_md5() {
-	local f=/tmp/nor.block.$$
-	nor_read_at "$1" 65536 > "$f" 2>&3 && [ "$(stat -c %s "$f")" -eq 65536 ] &&
-		md5sum < "$f" | cut -d' ' -f1
-	rm -f "$f"
+# The md5 of the $2 bytes at absolute offset $1, read from the chip; fails
+# when they do not read whole. Two passes, the length and then the sum: the
+# image is too large to keep a copy of in RAM.
+nor_range_md5() {
+	local n
+	n=$(nor_read_at "$1" "$2" | wc -c) && [ "$n" -eq "$2" ] || return 1
+	nor_read_at "$1" "$2" | md5sum | cut -d' ' -f1
 }
 
 # Whether this kernel lets every partition the image goes through be written:
@@ -1551,22 +1551,26 @@ do_update_firmware_split() {
 		die "Could not stage the settings in RAM (is /tmp full?). Nothing was written; -n upgrades without them."
 	[ $((ovl + $(stat -c %s "$blob"))) -le "$end" ] ||
 		die "The new firmware and the settings do not fit the flash ($(( (ovl + $(stat -c %s "$blob") - base) / 1024 )) KB of $(( (end - base) / 1024 )) KB). Nothing was written; -n upgrades without the settings."
-	# The first block as it is before the write. mtdblock writes front to
-	# back, a block at a time, so a write that fails with that block still as
+	# What the range the image covers holds before the write, when the env
+	# was changed for it. A write that fails with all of that range still as
 	# it was wrote nothing: the old firmware is whole, and the env goes back
 	# for it instead of leaving it to boot on the split mtdparts (die skips
-	# the restore once the flash is marked touched). Only when the image's
-	# own first block differs from it -- an equal one says nothing.
-	local head_was head_new
-	head_was=$(nor_block_md5 "$base")
-	head_new=$(head -c 65536 "$x" | md5sum | cut -d' ' -f1)
+	# the restore once the flash is marked touched). The whole range, not the
+	# first block: one block that did not stick says nothing of the others.
+	# And only when the image itself differs from it -- an equal one says
+	# nothing either.
+	local was_md5= len
+	len=$(stat -c %s "$x")
+	if [ "1" = "$split_env_saved" ]; then
+		was_md5=$(nor_range_md5 "$base" "$len") || was_md5=
+		[ "$was_md5" = "$(md5sum < "$x" | cut -d' ' -f1)" ] && was_md5=
+	fi
 	mark_live_flash_dirty
 	echo "Writing $x at $(printf 0x%x "$base")"
 	if ! nor_write_tries "$x" "$base"; then
-		if [ -n "$head_was" ] && [ "$head_was" != "$head_new" ] &&
-			[ "$(nor_block_md5 "$base")" = "$head_was" ]; then
+		if [ -n "$was_md5" ] && [ "$(nor_range_md5 "$base" "$len")" = "$was_md5" ]; then
 			nor_split_env_restore
-			die "Writing $x failed: the flash does not read back as the image, and its first block never changed -- nothing reached the chip, the old firmware is whole."
+			die "Writing $x failed: the flash does not read back as the image, and reads exactly as it did before the write -- nothing reached the chip, the old firmware is whole."
 		fi
 		die "Writing $x failed: the flash does not read back as the image."
 	fi
@@ -3725,7 +3729,7 @@ enter_ramfs() {
 	# needs the same answer ramfs_discard does. It cannot recompute it -- by then
 	# $RAM_ROOT names a directory in the NEW root, not the one being judged.
 	export ram_root_shipped
-	export kernel_version system_version rootfs_version mount_wait abort_wait
+	export kernel_version system_version system_stamp rootfs_version mount_wait abort_wait
 	# rootfs_unmountable/rootfs_mount_err: read_candidate_build's mount of the
 	# same image failed; verify_rootfs takes its word rather than retrying.
 	export rootfs_unmountable rootfs_mount_err
@@ -3847,14 +3851,15 @@ has_default_route() {
 # A certificate refused for the date is tried once more after the clock is
 # set from the HTTP Date header, as fetch_url does: an archive run skips the
 # NTP sync, and a camera's clock can be far enough behind for that.
+# $2 caps each attempt as a whole.
 self_update_fetch() {
 	local rc
-	curl -s -f -L --connect-timeout "$1" --speed-limit 1024 --speed-time 60 -m 600 \
+	curl -s -f -L --connect-timeout "$1" --speed-limit 1024 --speed-time 30 -m "$2" \
 		--proto =https --proto-redir =https $curl_insecure -o /tmp/sysupgrade.part \
 		"https://raw.githubusercontent.com/OpenIPC/firmware/master/general/overlay/usr/sbin/sysupgrade"
 	rc=$?
 	if [ "$rc" -eq 60 ] && clock_from_http; then
-		curl -s -f -L --connect-timeout "$1" --speed-limit 1024 --speed-time 60 -m 600 \
+		curl -s -f -L --connect-timeout "$1" --speed-limit 1024 --speed-time 30 -m "$2" \
 			--proto =https --proto-redir =https $curl_insecure -o /tmp/sysupgrade.part \
 			"https://raw.githubusercontent.com/OpenIPC/firmware/master/general/overlay/usr/sbin/sysupgrade"
 		rc=$?
@@ -3877,7 +3882,7 @@ self_update() {
 	# --web used to return here (#2190): a master from before that flag
 	# would have refused it. Only a newer master is run now (below), and
 	# every one since knows --web.
-	local a online= archived= ct=30
+	local a online= archived= ct=30 mt=600
 	eval "set -- $args_q"
 	for a in "$@"; do
 		case "$a" in
@@ -3888,7 +3893,10 @@ self_update() {
 	if [ "1" = "$online" ]; then
 		sync_time
 	elif [ "1" = "$archived" ] && has_default_route; then
-		ct=5
+		# A slow server must not hold a local upgrade either: 20 s for the
+		# whole of each attempt (the script is a few hundred KB), on top of
+		# clock_from_http's 15 s at most.
+		ct=5 mt=20
 	else
 		echo -e "\nOffline operations."
 		return 0
@@ -3922,7 +3930,7 @@ self_update() {
 	# this run is /tmp/sysupgrade (enter_ramfs copies it by name). And only a
 	# NEWER copy is run: an older master would undo what this one carries --
 	# a build ahead of master tested online ran master's script instead.
-	if self_update_fetch "$ct" && [ "$(head -1 /tmp/sysupgrade.part)" = "#!/bin/sh" ]; then
+	if self_update_fetch "$ct" "$mt" && [ "$(head -1 /tmp/sysupgrade.part)" = "#!/bin/sh" ]; then
 		dstv=$(grep '^scr_version=' /tmp/sysupgrade.part | head -1 | cut -f 2 -d '=')
 		if version_newer "$dstv" "$scr_version"; then
 			echo "A new version is available ($dstv), trying to activate updated script..."
@@ -4020,15 +4028,30 @@ sd_holders() {
 create_lock() {
 	# Taking over a stale lock is a read, a remove and a create: two runs
 	# doing it at once could each remove the other's new lock and both go on.
-	# mkdir is atomic, so only one is ever between the read and the create.
-	if ! mkdir "$LOCK_FILE.d" 2>/dev/null; then
-		echo_c 31 "\nAnother sysupgrade process is taking the lock right now!"
-		echo "If none is, remove $LOCK_FILE.d and try again."
-		exit 1
+	# So it is done under a mutex: a symlink whose target is the owner's pid,
+	# made in one step by ln (atomic, and never there without its owner, as
+	# a directory with a pid file in it would be for a moment). One left by a
+	# run killed inside this window -- Ctrl-C, a dropped session -- is taken
+	# over when its owner is gone, rather than refusing every later run until
+	# a reboot. A new name: ln onto a directory an older run left would make
+	# the link inside it and succeed.
+	local m rc
+	if ! ln -s "$$" "$LOCK_FILE.m" 2>/dev/null; then
+		m=$(readlink "$LOCK_FILE.m" 2>/dev/null)
+		if [ -n "$m" ] && ! kill -0 "$m" 2>/dev/null; then
+			rm -f "$LOCK_FILE.m"
+			ln -s "$$" "$LOCK_FILE.m" 2>/dev/null
+		else
+			false
+		fi || {
+			echo_c 31 "\nAnother sysupgrade process is taking the lock right now!"
+			echo "If none is, remove $LOCK_FILE.m and try again."
+			exit 1
+		}
 	fi
 	create_lock_held
-	local rc=$?
-	rm -rf "$LOCK_FILE.d"
+	rc=$?
+	rm -f "$LOCK_FILE.m"
 	[ "$rc" -eq 0 ] || exit 1
 	# Ownership, so die() can tell "my lock" from "somebody else's".
 	lock_owned=1
@@ -4243,6 +4266,8 @@ get_system_info() {
 	fi
 	kernel_version=$(get_kernel_version "$kernel_device")
 	system_version=$(get_system_version "")
+	# Read here, with the rest: the flash phase has no /etc/os-release.
+	system_stamp=$(get_system_stamp "")
 	system_platform=$(get_system_platform "")
 	flash_type=$(ipcinfo -F)
 	# 1 when the running filesystem is served from the flash this run may

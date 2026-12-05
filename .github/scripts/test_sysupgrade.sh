@@ -2779,6 +2779,23 @@ else
 fi
 rm -f "$SB/tmp/sysupgrade.lock"
 
+# The mutex around the takeover names its owner too: one left by a run killed
+# between taking it and letting it go is taken over, not a refusal of every
+# later run until a reboot.
+reset_env
+sh -c 'exit 0' & dead=$!; wait $dead
+ln -s "$dead" "$SB/tmp/sysupgrade.lock.m"
+OUT=$(cd "$SB" && env PATH="$SB/bin:$PATH" HASERLVER=1 \
+    FLASH_LOG="$SB/tmp/flash.log" abort_wait=0 SDMOUNTS="$SDMOUNTS" \
+    sh "$SB/sysupgrade" -z --kernel="$K" --rootfs="$R" 2>&1)
+RC=$?
+if [ "$RC" -eq 0 ] && [ ! -L "$SB/tmp/sysupgrade.lock.m" ]; then
+    ok "a lock mutex whose owner is gone is taken over, and let go"
+else
+    bad "stale lock mutex, rc=$RC out='$(printf '%s' "$OUT" | tail -3)'"
+fi
+rm -f "$SB/tmp/sysupgrade.lock" "$SB/tmp/sysupgrade.lock.m"
+
 # ---------------------------------------------------------------------------
 echo
 echo "=== Part 1f: a refused write is not a completed one (issue #2426) ==="
