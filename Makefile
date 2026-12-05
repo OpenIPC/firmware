@@ -224,6 +224,21 @@ else
 	@$(call PREPARE_REPACK,uImage,2048,rootfs.squashfs,8192,nor)
 endif
 endif
+# eMMC (rv1109 + vendor boot_android): zboot.img + rootfs.ext2 + flash.fls,
+# produced by post-image-emmc.sh. The stock U-Boot and the partition table stay
+# untouched; flash.fls is installed from the stock web UI or dd'ed to the
+# inactive slot.
+#
+# Keyed on the post-image script, not BR2_TARGET_ROOTFS_EXT2 alone: ax630c
+# (sdcard.img) and rk35xx (fitImage + rootfs.ext4) also enable an ext4 rootfs
+# and have their own repack paths below.
+# The ext4 image is generated at BR2_TARGET_ROOTFS_EXT2_SIZE, so comparing it
+# with that same number would always report zero headroom; Buildroot already
+# fails if the content does not fit. Only the boot image has a fixed partition.
+ifneq ($(findstring post-image-emmc,$(BR2_ROOTFS_POST_IMAGE_SCRIPT)),)
+	@$(call CHECK_SIZE,zboot.img,16384)
+	@$(call REPACK_EMMC_RV11XX)
+endif
 endif
 # A NOR+NAND build (ultimate with BR2_TARGET_ROOTFS_UBI) packages its NAND
 # image whichever NOR layout it ships.
@@ -499,6 +514,23 @@ define REPACK_EMMC
 	cd $(TARGET)/images && tar -czf openipc.$(BR2_OPENIPC_SOC_MODEL)-emmc-$(BR2_OPENIPC_VARIANT).tgz \
 		fitImage.$(BR2_OPENIPC_SOC_MODEL).md5sum rootfs.ext4.$(BR2_OPENIPC_SOC_MODEL).md5sum \
 		fitImage.$(BR2_OPENIPC_SOC_MODEL) rootfs.ext4.$(BR2_OPENIPC_SOC_MODEL)
+	rm -f $(TARGET)/images/*.md5sum
+endef
+
+# eMMC package for the RV1109 boot_android flow: zboot.img, rootfs.ext2 and
+# flash.fls (the web-UI FLS). The stock U-Boot is deliberately absent; Main
+# writes only boot/system to the inactive slot, leaving the vendor loader on
+# both slots intact. Named apart from REPACK_EMMC above, which packages the
+# rk35xx fitImage/rootfs.ext4 pair.
+EMMC_RV11XX_IMAGES = zboot.img rootfs.ext2 flash.fls
+define REPACK_EMMC_RV11XX
+	cd $(TARGET)/images && for f in $(EMMC_RV11XX_IMAGES); do \
+		cp -f $$f $$f.$(BR2_OPENIPC_SOC_MODEL) && \
+		md5sum $$f.$(BR2_OPENIPC_SOC_MODEL) > $$f.$(BR2_OPENIPC_SOC_MODEL).md5sum || exit 1; done
+	# Checksums first, as in REPACK_FIRMWARE.
+	cd $(TARGET)/images && tar -czf openipc.$(BR2_OPENIPC_SOC_MODEL)-emmc-$(BR2_OPENIPC_VARIANT).tgz \
+		$(foreach f,$(EMMC_RV11XX_IMAGES),$(f).$(BR2_OPENIPC_SOC_MODEL).md5sum) \
+		$(foreach f,$(EMMC_RV11XX_IMAGES),$(f).$(BR2_OPENIPC_SOC_MODEL))
 	rm -f $(TARGET)/images/*.md5sum
 endef
 
