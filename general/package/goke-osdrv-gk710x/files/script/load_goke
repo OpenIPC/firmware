@@ -5,6 +5,21 @@
 kernel_ver=$(uname -r)
 cd /lib/modules/$kernel_ver/goke
 
+if [ "$1" = "-i" ]; then
+    sensor=$(fw_printenv -n sensor 2>/dev/null)
+    # Bind by name only when the env is set and its ISP tables are
+    # actually installed: load_goke exits on a missing <name>_hw.bin,
+    # which would leave sensors like sc1135 (shipped without a _hw
+    # table) unbound. When the check fails, -i is left as-is and the
+    # named path reports the missing file. Boards without the env
+    # variable are out of scope here: sensor detection belongs to the
+    # image (ipctool); the vendor sensordetect blob is not shipped
+    # (see #3130).
+    if [ -n "$sensor" ] && [ -e "/etc/sensors/${sensor}_hw.bin" ]; then
+        set -- "$sensor"
+    fi
+fi
+
 USE_OLD_SENSOR_DRIVER=NO    #YES or NO, default no use.
 USE_LOAD_HAL_DRIVER=YES      #YES or NO, default no use.
 
