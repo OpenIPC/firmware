@@ -2107,37 +2107,83 @@ stop_majestic_for_memory() {
 # unless every block the modules hold ends below it: the zone's own allocator
 # does not know about the mapping.
 MMZ_STAGE_SKIP_KB=${MMZ_STAGE_SKIP_KB:-4096}
-# Whether stage_in_mmz could run at all here: a carve-out zone and phram.
+
+# A contiguous span of the media reserve free to borrow while the pipeline is
+# stopped, echoed as "start_bytes len_bytes", or nothing. HiSilicon's hisi_mem
+# gives the whole zone (skip its head, refuse if a live block reaches into the
+# window); Novatek's hdal gives the span it marks [free].
+mmz_free_region() {
+	local base size_mb start top lo hi end line al=$((0x1000)) bad p plo phi
+	if [ "ot" = "$(cat /sys/module/hisi_mem/parameters/allocator 2>&3)" ]; then
+		base=$(cut -d, -f3 /sys/module/hisi_mem/parameters/mmz 2>&3)
+		size_mb=$(cut -d, -f4 /sys/module/hisi_mem/parameters/mmz 2>&3 | tr -d M)
+		[ -n "$base" ] && [ -n "$size_mb" ] || return 1
+		start=$((base + MMZ_STAGE_SKIP_KB * 1024))
+		# Every block the modules hold, by where it ENDS (the second address of
+		# "phys(start, end)"), so one that starts below the mapping and runs into
+		# it is refused too. A zone whose occupancy cannot be read is left alone.
+		grep -q "total size=" /proc/umap/media-mem 2>&3 || return 1
+		top=$(awk -F'[(), ]+' '/MMB: phys/ { for (i = 1; i < NF; i++) if ($i == "phys") print $(i + 2) }' /proc/umap/media-mem 2>&3 |
+			while read -r e; do echo $((e)); done | sort -n | tail -1)
+		[ -n "$top" ] && [ "$top" -ge "$start" ] && return 1
+		echo "$start $((size_mb * 1024 * 1024 - MMZ_STAGE_SKIP_KB * 1024))"
+		return 0
+	fi
+	if [ -r /proc/hdal/comm/info ]; then
+		line=$(grep '\[free\]' /proc/hdal/comm/info 2>&3 | head -1)
+		[ -n "$line" ] || return 1
+		lo=$(echo "$line" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
+		hi=$(echo "$line" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
+		[ -n "$lo" ] && [ -n "$hi" ] || return 1
+		lo=$((0x$lo)); hi=$((0x$hi))
+		start=$(( (lo + al - 1) / al * al ))
+		end=$(( hi / al * al ))
+		[ "$end" -gt "$start" ] || return 1
+		# Refuse the free tail if any allocated pool overlaps it, the way the
+		# HiSilicon path refuses a zone a live block runs into. The Pool- lines
+		# in the same file are the occupancy map; [free] is the idle entry. An
+		# overlap test stays correct on a dual-DDR part, where a pool in the
+		# other controller sits in a disjoint range and never intersects.
+		bad=0
+		while read -r p; do
+			plo=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
+			phi=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
+			[ -n "$plo" ] && [ -n "$phi" ] || continue
+			[ "$((0x$plo))" -lt "$end" ] && [ "$((0x$phi))" -gt "$start" ] && bad=1
+		done <<EOF
+$(grep 'Pool-[0-9]' /proc/hdal/comm/info 2>&3 | grep -v '\[free\]')
+EOF
+		[ "$bad" = 1 ] && return 1
+		echo "$start $((end - start))"
+		return 0
+	fi
+	return 1
+}
+
+# Whether stage_in_mmz could run at all here: a phram module and a vendor zone.
 mmz_stage_possible() {
-	[ "ot" = "$(cat /sys/module/hisi_mem/parameters/allocator 2>&3)" ] || return 1
 	# A phram someone already loaded is theirs, mapping who knows what.
 	grep -q '^phram ' /proc/modules 2>&3 && return 1
-	find "/lib/modules/$(uname -r)" -name phram.ko 2>&3 | grep -q .
+	find "/lib/modules/$(uname -r)" -name phram.ko 2>&3 | grep -q . || return 1
+	[ "ot" = "$(cat /sys/module/hisi_mem/parameters/allocator 2>&3)" ] && return 0
+	[ -r /proc/hdal/comm/info ] && grep -q '\[free\]' /proc/hdal/comm/info 2>&3 && return 0
+	return 1
 }
 
 stage_in_mmz() {
-	local need=$1 p=/sys/module/hisi_mem/parameters base size_kb top start len_kb n
+	local need=$1 region start len len_kb n
 	[ -z "$(pidof majestic 2>&3)" ] || return 1
-	[ "ot" = "$(cat $p/allocator 2>&3)" ] || return 1
-	base=$(cut -d, -f3 $p/mmz 2>&3)
-	size_kb=$(cut -d, -f4 $p/mmz 2>&3 | tr -d M)
-	[ -n "$base" ] && [ -n "$size_kb" ] || return 1
-	size_kb=$((size_kb * 1024))
-	start=$((base + MMZ_STAGE_SKIP_KB * 1024))
-	# Every block the modules hold, by where it ENDS (the second address of
-	# "phys(start, end)"), so one that starts below the mapping and runs into it
-	# is refused too. A zone whose occupancy cannot be read is not mapped at all.
-	grep -q "total size=" /proc/umap/media-mem 2>&3 || return 1
-	top=$(awk -F'[(), ]+' '/MMB: phys/ { for (i = 1; i < NF; i++) if ($i == "phys") print $(i + 2) }' /proc/umap/media-mem 2>&3 |
-		while read -r e; do echo $((e)); done | sort -n | tail -1)
-	[ -n "$top" ] && [ "$top" -ge "$start" ] && return 1
-	len_kb=$((size_kb - MMZ_STAGE_SKIP_KB))
+	region=$(mmz_free_region) || return 1
+	[ -n "$region" ] || return 1
+	start=${region% *}; len=${region#* }
+	[ -n "$start" ] && [ -n "$len" ] && [ "$len" -gt 0 ] 2>&3 || return 1
+	len_kb=$((len / 1024))
 	[ "$len_kb" -ge $((need + 1024)) ] || return 1
 	# Ours only if this run loads it: modprobe of a loaded module ignores the
 	# parameters, and one already loaded may map something else.
 	grep -q '^phram ' /proc/modules 2>&3 && return 1
 	# In bytes: the 5.10 parser takes no "Ki".
-	modprobe phram phram=sysupgrade,$(printf 0x%x "$start"),$((len_kb * 1024)) 2>&3 || return 1
+	modprobe phram phram=sysupgrade,$(printf 0x%x "$start"),"$len" 2>&3 || return 1
 	mmz_phram_ours=1
 	n=$(awk -F: '/"sysupgrade"/ { sub("mtd", "", $1); print $1 }' /proc/mtd)
 	if [ -z "$n" ] || ! flash_eraseall -q "/dev/mtd$n" 2>&3 ||
