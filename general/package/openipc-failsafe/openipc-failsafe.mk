@@ -3,9 +3,9 @@
 # openipc-failsafe
 #
 # Failsafe rescue mode, DRAM boot-counter cleanup and pstore crash capture for
-# SoC families that reserve the boot counter (Goke gk7205v200/gk7205v300). Kept
-# out of the shared overlay so it does not ship to -- or write the memory of --
-# families that do not reserve it. See PR #2396.
+# SoC families that reserve the boot counter (Goke gk7205v200/gk7205v300, Anyka
+# ak3918ev200). Kept out of the shared overlay so it does not ship to -- or
+# write the memory of -- families that do not reserve it. See PR #2396.
 #
 ################################################################################
 
