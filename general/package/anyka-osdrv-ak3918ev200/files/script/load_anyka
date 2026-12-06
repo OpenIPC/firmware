@@ -26,9 +26,20 @@ check_mem() {
 	reboot
 }
 
+detect_sensor() {
+	sensor=$(fw_printenv -n sensor 2>/dev/null)
+	[ -n "$sensor" ] && [ "$sensor" != "unknown" ] && return
+
+	sensor=$(ipcinfo --short-sensor 2>/dev/null)
+	[ -n "$sensor" ] && [ "$sensor" != "unknown" ] || return
+
+	fw_setenv sensor "$sensor" && log_vendor "Writing ${sensor} to U-Boot ENV"
+}
+
 case "$1" in
 	-i)
 		check_mem
+		detect_sensor
 		;;
 	*)
 		echo "Usage: $0 -i"
