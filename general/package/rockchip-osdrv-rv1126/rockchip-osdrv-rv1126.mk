@@ -25,9 +25,16 @@ ROCKCHIP_OSDRV_RV1126_LICENSE = PROPRIETARY, LGPL-2.1+, MIT
 # rockit dlopen()s librga.so and libv4l2.so by those unversioned names, so
 # both links are installed: without librga.so the encoder crashes at start,
 # without libv4l2.so the capture fails.
+# Each IQ file is about 2 MB, and rv1109_emmc_lite's root is a fixed 32M
+# ext4 that all four do not fit in beside the rest. A defconfig that names
+# its sensor (BR2_OPENIPC_SNS_MODEL) gets that sensor's file only; one that
+# does not gets them all.
+ROCKCHIP_OSDRV_RV1126_SENSOR = $(call LOWERCASE,$(OPENIPC_SNS_MODEL))
+ROCKCHIP_OSDRV_RV1126_IQ = $(ROCKCHIP_OSDRV_RV1126_PKGDIR)/files/sensors/$(if $(ROCKCHIP_OSDRV_RV1126_SENSOR),$(ROCKCHIP_OSDRV_RV1126_SENSOR)_)*.xml
+
 define ROCKCHIP_OSDRV_RV1126_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
-	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(ROCKCHIP_OSDRV_RV1126_PKGDIR)/files/sensors/*
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(ROCKCHIP_OSDRV_RV1126_IQ)
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(ROCKCHIP_OSDRV_RV1126_PKGDIR)/files/lib/*
