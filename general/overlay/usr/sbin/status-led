@@ -1,0 +1,107 @@
+#!/bin/sh
+#
+# status-led STATE: show the camera's state on its status LEDs.
+#
+# The board describes its LEDs (Linux LED class devices, from the device
+# tree) and what each state looks like in /etc/default/status-led:
+#
+#   LEDS="blue:status red:status"
+#   STATE_online="blue:status=on"
+#   STATE_provisioning="blue:status=blink:200:200"
+#
+# A pattern is <led>=on, =off or =blink:<on ms>:<off ms>; LEDs it does not
+# name go off. States the board leaves undefined, and boards without the
+# file, do nothing. Callers: the boot (booting), the network scripts
+# (connecting, online, offline), QR onboarding (provisioning), the reset
+# button (button-reboot, button-reset, reset) and the flash writer (upgrade).
+#
+# button-* are cues shown while the button is held; "restore" shows the last
+# other state again, after a cue that came to nothing.
+#
+# upgrade and upgrade-* (writing, verify, done, failed) belong to a flash
+# update: from "upgrade" until the update's last state every other state is
+# ignored, so a DHCP renew cannot make the LEDs say "online" while the
+# flash is being written and power must stay on.
+
+CONF=${STATUS_LED_CONF:-/etc/default/status-led}
+LEDS_DIR=${STATUS_LED_SYSFS:-/sys/class/leds}
+STATE_FILE=${STATUS_LED_STATE:-/var/run/status-led.state}
+HOLD_FILE=${STATUS_LED_HOLD:-/var/run/status-led.upgrade}
+
+[ -r "$CONF" ] || exit 0
+. "$CONF"
+[ -n "$LEDS" ] || exit 0
+
+state=$1
+case "$state" in
+	"") echo "usage: $0 STATE" >&2; exit 1 ;;
+	*[!a-z0-9-]*) echo "status-led: bad state '$state'" >&2; exit 1 ;;
+esac
+
+if [ "$state" = restore ]; then
+	state=$(cat "$STATE_FILE" 2>/dev/null)
+	[ -n "$state" ] || exit 0
+fi
+
+# an update in progress keeps the LEDs to itself
+case "$state" in
+	upgrade | upgrade-*) ;;
+	*) [ -e "$HOLD_FILE" ] && exit 0 ;;
+esac
+
+eval "pattern=\${STATE_$(echo "$state" | tr - _)-}"
+# an undefined state changes nothing
+[ -n "$pattern" ] || exit 0
+
+case "$state" in
+	button-*) ;;
+	*) echo "$state" > "$STATE_FILE" 2>/dev/null ;;
+esac
+# the hold lasts until the reboot (/var/run is tmpfs): after "done" a reboot
+# follows, and "failed" must stay visible
+case "$state" in
+	upgrade | upgrade-*) : > "$HOLD_FILE" 2>/dev/null ;;
+esac
+
+set_led() {	# led mode on off
+	d=$LEDS_DIR/$1
+	[ -d "$d" ] || return 0
+	case "$2" in
+	blink)
+		echo timer > "$d/trigger" 2>/dev/null || {
+			# no timer trigger: at least show it on
+			echo none > "$d/trigger" 2>/dev/null
+			echo 1 > "$d/brightness"
+			return 0
+		}
+		echo "$3" > "$d/delay_on"
+		echo "$4" > "$d/delay_off"
+		;;
+	on)
+		echo none > "$d/trigger" 2>/dev/null
+		cat "$d/max_brightness" > "$d/brightness" 2>/dev/null || echo 1 > "$d/brightness"
+		;;
+	*)
+		echo none > "$d/trigger" 2>/dev/null
+		echo 0 > "$d/brightness"
+		;;
+	esac
+}
+
+for led in $LEDS; do
+	mode=off on=0 off=0
+	for item in $pattern; do
+		[ "${item%%=*}" = "$led" ] || continue
+		spec=${item#*=}
+		case "$spec" in
+		on) mode=on ;;
+		blink:*:*)
+			mode=blink
+			on=${spec#blink:}; off=${on#*:}; on=${on%%:*}
+			case "$on$off" in *[!0-9]*|"") mode=on ;; esac
+			;;
+		esac
+	done
+	set_led "$led" "$mode" "$on" "$off"
+done
+exit 0
