@@ -311,7 +311,9 @@ if grep -q '^BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y' "${BR2_CONFIG}" &&
 [ -x /sbin/resize2fs ] || exit 0
 case "$(awk '$2 == "/" {print $3}' /proc/mounts 2>/dev/null)" in
 ext2|ext3|ext4)
-	resize2fs /dev/root >/dev/null 2>&1 || true
+	if ! resize2fs /dev/root >/dev/null 2>&1; then
+		echo "S39resize: resize2fs /dev/root failed" > /dev/kmsg 2>/dev/null || true
+	fi
 	;;
 esac
 RESIZE_EOF
