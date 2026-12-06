@@ -206,12 +206,17 @@ script that power-cycles a USB Wi-Fi adapter. OpenIPC/majestic#426 asks the stre
 drive the same status LED. Each is reasonable on its own. Together they are three pin
 maps, three state machines, and three things that must keep off each other's pins.
 
-The direction given on `#3089` is to extend `reset-button` instead. Pins come from
-`gpio.conf` (`button`, `led1`, `led2`, `usb`, each with an `*_active`, or an LED-class
-device where the board's DTS declares `gpio-leds`). Patterns per state are set per
-device in the builder profile. States are posted to the daemon through one control
-path it owns, from the udhcpc hook, sysupgrade, or majestic. Because it ships from its
-package, only the images that select it pay for it.
+The direction given on `#3089` is to extend `reset-button` instead. That is a direction,
+not something that exists yet. Today the daemon reads only `button=` and
+`button_active=` from `gpio.conf`, exports its pin as an input, has no control
+interface, and refuses a pin that is already exported as an output. That refusal is
+what stops a wrong `button=` from switching off an adapter's power or an IR-cut coil,
+and the extension keeps it. Outputs become roles of their own, declared by name in
+`gpio.conf` (`led1`, `led2`, `usb`, each with an `*_active`, or an LED-class device
+where the board's DTS declares `gpio-leds`), and the button role never drives a pin.
+Patterns per state are set per device in the builder profile. States reach the daemon
+through one control path it owns, posted from the udhcpc hook, sysupgrade, or
+majestic. Because it ships from its package, only the images that select it pay for it.
 
 Flag a new script, init script or daemon that drives a GPIO or an LED-class device for
 a button, a status LED, board power or a Wi-Fi set-up trigger, and redirect it to
