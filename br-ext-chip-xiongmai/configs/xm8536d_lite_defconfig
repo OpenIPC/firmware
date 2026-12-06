@@ -1,8 +1,11 @@
-# XM8536D: NVR (NBD88X09S-KL boards), dual Cortex-A5, kernel machine xm580:
+# XM8536D: NVR (NBD88X09S-KL boards), dual Cortex-A9, kernel machine xm580:
 # the XM8520D's media blocks (the vendor's drivers take the same ioctls and
 # base addresses) and two SATA ports; its vendor firmware loads no encoder.
 # Architecture
 BR2_arm=y
+# The chip is physically a Cortex-A9 (MIDR 0x414fc091, /proc/cpuinfo part 0xc09),
+# but it is tuned for cortex-a5 like the XM8520D on the same xm580 machine:
+# ARMv7-A code that runs on the A9. a9 tuning can be revisited after bring-up.
 BR2_cortex_a5=y
 BR2_ARM_INSTRUCTIONS_THUMB2=y
 
