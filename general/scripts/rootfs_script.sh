@@ -295,3 +295,25 @@ if [ -f "${STRIPPER}" ]; then
 	fi
 	rm -f "${STRIP_TMP}" "${STRIP_ERR}"
 fi
+
+# eMMC images carry a small ext4 rootfs inside a much larger partition: the
+# rv1109_emmc_lite target builds 32 MiB, while system_a is 736 MiB. Grow the
+# filesystem to the partition on the first boot (resize2fs is online-safe and
+# a no-op once the filesystem already spans it), so the vendor media
+# libraries and a full majestic fit. Only images that ship resize2fs and an
+# ext4 rootfs get the script; NAND/UBI images do not.
+if grep -q '^BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y' "${BR2_CONFIG}" &&
+   grep -q '^BR2_TARGET_ROOTFS_EXT2_4=y' "${BR2_CONFIG}"; then
+	cat > "${TARGET_DIR}/etc/init.d/S00resize" <<'RESIZE_EOF'
+#!/bin/sh
+# Grow the root filesystem to the partition it lives in. On a filesystem
+# that already fills the partition this only reads the superblock.
+[ -x /sbin/resize2fs ] || exit 0
+case "$(awk '$2 == "/" {print $3}' /proc/mounts 2>/dev/null)" in
+ext2|ext3|ext4)
+	resize2fs /dev/root >/dev/null 2>&1 || true
+	;;
+esac
+RESIZE_EOF
+	chmod 755 "${TARGET_DIR}/etc/init.d/S00resize"
+fi
