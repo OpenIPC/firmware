@@ -2176,7 +2176,7 @@ MMZ_STAGE_SKIP_KB=${MMZ_STAGE_SKIP_KB:-4096}
 # gives the whole zone (skip its head, refuse if a live block reaches into the
 # window); Novatek's hdal gives the span it marks [free].
 mmz_free_region() {
-	local base size_mb start top lo hi end line al=$((0x1000))
+	local base size_mb start top lo hi end line al=$((0x1000)) bad p plo phi
 	if [ "ot" = "$(cat /sys/module/hisi_mem/parameters/allocator 2>&3)" ]; then
 		base=$(cut -d, -f3 /sys/module/hisi_mem/parameters/mmz 2>&3)
 		size_mb=$(cut -d, -f4 /sys/module/hisi_mem/parameters/mmz 2>&3 | tr -d M)
@@ -2202,6 +2202,21 @@ mmz_free_region() {
 		start=$(( (lo + al - 1) / al * al ))
 		end=$(( hi / al * al ))
 		[ "$end" -gt "$start" ] || return 1
+		# Refuse the free tail if any allocated pool overlaps it, the way the
+		# HiSilicon path refuses a zone a live block runs into. The Pool- lines
+		# in the same file are the occupancy map; [free] is the idle entry. An
+		# overlap test stays correct on a dual-DDR part, where a pool in the
+		# other controller sits in a disjoint range and never intersects.
+		bad=0
+		while read -r p; do
+			plo=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
+			phi=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
+			[ -n "$plo" ] && [ -n "$phi" ] || continue
+			[ "$((0x$plo))" -lt "$end" ] && [ "$((0x$phi))" -gt "$start" ] && bad=1
+		done <<EOF
+$(grep 'Pool-[0-9]' /proc/hdal/comm/info 2>&3 | grep -v '\[free\]')
+EOF
+		[ "$bad" = 1 ] && return 1
 		echo "$start $((end - start))"
 		return 0
 	fi
