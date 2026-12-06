@@ -6,12 +6,22 @@
 
 ROCKCHIP_OSDRV_RV1126_VERSION =
 ROCKCHIP_OSDRV_RV1126_SITE =
-ROCKCHIP_OSDRV_RV1126_LICENSE = MIT
-ROCKCHIP_OSDRV_RV1126_LICENSE_FILES = LICENSE
+# Vendor binaries (rockit, rkaiq, MPP, RGA) with no licence grant of their
+# own, and the stock firmware's copies of libasound and libv4l (LGPL) and
+# libdrm (MIT).
+ROCKCHIP_OSDRV_RV1126_LICENSE = PROPRIETARY, LGPL-2.1+, MIT
 
 # librockit.so is Rockchip's published RV1126 rockit (2021-12-09); librkaiq.so
 # (v1.0x67.3), librockchip_mpp, librga, libdrm, libasound and libv4l come from
 # an MBK-IP4510A's stock firmware, the versions its 4.19 kernel runs with.
+# There is no source to rebuild them from: they are the vendor's binaries,
+# like every osdrv package's.
+#
+# IQ files, which rkaiq picks by the devicetree's module and lens names:
+# imx335_MTV4-IR-E-P_40IRC-4MP-F16 from that camera (rv1109_emmc_lite);
+# imx307_MTV4-IR-E-P_40IRC-4MP-F16 (rv1109_lite's devicetree),
+# imx378_A12N01B_48IRC-12M-F18 and gc4c33_PCORW0009A_40IRC-4M (rv1126_lite's)
+# from Rockchip's camera_engine_rkaiq v1.0x67.3 iqfiles/.
 # rockit dlopen()s librga.so and libv4l2.so by those unversioned names, so
 # both links are installed: without librga.so the encoder crashes at start,
 # without libv4l2.so the capture fails.
