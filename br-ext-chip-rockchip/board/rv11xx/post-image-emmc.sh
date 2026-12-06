@@ -16,7 +16,21 @@ for f in "$BOOT" "$ROOTFS"; do
 	[ -f "$f" ] || { echo "post-image-emmc: missing $f" >&2; exit 1; }
 done
 
+# The FLS header's platform/sensor come from the build's own config, uppercased
+# the way the stock flasher keys on them ("RV1109", not the defconfig's
+# "rv1109"). Read them as post-image-arm64-uimage.sh reads its BR2_CONFIG keys.
+CONF="${BR2_CONFIG:-$BIN/../openipc_defconfig}"
+[ -f "$CONF" ] || CONF="$BIN/../openipc_defconfig"
+platform=$(sed -n 's/^BR2_OPENIPC_SOC_MODEL="\([^"]*\)"$/\1/p' "$CONF" 2>/dev/null |
+	head -n 1 | tr '[:lower:]' '[:upper:]')
+sensor=$(sed -n 's/^BR2_OPENIPC_SNS_MODEL="\([^"]*\)"$/\1/p' "$CONF" 2>/dev/null |
+	head -n 1)
+[ -n "$platform" ] && [ -n "$sensor" ] || {
+	echo "post-image-emmc: BR2_OPENIPC_SOC_MODEL/SNS_MODEL not found in $CONF" >&2
+	exit 1
+}
+
 python3 "$HERE/mkfls.py" --boot "$BOOT" --system "$ROOTFS" \
-	--platform RV1109 --sensor IMX335 --output "$BIN/flash.fls"
+	--platform "$platform" --sensor "$sensor" --output "$BIN/flash.fls"
 
 echo "post-image-emmc: flash.fls is ready"

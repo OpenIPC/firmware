@@ -198,7 +198,11 @@ is_nfs_root=false
 # command line, so any unrelated token carrying those letters -- e.g. the
 # "ramoops" crash-log parameters -- was mistaken for a ramdisk/SD/NFS root, the
 # flash overlay was never mounted, and the camera booted read-only and unclaimed.
-grep -qE 'root=[^ ]*(nfs|mmcblk|ram)' /proc/cmdline && is_flash_root=false
+# PARTUUID= names a block-device root (eMMC, SD): no /proc/mtd rootfs_data sits
+# behind it, so the jffs2 branch could only fail to mount /dev/ and report
+# "Formatting flash..." -- an eMMC board would boot on a RAM overlay instead of
+# its own writable root, as mmcblk roots already do.
+grep -qE 'root=[^ ]*(nfs|mmcblk|ram|PARTUUID)' /proc/cmdline && is_flash_root=false
 grep -qE 'root=[^ ]*nfs' /proc/cmdline && is_nfs_root=true
 
 if $is_flash_root; then

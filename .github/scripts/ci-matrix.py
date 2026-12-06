@@ -297,7 +297,8 @@ SMOKE_BOARDS = [
     "ssc338q_lite",           # SigmaStar
     "t31_lite",               # Ingenic, the only mips
     "rv1126_lite",            # Rockchip, and UBI with no squashfs
-    "rv1109_emmc_lite",       # Rockchip eMMC, the only EXT2 rootfs
+    "rv1109_emmc_lite",       # Rockchip eMMC, the nightly boards' only EXT2 rootfs
+                              # (ax630c/rk3568/rk3588 have one too, but are weekly)
     "gm8136_lite",            # GrainMedia, the only uclibc toolchain
     "nt98566_lite",           # Novatek
     "fh8852v200_lite",        # Fullhan
