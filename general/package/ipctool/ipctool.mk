@@ -15,8 +15,8 @@ IPCTOOL_CONF_OPTS += -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release -DSKIP_VE
 IPCTOOL_MAKE_OPTS += VERBOSE=1
 
 # ipcinfo links libipchw, which knows every SoC vendor and every HiSilicon
-# generation ipctool has ever learned: a detection table for eleven vendor
-# HALs, and a chip-ID table, a sensor-bus back-end, a temperature formula and
+# generation ipctool has ever learned: a detection table for every vendor
+# HAL, and a chip-ID table, a sensor-bus back-end, a temperature formula and
 # a die-ID reader for each of ten HiSilicon generations. A camera is one SoC.
 # The rest is code that cannot execute on it, and it ships on all but three of
 # this tree's board configs, onto boards whose rootfs cap leaves tens of KB
@@ -37,14 +37,15 @@ IPCTOOL_MAKE_OPTS += VERBOSE=1
 # a new SoC is never silently trimmed to the wrong thing -- it just does not
 # benefit until someone maps it.
 
-# Which vendor HAL a board can reach. HiSilicon's is not optional upstream and
-# Goke is a HiSilicon derivative detected through the same path, so both ask
-# for none of the eleven.
+# Which vendor HAL a board can reach. HiSilicon's is not optional upstream,
+# so it asks for none of the optional HALs. Goke's 7205 family is reached
+# through the Hisilicon path, but the 710x one (GK7101/GK7102) has no UART0
+# in /proc/iomem and only exists as its own generic-path HAL.
 IPCTOOL_VENDORS_allwinner  = allwinner
 IPCTOOL_VENDORS_anyka      = anyka
 IPCTOOL_VENDORS_axera      = axera
 IPCTOOL_VENDORS_fullhan    = fh
-IPCTOOL_VENDORS_goke       = none
+IPCTOOL_VENDORS_goke       = goke
 IPCTOOL_VENDORS_grainmedia = gm
 IPCTOOL_VENDORS_hisilicon  = none
 IPCTOOL_VENDORS_ingenic    = ingenic
