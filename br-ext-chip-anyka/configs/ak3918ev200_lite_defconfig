@@ -73,3 +73,6 @@ BR2_PACKAGE_RTL8188FU_OPENIPC=y
 BR2_PACKAGE_RDA5995_OPENIPC=y
 BR2_PACKAGE_VTUND_OPENIPC=y
 BR2_PACKAGE_YAML_CLI=y
+# U-Boot counts boots at 0x81f20000 (bootlimit=2); the kernel reserves that
+# word no-map, so S99bootok can clear it after a healthy boot (#3097).
+BR2_PACKAGE_OPENIPC_FAILSAFE=y
