@@ -151,8 +151,9 @@ ALL_BOARDS = [
     # The V200 series: the xm530 family's kernel, built per chip.
     "xm530v200_lite", "xm533_lite", "xm535d1_lite", "xm535d2_lite", "xm535w1_lite",
     "xm232_lite",
-    # xm8520d_lite, xm8521dv200_lite and xm8536d_lite (the XM8520D and
-    # XM8521DV200 DVRs, the XM8536D NVR) are in WEEKLY_BOARDS
+    # xm8520d_lite, xm8521dv200_lite, xm8536d_lite and xm8536e_lite (the
+    # XM8520D and XM8521DV200 DVRs, the XM8536D and XM8536E NVRs) are in
+    # WEEKLY_BOARDS
     # Ultimate
     "ssc333_ultimate", "ssc335_ultimate", "ssc335de_ultimate", "ssc337_ultimate",
     "ssc337de_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc378de_ultimate",
@@ -329,7 +330,8 @@ SMOKE_BOARDS = [
 # next WEEKLY_DAY with a new commit.
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
                  "ax630c_lite", "rk3588_lite", "rk3568_lite",
-                 "xm8520d_lite", "xm8521dv200_lite", "xm8536d_lite"]
+                 "xm8520d_lite", "xm8521dv200_lite", "xm8536d_lite",
+                 "xm8536e_lite"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
