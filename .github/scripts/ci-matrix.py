@@ -141,7 +141,7 @@ ALL_BOARDS = [
     "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
     "nt98331_lite", "nt98332_lite",
     # Rockchip
-    "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1126_lite",
+    "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1109_emmc_lite", "rv1126_lite",
     # rk3588_lite and rk3568_lite (Orange Pi 5 Plus, NanoPi R5C) are in
     # WEEKLY_BOARDS
     # Xiongmai
@@ -298,6 +298,8 @@ SMOKE_BOARDS = [
     "ssc338q_lite",           # SigmaStar
     "t31_lite",               # Ingenic, the only mips
     "rv1126_lite",            # Rockchip, and UBI with no squashfs
+    "rv1109_emmc_lite",       # Rockchip eMMC, the nightly boards' only ext4 rootfs
+                              # (Buildroot's EXT2 option; ax630c/rk3568/rk3588 are weekly)
     "gm8136_lite",            # GrainMedia, the only uclibc toolchain
     "nt98566_lite",           # Novatek
     "fh8852v200_lite",        # Fullhan
