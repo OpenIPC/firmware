@@ -35,7 +35,12 @@ echo "*** FAILSAFE: bringing up network + SSH only, services skipped ***"
 # session is when someone is plugging a UART adapter in, whose BREAK and stray
 # byte would otherwise run any key -- reboot, crash, kill-all, or a thaw that
 # never returns on the pre-4.9 kernels.
-for s in S02sysctl S29pstore S38mdev S31hostname S40network S01syslogd S02klogd S50dropbear; do
+#
+# S01seedrng next: it credits the seed a normal boot saved to the kernel's
+# pool. On a Wi-Fi-only camera the way in is wpa_supplicant, which wants
+# entropy for its handshake, and early in boot on these kernels there is
+# little else to give it (#3097).
+for s in S02sysctl S01seedrng S29pstore S38mdev S31hostname S40network S01syslogd S02klogd S50dropbear; do
 	[ -x "/etc/init.d/$s" ] || continue
 	"/etc/init.d/$s" start
 
