@@ -125,7 +125,7 @@ const unsigned short int *__ctype_b = &__uclibc_ctype_b_data[128];
  *
  * Using glibc's 4-byte layout here would silently return garbage for every
  * tolower() the vendor libraries perform.  Note that a glibc-built blob
- * (e.g. rockchip-osdrv-rv11xx) would want the int32_t layout instead, so
+ * (e.g. rockchip-osdrv-rv1106) would want the int32_t layout instead, so
  * this table is only correct for the uclibc-built platforms it targets.
  */
 static const int16_t __uclibc_ctype_tolower_data[384] = {
