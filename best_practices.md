@@ -194,7 +194,9 @@ function it does not define, runs every executable in a directory, or loads a mo
 one board. For a module, ask which device node it serves, and send the board's
 difference to that board's DTS. The seams in §1.4 (`customizer.sh`, `muxes.sh`,
 `gpio.conf`, `late-overlays.list`) already exist and are not new hook points: a board
-uses them, it does not invent another.
+uses them, it does not invent another. The same goes for udhcpc's
+`/usr/share/udhcpc/default.script.d/`, which `default.script` has run since 2021. A
+package that installs a lease hook there is using a seam, not adding one.
 
 ### 1.7 A camera has one GPIO daemon
 

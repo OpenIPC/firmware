@@ -189,7 +189,10 @@ pr_compliances:
       run every executable in a directory, or load a module for one named board. The
       per-device seams that already exist are not hook points under this gate and stay
       the sanctioned route: S30customizer running /usr/share/openipc/customizer.sh and
-      muxes.sh, the gpio.conf pin map, late-overlays.list and the excludes lists.
+      muxes.sh, the gpio.conf pin map, late-overlays.list, the excludes lists, and
+      udhcpc's /usr/share/udhcpc/default.script.d/, whose executables default.script
+      has run on every lease event since 2021. A package installing a lease hook
+      there uses an existing seam.
 
   - title: "A patch against an OpenIPC package is a bridge, not a substitute"
     compliance_label: true
