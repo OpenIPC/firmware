@@ -69,10 +69,20 @@ if [ "$1" = "rtl8188eu-generic" ]; then
 	exit 0
 fi
 
-# Generic RTL8188FU
+# Generic RTL8188FU. wlan0 appears only once the driver has probed the
+# adapter, which can still be enumerating on USB when S40network gets here --
+# and in failsafe-rescue, which runs S40network a few seconds earlier than a
+# normal boot does, it was: ifup found no wlan0 and the camera stayed off the
+# network (#3097). Wait for it, as aic8800-generic does.
 if [ "$1" = "rtl8188fu-generic" ]; then
-	modprobe 8188fu
-	exit 0
+	modprobe 8188fu || exit 1
+	i=0
+	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 15 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -e /sys/class/net/wlan0 ]
+	exit $?
 fi
 
 # Generic RTL8733BU
