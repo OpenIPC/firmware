@@ -280,8 +280,8 @@ ifneq ($(wildcard $(TARGET)/images/fitImage.$(subst ",,$(BR2_OPENIPC_SOC_MODEL))
 endif
 # eMMC (rv1109 + vendor boot_android): zboot.img + rootfs.ext2 + flash.fls,
 # produced by post-image-emmc.sh. The stock U-Boot and the partition table stay
-# untouched; flash.fls is installed from the stock web UI or dd'ed to the
-# inactive slot.
+# untouched. flash.fls is a vendor container, not a raw partition image; it is
+# installed through the stock web UI (`Main`), not dd'ed into boot/system.
 #
 # Keyed on the post-image script, not BR2_TARGET_ROOTFS_EXT2 alone: ax630c
 # (sdcard.img) and rk35xx (fitImage + rootfs.ext4) also enable an ext4 rootfs

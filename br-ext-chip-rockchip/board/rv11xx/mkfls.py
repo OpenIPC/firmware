@@ -42,8 +42,8 @@ def main():
     ap.add_argument("--boot", required=True)
     ap.add_argument("--system", required=True)
     ap.add_argument("--output", required=True)
-    ap.add_argument("--platform", default="RV1109")
-    ap.add_argument("--sensor", default="IMX335")
+    ap.add_argument("--platform", required=True)
+    ap.add_argument("--sensor", required=True)
     ap.add_argument("--uboot", help="optional stock uboot image (4 MiB)")
     args = ap.parse_args()
 

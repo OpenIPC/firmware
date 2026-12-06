@@ -24,7 +24,7 @@ CONF="${BR2_CONFIG:-$BIN/../openipc_defconfig}"
 platform=$(sed -n 's/^BR2_OPENIPC_SOC_MODEL="\([^"]*\)"$/\1/p' "$CONF" 2>/dev/null |
 	head -n 1 | tr '[:lower:]' '[:upper:]')
 sensor=$(sed -n 's/^BR2_OPENIPC_SNS_MODEL="\([^"]*\)"$/\1/p' "$CONF" 2>/dev/null |
-	head -n 1)
+	head -n 1 | tr '[:lower:]' '[:upper:]')
 [ -n "$platform" ] && [ -n "$sensor" ] || {
 	echo "post-image-emmc: BR2_OPENIPC_SOC_MODEL/SNS_MODEL not found in $CONF" >&2
 	exit 1
