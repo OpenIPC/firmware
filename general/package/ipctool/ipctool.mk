@@ -39,13 +39,18 @@ IPCTOOL_MAKE_OPTS += VERBOSE=1
 
 # Which vendor HAL a board can reach. HiSilicon's is not optional upstream,
 # so it asks for none of the optional HALs. Goke's 7205 family is reached
-# through the Hisilicon path, but the 710x one (GK7101/GK7102) has no UART0
-# in /proc/iomem and only exists as its own generic-path HAL.
+# through the HiSilicon path; the 710x one (GK7101/GK7102) has no UART0 in
+# /proc/iomem and only exists as its own generic-path HAL, so only the 710x
+# families ask for it.
+ifneq ($(filter gk710%,$(OPENIPC_SOC_FAMILY)),)
+IPCTOOL_VENDORS_goke       = goke
+else
+IPCTOOL_VENDORS_goke       = none
+endif
 IPCTOOL_VENDORS_allwinner  = allwinner
 IPCTOOL_VENDORS_anyka      = anyka
 IPCTOOL_VENDORS_axera      = axera
 IPCTOOL_VENDORS_fullhan    = fh
-IPCTOOL_VENDORS_goke       = goke
 IPCTOOL_VENDORS_grainmedia = gm
 IPCTOOL_VENDORS_hisilicon  = none
 IPCTOOL_VENDORS_ingenic    = ingenic
