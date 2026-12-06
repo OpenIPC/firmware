@@ -15,6 +15,21 @@ insmod hw_crypto.ko
 insmod media.ko
 insmod audio.ko
 
+# The Goke char drivers register with register_chrdev_region() but never
+# call class_create(), so no uevents are generated: neither devtmpfs nor
+# mdev create the device nodes and nothing can open the drivers. The
+# stock firmware created them in /etc/init.d/S11devnode. Majors/minors
+# match that script and the modules shipped here (media.ko: gk_video
+# 248:0, gk_fw 248:1; hal.ko: gk_log 248:249; audio.ko: ai_dev 245:0,
+# ao_dev 245:1). The nodes live on devtmpfs and vanish on reboot, so the
+# loop runs on every boot; the [ -c ] guard keeps it idempotent.
+for dev in gk_video:248:0 gk_fw:248:1 gk_log:248:249 debug:248:248 \
+           ai_dev:245:0 ao_dev:245:1; do
+    name=${dev%%:*}; rest=${dev#*:}
+    major=${rest%%:*}; minor=${rest#*:}
+    [ -c "/dev/$name" ] || mknod "/dev/$name" -m 666 c "$major" "$minor"
+done
+
 if [ $USE_OLD_SENSOR_DRIVER = "YES" ]; then
     if [ -e ${1}.ko ];then
         insmod ${1}.ko 
