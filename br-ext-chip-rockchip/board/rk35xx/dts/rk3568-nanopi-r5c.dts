@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * FriendlyElec NanoPi R5C for OpenIPC.
+ *
+ * The kernel's own description of the board (rev02; rev03 and rev04 differ
+ * only in their hwrev property), built under the plain board name the SD
+ * card's FAT partition carries, rk3568-nanopi-r5c.dtb.
+ *
+ * FriendlyElec numbers the SD card mmc0 and the eMMC mmc2, where Rockchip's
+ * own rk3568-linux.dtsi, the RK3588 boards and OpenIPC's U-Boot number the
+ * eMMC mmc0 and the SD card mmc1. Renumbered here so that every rk35xx board
+ * has the same block devices: mmcblk0 the eMMC (root=/dev/mmcblk0p4 with
+ * blkdevparts=mmcblk0:...), mmcblk1 the SD card (root=/dev/mmcblk1p2).
+ */
+
+#include "rockchip/rk3568-nanopi5-rev02.dts"
+
+/ {
+	aliases {
+		mmc0 = &sdhci;
+		mmc1 = &sdmmc0;
+		mmc2 = &sdmmc1;
+		mmc3 = &sdmmc2;
+	};
+};

@@ -1,0 +1,534 @@
+#!/bin/sh
+#
+# This is part of OpenIPC.org project | 2022.01.19
+#
+
+# Board
+board=demo
+
+# SoC detect
+chipid=$(ipcinfo --chip-name)
+
+# Memory config
+mem_start=0x40000000 # phy mem start
+proc_cmdline=${LOAD_HISILICON_CMDLINE:-/proc/cmdline}
+
+# A kernel that measures DRAM and lays it out itself (hisi_mem, OpenIPC/linux)
+# publishes the result: the DRAM size and OS share in MiB, the allocator, and
+# the zone as osal takes it. Its layout is the one this boot runs with, under
+# any bootloader, so nothing below reads or writes the U-Boot environment.
+hisi_mem=${LOAD_HISILICON_MEM:-/sys/module/hisi_mem/parameters}
+kernel_alloc=$(cat "$hisi_mem/allocator" 2>/dev/null)
+
+# DDR size in MiB. OpenIPC U-Boot measures it on every boot but only setenv()s
+# totalmem, so the variable reaches fw_printenv only if someone ran saveenv
+# from its console -- an env that U-Boot wrote fresh, as the NAND layout of
+# #2537 does, never has it. The old fallback of 64 then sent a 128 MB
+# hi3516ev300 to the hisi carve-out with mem=32M: 26 MB for Linux, a third of
+# the DDR unused, and too little tmpfs for sysupgrade to unpack a NAND image.
+# The kernel's memory node carries the same measurement (U-Boot rewrites it to
+# the DDR it probed), and left alone it still holds the DTS placeholder, 512M,
+# which is no measurement, so it is not used. Same fallback as gk7205v500's
+# load_goke (#2531); 64 stays the last resort.
+dt_mem_total() {
+	local reg
+	reg=$(hexdump -v -e '1/1 "%02x"' /proc/device-tree/memory/reg 2>/dev/null)
+	# One <base size> pair of 32-bit cells.
+	[ ${#reg} -eq 16 ] || return 0
+	reg=$((0x${reg#????????} / 1048576))
+	[ "$reg" -gt 0 ] && [ "$reg" -ne 512 ] && echo $reg
+}
+
+if [ -n "$kernel_alloc" ]; then
+	mem_total=$(cat "$hisi_mem/dram")
+	os_mem_size=$(cat "$hisi_mem/osmem")
+	kernel_mmz=$(cat "$hisi_mem/mmz")
+else
+	mem_total=$(fw_printenv -n totalmem 2>/dev/null | tr -d 'M')
+	[ -n "$mem_total" ] || mem_total=$(dt_mem_total)
+	mem_total=${mem_total:=64}
+
+	# Prefer kernel cmdline mem=NM -- that's the authoritative kernel/MMZ split,
+	# but only when it's a strict subset of total RAM. With mmz_allocator=cma
+	# (V4 CMA layouts), bootargs typically pass mem=<totalmem> with the MMZ
+	# chunk CMA-reserved within that range; in that case mem= is no longer an
+	# OS/MMZ split and we must fall through to the U-Boot osmem env.
+	os_mem_size=$(awk 'BEGIN{RS=" "} /^mem=[0-9]+M/{gsub(/^mem=|M.*$/,""); print; exit}' $proc_cmdline)
+	if [ -n "$os_mem_size" ] && [ "$os_mem_size" -ge "$mem_total" ]; then
+		os_mem_size=""
+	fi
+	if [ -z "$os_mem_size" ]; then
+		os_mem_size=$(fw_printenv -n osmem | tr -d 'M')
+	fi
+	os_mem_size=${os_mem_size:=32}
+fi
+
+YUV_TYPE0=0 # 0 -- raw, 1 --DC, 2 --bt1120, 3 --bt656
+
+# DVP-wired sensor boards — opt-in, set by the device profile.
+#
+# open_sys_config selects MIPI or DVP pad routing from g_cmos_yuv_flag.
+# A board that wires its sensor to the DVP pads needs the DVP path;
+# with the MIPI default the I2C controller is muxed to pads that are
+# not connected to the sensor, so every address NACKs and no sensor is
+# ever detected.  Profiles opt in with `fw_setenv sensor_dvp 1`.
+if [ "$(fw_printenv -n sensor_dvp 2>/dev/null)" = "1" ]; then
+	YUV_TYPE0=1
+fi
+
+##################################################################
+#
+# DDR start:0x40000000, kernel start:0x40000000,  OS(32M); MMZ start:0x42000000
+#
+# echo "${chipid}: ${mem_total}/${os_mem_size} | ${mem_start}/${mmz_start} | ${mmz_size}"
+#
+#
+# Hi3516Dv200
+#
+# mem_total=512             # 512M, total mem
+# mem_start=0x40000000      # phy mem start
+# os_mem_size=32            # 32M, os mem
+# mmz_start=0x42000000;     # mmz start addr
+# mmz_size=480M;            # 480M, mmz size
+#
+#
+# Hi3516Ev200
+#
+# mem_total=64              # 64M, total mem
+# mem_start=0x40000000      # phy mem start
+# os_mem_size=32            # 32M, os mem
+# mmz_start=0x42000000;     # mmz start addr
+# mmz_size=32M;             # 32M, mmz size
+#
+#
+# Hi3516Ev300
+#
+# mem_total=128             # 128M, total mem
+# mem_start=0x40000000      # phy mem start
+# os_mem_size=32            # 32M, os mem
+# mmz_start=0x42000000;     # mmz start addr
+# mmz_size=96M;             # 96M, mmz size
+#
+#
+# Hi3518Ev300
+#
+# mem_total=64              # 64M, total mem
+# mem_start=0x40000000      # phy mem start
+# os_mem_size=32            # 32M, os mem
+# mmz_start=0x42000000;     # mmz start addr
+# mmz_size=32M;             # 32M, mmz size
+#
+##################################################################
+
+report_error() {
+	echo "******* Error: There's something wrong, please check! *****"
+	exit 1
+}
+
+# Kernels without hisi_mem only: the allocator and zone come from bootargs,
+# which set_allocator rewrites for the next boot.
+check_allocator() {
+	allocator=$(grep mmz_allocator $proc_cmdline)
+	if [ -z "${allocator}" ]; then
+		if [ ${mem_total} -ge 128 ]; then
+			set_allocator cma
+		else
+			set_allocator hisi
+		fi
+	elif grep -q "mmz_allocator=cma" $proc_cmdline && \
+		[ -n "$(fw_printenv -n osmem 2>/dev/null)" ] && \
+		[ -n "$(fw_printenv -n totalmem 2>/dev/null)" ]; then
+		# bootargs carry the CMA zone the kernel reserves, and they are written
+		# once: set_allocator ran only while mmz_allocator was missing, so an
+		# osmem or totalmem changed afterwards never reached them. A 128 MB
+		# gk7205v300 booted on a 64 MB zone that way, beside an
+		# hi3516ev300 with the same osmem and the 96 MB it implies.
+		#
+		# Only with both values saved: set_allocator falls back to 64 MB of
+		# DDR without totalmem, and would take a 128 MB board's correct zone
+		# for a wrong one. And only to grow the zone -- a smaller one is said,
+		# never written, since a wrong guess there costs the camera its RAM.
+		booted=$(awk -F '=' '$1=="mmz"{print $2}' RS=" " $proc_cmdline)
+		wanted=$(set_allocator mmz)
+		if [ -n "${wanted}" ] && [ "${booted}" != "${wanted}" ]; then
+			have=$(echo "${booted}" | awk -F ',' '{print $4+0}')
+			want=$(echo "${wanted}" | awk -F ',' '{print $4+0}')
+			if [ "${want}" -gt "${have}" ]; then
+				echo "MMZ zone ${booted} does not follow totalmem/osmem (${wanted}); bootargs corrected, the zone follows at the next boot"
+				set_allocator cma >/dev/null
+			else
+				echo "MMZ zone ${booted} is larger than totalmem/osmem give (${wanted}); left as it is -- run set_allocator cma to apply it"
+			fi
+		fi
+	fi
+}
+
+insert_osal() {
+	[ -n "$kernel_alloc" ] || check_allocator
+	modprobe open_osal $osal_args || report_error
+}
+
+insert_detect() {
+	cd /lib/modules/$(uname -r)/hisilicon
+	modprobe open_sys_config chip=${chipid} sensors=unknown g_cmos_yuv_flag=$YUV_TYPE0 board=${board}
+	insert_osal
+	modprobe open_base
+	modprobe open_isp
+	modprobe open_sensor_i2c
+	modprobe open_sensor_spi
+}
+
+remove_detect() {
+	rmmod -w open_sensor_spi
+	rmmod -w open_sensor_i2c
+	rmmod -w open_isp
+	rmmod -w open_base
+	rmmod -w open_osal
+	rmmod -w open_sys_config
+}
+
+insert_audio() {
+	modprobe open_aio
+	modprobe open_ai
+	modprobe open_ao
+	modprobe open_aenc
+	modprobe open_adec
+	modprobe open_acodec
+	#	insmod hi_tlv320aic31.ko
+	echo "insert audio"
+}
+
+remove_audio() {
+	rmmod -w open_acodec
+	#	rmmod -w hi_tlv320aic31
+	rmmod -w open_adec
+	rmmod -w open_aenc
+	rmmod -w open_ao
+	rmmod -w open_ai
+	rmmod -w open_aio
+
+	echo "remove audio"
+}
+
+insert_isp() {
+	modprobe open_isp
+}
+
+insert_sil9024() {
+	i2c_sel=2
+	if [ "${chipid}" == "hi3516ev300" ]; then
+		i2c_sel=1
+	fi
+
+	if [ "${board}" == "sck" ]; then
+		insmod hi_sil9024.ko norm=12 i2c_num=$i2c_sel #1080P@30fps
+	fi
+}
+
+insert_adv7179() {
+	i2c_sel=2
+	if [ "${chipid}" == "hi3516ev300" ]; then
+		i2c_sel=1
+	fi
+
+	if [ "${board}" == "sck" ]; then
+		insmod hi_adv7179.ko norm_mode=0 i2c_num=$i2c_sel # norm_mode = 0:PAL, 1:NTSC
+	fi
+}
+
+insert_piris() {
+	if [ "{chipid}" == "hi3516ev300" -a "${board}" == "demo" ]; then
+		modprobe open_piris
+		# modprobe open_pm   # Maybe need for Hi3518Ev300
+	fi
+}
+
+insert_ko() {
+	modprobe open_sys_config chip=${chipid} sensors=$SENSOR g_cmos_yuv_flag=$YUV_TYPE0 board=${board}
+	insert_osal
+	modprobe open_base
+	modprobe open_sys
+	#	modprobe open_tde
+	modprobe open_rgn
+	modprobe open_vgs max_vgs_job=20 max_vgs_node=20 max_vgs_task=20
+	modprobe open_vi
+	insert_isp
+	modprobe open_vpss
+	#	modprobe open_vo                             # disabled, info by @widgetii
+	#	insmod hifb video="hifb:vram0_size:1620"     # default fb0:D1  # disabled, info by @widgetii
+	modprobe open_chnl
+	modprobe open_vedu
+	modprobe open_rc
+	modprobe open_venc VencMaxChnNum=3
+	modprobe open_h264e
+	modprobe open_h265e
+	modprobe open_jpege
+	modprobe open_ive save_power=0
+	modprobe open_pwm
+	modprobe open_sensor_i2c
+	modprobe open_sensor_spi
+	insert_piris
+	insert_sil9024 # BT1120
+	#	insert_adv7179; # BT656
+	insert_audio
+	modprobe open_mipi_rx
+	#	modprobe open_user
+	modprobe open_wdt
+
+	# LSADC -> /dev/lsadc, two 10-bit inputs where boards wire a photocell
+	# (OpenIPC/majestic#359). majestic reads it for nightMode.adcReadout,
+	# picking the input with nightMode.adcChannel. Loaded family-wide like
+	# open_pwm and open_wdt: the block is on every chip, and whether a
+	# photocell is wired to it is the camera's config, not the image's.
+	# Without a reader it only gates the block's clock on.
+	# An image that prunes the module skips it quietly; one that ships it
+	# and cannot load it says so, since the light input is then missing.
+	if grep -q '/open_adc\.ko:' /lib/modules/$(uname -r)/modules.dep 2>/dev/null; then
+		modprobe open_adc || echo "open_adc failed to load: no /dev/lsadc"
+	fi
+
+	# Cipher engine -> /dev/cipher. majestic's native WebRTC takes AES-CTR
+	# for its SRTP transform from here: measured on an hi3516ev300, 86.0us of
+	# CPU per 1100-byte packet in software against 41.9 through the engine,
+	# because the driver sleeps on its completion interrupt and gives the CPU
+	# back while the block works. See docs/hisi/cipher-engine.md in majestic.
+	#
+	# New here in a way it is not on the other HiSilicon boards: this family
+	# never packaged a cipher module at all, and openhisilicon only started
+	# building one for hi3516ev200 recently. The vendor prebuilt could not
+	# have been used -- it links against hil_mmb_getby_phys_2, which this
+	# tree's osal did not export.
+	#
+	# Last, and after open_osal: modprobe would otherwise pull osal in as a
+	# dependency at whatever point this ran, ahead of insert_osal's own
+	# arguments. Failure is not an error -- an image built before that
+	# openhisilicon bump simply has no module to find, and that must not
+	# abort sensor bring-up.
+	# `|| true` because this is the LAST statement of insert_ko, which is
+	# in turn the last statement of the script, so its status becomes the
+	# exit status S70vendor reports. Without it an image whose
+	# openhisilicon predates the module loads every driver correctly and
+	# still reports "Loading vendor modules..." as a failure.
+	modprobe open_cipher 2>/dev/null || true
+}
+
+remove_ko() {
+	rmmod -w open_cipher 2>/dev/null
+	rmmod open_adc 2>/dev/null
+	rmmod -w open_wdt
+	#	rmmod -w hi_user
+	remove_audio
+	#	rmmod -w hi_piris
+	rmmod -w hi_pwm
+	rmmod -w hi_mipi_rx
+	rmmod -w hi_sil9024 &>/dev/null
+	#	rmmod -w hi_adv7179 &> /dev/null
+	rmmod -w open_ive
+	rmmod -w open_rc
+	rmmod -w open_jpege
+	rmmod -w open_h264e
+	rmmod -w open_h265e
+	rmmod -w open_venc
+	rmmod -w open_vedu
+	rmmod -w open_chnl
+	#	rmmod -w hifb
+	#	rmmod -w open_vo
+	rmmod -w open_vpss
+	rmmod -w open_isp
+	rmmod -w open_vi
+	rmmod -w open_vgs
+	rmmod -w open_rgn
+	#	rmmod -w open_tde
+	rmmod -w open_sensor_i2c &>/dev/null
+	rmmod -w open_sensor_spi &>/dev/null
+	rmmod -w open_sys
+	rmmod -w open_base
+	rmmod -w open_osal
+	rmmod -w open_sys_config
+}
+
+load_usage() {
+	echo "Usage:  ./load_hisilicon [-option] [sensor_name]"
+	echo "options:"
+	echo "    -i                       insert modules"
+	echo "    -r                       remove modules"
+	echo "    -a                       remove modules first, then insert modules"
+	echo "    -sensor sensor_name      config sensor type [default: imx307]"
+	echo "    -h                       help information"
+	echo -e "Available sensors: gc2053 imx307 imx327 imx335 os05a sc2231 sc2235 sc4236 sc3235 sc4236 etc."
+	echo -e "for example: ./load_hisilicon -i -sensor imx307 -osmem 32M -board demo -yuv0 0\n"
+}
+
+calc_mmz_info() {
+	mmz_start=$(echo "$mem_start $os_mem_size" |
+		awk 'BEGIN { temp = 0; }
+        {
+                temp = $1/1024/1024 + $2;
+        }
+        END { printf("0x%x00000\n", temp); }')
+
+	mmz_size=$(echo "$mem_total $os_mem_size" |
+		awk 'BEGIN { temp = 0; }
+        {
+                temp = $1 - $2;
+        }
+        END { printf("%dM\n", temp); }')
+	echo "mmz_start: $mmz_start, mmz_size: $mmz_size"
+}
+
+######################parse arg###################################
+b_arg_sensor0=0
+b_arg_sensor1=0
+b_arg_yuv_type0=0
+b_arg_insmod=0
+b_arg_remove=0
+b_arg_os_mem=0
+b_arg_board=0
+
+for arg in $@; do
+	if [ $b_arg_sensor0 -eq 1 ]; then
+		b_arg_sensor0=0
+		SENSOR_MANUAL=$arg
+		export SENSOR=${SENSOR_MANUAL}
+	fi
+
+	if [ $b_arg_os_mem -eq 1 ]; then
+		b_arg_os_mem=0
+		os_mem_size=$arg
+
+		if [ -z $os_mem_size ]; then
+			echo "[error] os_mem_size is null"
+			exit
+		fi
+	fi
+
+	if [ $b_arg_yuv_type0 -eq 1 ]; then
+		b_arg_yuv_type0=0
+		YUV_TYPE0=$arg
+	fi
+
+	if [ $b_arg_board -eq 1 ]; then
+		b_arg_board=0
+		BOARD=$arg
+	fi
+
+	case $arg in
+	"-i")
+		b_arg_insmod=1
+		;;
+	"-r")
+		b_arg_remove=1
+		;;
+	"-a")
+		b_arg_insmod=1
+		b_arg_remove=1
+		;;
+	"-h")
+		load_usage
+		;;
+	"-sensor0")
+		b_arg_sensor0=1
+		;;
+	"-sensor")
+		b_arg_sensor0=1
+		;;
+	"-osmem")
+		b_arg_os_mem=1
+		;;
+	"-yuv0")
+		b_arg_yuv_type0=1
+		;;
+	"-board")
+		b_arg_board=1
+		;;
+	esac
+done
+#######################parse arg end########################
+
+# HWRNG: load before any conditional exit (os_mem mismatch, sensor
+# probe failure, etc.) so entropy is always available to userspace
+# daemons (majestic, dropbear, openssl) that block on getrandom().
+if [ "$b_arg_insmod" = "1" ]; then
+    modprobe open_hwrng 2>/dev/null
+fi
+
+
+
+
+
+if [ -n "$kernel_alloc" ]; then
+	echo "Memory laid out by the kernel: DRAM ${mem_total}M, OS ${os_mem_size}M, ${kernel_alloc}"
+	osal_args="anony=1 mmz_allocator=$kernel_alloc mmz=$kernel_mmz"
+else
+	if [ $os_mem_size -ge $mem_total ]; then
+		echo "[err] os_mem[$os_mem_size], over total_mem[$mem_total]"
+		exit
+	fi
+
+	calc_mmz_info
+	MMZ=$(awk -F '=' '$1=="mmz"{print $2}' RS=" " $proc_cmdline)
+	if [ -z "$MMZ" ]; then
+		osal_args="anony=1 mmz_allocator=hisi mmz=anonymous,0,$mmz_start,$mmz_size"
+	else
+		osal_args="anony=1 mmz_allocator=cma mmz=$MMZ"
+	fi
+fi
+echo "osal: $osal_args"
+
+#######################Action###############################
+
+if [ $# -lt 1 ]; then
+	load_usage
+	exit 0
+fi
+
+# Sensor config
+# SENSOR=${SENSOR:=imx307}
+#
+# A failed probe used to be stored as sensor=unknown, and rcS exports the
+# stored value into SENSOR before this ever runs -- so an already-latched
+# camera arrives here with SENSOR=unknown, takes the "set manually" branch
+# below, and never probes again however the real fault is fixed. Treat it
+# as unset and drop it from the environment so this boot re-detects. #2428.
+if [ "$SENSOR" = "unknown" ]; then
+	SENSOR=
+	fw_setenv sensor
+fi
+
+if [ -n "$SENSOR" ]; then
+	logger -s -p daemon.info -t hisilicon "Manualy set SENSOR as ${SENSOR}"
+else
+	if fw_printenv -n sensor >/dev/null; then
+		SENSOR_ENV=$(fw_printenv -n sensor)
+		export SENSOR=${SENSOR_ENV}
+		logger -s -p daemon.info -t hisilicon "Get data from environment and set SENSOR as ${SENSOR}"
+	else
+		insert_detect
+		SENSOR_DETECT=$(ipcinfo --short-sensor)
+		export SENSOR=${SENSOR_DETECT:=unknown}
+		remove_detect
+		logger -s -p daemon.info -t hisilicon "Get data from ipcinfo and set SENSOR as ${SENSOR}"
+		# Do not persist a failed detection. The fw_printenv branch above wins
+		# whenever `sensor` exists, so writing "unknown" here latches the camera
+		# into "SENSOR is not detected, aborting..." for good -- detection never
+		# runs again and nothing says why. Seen on a GK7202V500 in #2428.
+		# load_ingenic has always cleared the variable instead of storing the
+		# miss; this is the same behaviour, reached by not writing at all.
+		if [ "$SENSOR" != "unknown" ]; then
+			fw_setenv sensor $SENSOR && logger -s -p daemon.info -t hisilicon "Write detected ${SENSOR} to U-Boot ENV"
+		fi
+	fi
+fi
+
+if [ $b_arg_remove -eq 1 ]; then
+	remove_ko
+fi
+
+if [ "$SENSOR" = "unknown" ]; then
+	exit 1
+else
+	if [ $b_arg_insmod -eq 1 ]; then
+		cd /lib/modules/$(uname -r)/hisilicon
+		insert_ko
+	fi
+fi

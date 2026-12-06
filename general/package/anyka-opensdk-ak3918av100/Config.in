@@ -1,0 +1,30 @@
+config BR2_PACKAGE_ANYKA_OPENSDK_AK3918AV100
+	bool "anyka-opensdk-ak3918av100"
+	depends on BR2_LINUX_KERNEL
+	depends on BR2_PACKAGE_ANYKA_OSDRV_AK3918AV100
+	help
+	  Sensor drivers for the AK3918AV100 family's ISP built from
+	  source against the firmware kernel, for sensors the SDK's
+	  prebuilt set (anyka-osdrv-ak3918av100) does not carry:
+
+	    open_sensor_sc5336.ko  SmartSens SC5336, 2-lane MIPI
+
+	  Each drives one sensor at its default I2C address. Two sensors
+	  behind a MIPI switch (ak_isp multi_cis_switch=1, addr0/addr1)
+	  are left to the SDK's prebuilt modules, which load_anyka uses
+	  for that case.
+
+	  They talk to the SDK's ak_isp.ko through the same callback
+	  table and private controls as its prebuilt sensor modules, and
+	  install next to them in /lib/modules/<kver>/anyka, where
+	  load_anyka looks. As with every Anyka sensor, the register init
+	  sequence comes from the ISP tuning file (/etc/sensor/*.conf),
+	  which this package does not provide.
+
+	  Written from the Anyka sensor driver template (GPL v2), as the
+	  AnyCloud39AV130 SDK publishes it in os/driver_src/sensor; the
+	  SC5336 register usage is cross-checked with thingino's
+	  ingenic-sdk (sensor/t41/sc5336.c).
+
+comment "anyka-opensdk-ak3918av100 needs a Linux kernel to be built"
+	depends on !BR2_LINUX_KERNEL

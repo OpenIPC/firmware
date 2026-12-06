@@ -1,0 +1,10 @@
+config BR2_PACKAGE_HISILICON_OSDRV_HI3521A
+	bool "hisilicon-osdrv-hi3521a"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_HISILICON_OPENSDK
+	help
+	  hisilicon-osdrv-hi3521a - the load_hisilicon script for the
+	  Hi3521A and Hi3520DV300 DVR/NVR SoCs (one die). The kernel
+	  modules come from hisilicon-opensdk, which this selects.
+
+	  https://openipc.org

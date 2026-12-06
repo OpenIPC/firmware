@@ -1,0 +1,140 @@
+#!/bin/sh
+
+set_gpio()
+{
+    if [ ! -d "/sys/class/gpio/GPIO$1" ]; then
+        echo $1 > /sys/class/gpio/export
+        echo out > /sys/class/gpio/GPIO$1/direction
+    fi
+
+    echo $2 > /sys/class/gpio/GPIO$1/value
+}
+
+# The media pool (vmm.ko's mmz) starts where the kernel's memory, mem= in
+# the bootargs, ends. A fixed 0xA2000000,32M is right only for a 64 MB chip
+# booted with mem=32M: a 128 MB FH8856V200 kept 64 MB idle and could not run
+# a second stream, and an inherited vendor mem=36M put the kernel 4 MB into
+# the pool, where the ISP's buffers then failed to allocate (majestic#354).
+# The pool stops a megabyte short of the end of the DDR the PMU reports, and
+# runs no further than 64M: 0xA2000000,64M is the largest pool reported
+# streaming on a 128 MB chip. The top megabyte is the ARC625's: xbus_rpc
+# loads its firmware at 0xBFF80000 (fa= below), the DDR's last 512 KiB
+# through the alias, and its sysinfo and audio buffers live there too. A pool
+# running to the end handed that to the ARM, and on a 64 MB chip the last
+# block majestic takes, the snapshot encoder's, ended 128 KiB into the ARC's
+# code: a snapshot over 1.63 MB overwrote it, and the video and audio the ARC
+# serves stopped (found on the qemu-bench twin). The vendor's own
+# 0xA2400000,90M on 128 MB keeps the top 2 MB likewise. The fixed layout
+# stays when mem= cannot be read. A DDR size that cannot be read is taken as
+# 64 MB, the least any V200/V210 chip carries: a Tuya F1602-D2's FH8852V200
+# is missing from the kernel's chip table, so it reports 0Mbit, and the fixed
+# layout put the pool's end on the ARC there (majestic#412). On a larger chip
+# the 64 MB layout only leaves DDR idle, as the fixed one did.
+#
+# majestic needs a 32M pool for a 2560x1440 main stream and its snapshots
+# (31.6 MB taken on a 64 MB FH8852V200), so on a 64 MB chip the kernel gives
+# up the megabyte: mem=31M. Owners type mem= into U-Boot's bootargs by hand
+# (mem=32M for OpenIPC, mem=36M left from a vendor environment), or a vendor
+# environment points it at a variable of its own (mem=${osmem} on the
+# F1602-D2), so it is lowered there, once, and the camera rebooted -- only
+# when the bootargs, or that variable, hold exactly the mem= this kernel was
+# booted with, so a camera that boots from some other source of bootargs is
+# left alone rather than rebooted again.
+read_sizes()
+{
+	# One mem=, in megabytes, at the start of the DDR (no @, @0, or the
+	# DDR's own address); more than one describes a layout this does not.
+	os_mb=$(awk 'BEGIN { RS = "[ \n]" }
+		/^mem=/ { n++; v = tolower($0) }
+		END {
+			if (n == 1 && v ~ /^mem=[0-9]+m(@(0|0x0+|0xa0000000))?$/) {
+				sub(/^mem=/, "", v); sub(/m.*$/, "", v); print v
+			}
+		}' "${LOAD_FULLHAN_CMDLINE:-/proc/cmdline}")
+	# fh_chipid prints the PMU's DDR size in Mbit (an FH8852V201 reads
+	# 512Mbit); anything but a size these chips are made with is a misread.
+	ddr_mbit=$(sed -n 's/^ddr_size[[:space:]]*:[[:space:]]*\([0-9][0-9]*\)Mbit$/\1/p' \
+		"${LOAD_FULLHAN_CHIP:-/proc/driver/chip}" 2>/dev/null)
+	case "$ddr_mbit" in
+		512|1024|2048) ddr_mb=$((ddr_mbit / 8)) ;;
+		*) ddr_mb=64
+		   logger -s -t load_fullhan "the chip reports no DDR size (${ddr_mbit:-none}): taken as 64 MB" ;;
+	esac
+}
+
+# The pool's mmz start and size, from read_sizes().
+pool_layout()
+{
+	if [ -z "$os_mb" ] || [ -z "$ddr_mb" ] || [ "$os_mb" -lt 16 ] || [ $((ddr_mb - os_mb)) -lt 8 ]; then
+		logger -s -t load_fullhan "mem=${os_mb:-?}M on ${ddr_mb:-?} MB of DDR: media pool left at 0xA2000000,32M"
+		echo "0xA2000000,32M"
+		return
+	fi
+
+	pool_mb=$((ddr_mb - os_mb - 1))
+	[ "$pool_mb" -gt 64 ] && pool_mb=64
+	[ "$pool_mb" -lt 32 ] && \
+		logger -s -t load_fullhan "mem=${os_mb}M leaves the media pool ${pool_mb}M; the ISP or snapshots may not start: boot with mem=$((ddr_mb - 33))M"
+	printf '0x%X,%dM\n' $(((0xA00 + os_mb) << 20)) "$pool_mb"
+}
+
+# Lowers mem= in the bootargs, or the variable they take it from, to leave a
+# 32M pool below the ARC's megabyte and reboots, when read_sizes() found mem=
+# and the pool would be short of that; see above.
+make_room()
+{
+	[ -n "$os_mb" ] && [ -n "$ddr_mb" ] || return 0
+	want=$((ddr_mb - 33))
+	[ "$want" -ge 16 ] && [ "$os_mb" -gt "$want" ] || return 0
+	args=$(fw_printenv -n bootargs 2>/dev/null) || return 0
+	# mem=${osmem}, or mem=\${osmem} as fw_printenv returns a stored one:
+	# U-Boot needs the $ escaped to expand it at boot
+	ref=$(printf ' %s \n' "$args" | sed -n 's/.* mem=\\\{0,1\}\${\([A-Za-z_][A-Za-z0-9_]*\)} .*/\1/p')
+	# A literal mem= in any form read_sizes() takes (32M, 32m, 36M@0,
+	# 36M@0xA0000000) that is this kernel's: its number lowered, the rest of
+	# the word kept. Exactly one such word, or none is rewritten.
+	new=$(printf '%s\n' "$args" | awk -v os="$os_mb" -v want="$want" '{
+		n = 0
+		for (i = 1; i <= NF; i++) {
+			w = tolower($i)
+			if (w !~ /^mem=[0-9]+m(@(0|0x0+|0xa0000000))?$/) continue
+			v = w; sub(/^mem=/, "", v); sub(/m.*$/, "", v)
+			if (v + 0 != os) continue
+			sub(/^mem=[0-9]+/, "mem=" want, $i); n++
+		}
+		if (n == 1) print
+	}')
+	if [ -n "$new" ]; then
+		var=bootargs
+	else
+		[ -n "$ref" ] && [ "$(fw_printenv -n "$ref" 2>/dev/null)" = "${os_mb}M" ] || return 0
+		var=$ref new=${want}M
+	fi
+	fw_setenv "$var" "$new" 2>/dev/null || return 0
+	[ "$(fw_printenv -n "$var" 2>/dev/null)" = "$new" ] || return 0
+	logger -s -t load_fullhan "mem=${os_mb}M -> mem=${want}M in U-Boot's $var, for a 32M media pool below the ARC; rebooting"
+	reboot
+	exit 0
+}
+
+cd /lib/modules/4.9.129/fullhan
+
+# mmz:name,0,start,size,type
+read_sizes
+make_room
+insmod vmm.ko mmz=anonymous,0,$(pool_layout) anony=1
+
+#reset sensor
+set_gpio 13 0
+
+insmod xbus_rpc.ko fn=/lib/firmware/rtthread_arc_FH885xV200.bin fa=0xbff80000
+
+#unreset sensor
+set_gpio 13 1
+
+insmod media_process.ko
+insmod isp.ko
+insmod vpu.ko #vpu_mode=buf_0_2,buf_1_2
+insmod enc.ko
+insmod jpeg.ko
+#insmod bgm.ko

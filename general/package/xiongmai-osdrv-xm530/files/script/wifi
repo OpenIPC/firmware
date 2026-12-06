@@ -1,0 +1,12 @@
+#!/bin/sh
+
+WIFI=$1
+
+if [ "$WIFI" = "xm711" ]; then
+    insmod /lib/modules/3.10.103+/xiongmai/dwc_common_port_lib.ko
+    insmod /lib/modules/3.10.103+/xiongmai/dwc_otg.ko
+    insmod /lib/modules/3.10.103+/xiongmai/wifi_pdn.ko value=96
+    insmod /lib/modules/3.10.103+/xiongmai/compat.ko
+    insmod /usr/lib/xiongmai/cfg80211.ko   # vendor backport, kept out of /lib/modules
+    insmod /lib/modules/3.10.103+/xiongmai/xm711.ko
+fi

@@ -1,0 +1,310 @@
+#!/bin/sh
+
+on_exit() {
+	mountpoint -q /proc && umount /proc
+	exec /sbin/init "$*"
+}
+
+trap on_exit EXIT
+
+# True when the flash answers at the midpoint of the size the kernel believes it
+# has with the same bytes it holds at offset zero -- that is, the chip is half
+# that size and every address past its real end wraps back to the start.
+#
+# A kernel that sizes the chip wrongly puts rootfs_data partly or wholly on that
+# mirror. jffs2 then cannot mount it, and erasing it to format it erases the
+# bootloader, the environment, the kernel and the rootfs underneath the running
+# system: the camera works for this one boot and never again. The SigmaStar
+# kernels did this with any NOR part missing from their ID table, taking it for
+# 16 MB (OpenIPC/firmware#1938, #1998).
+#
+# Only reads. Partition positions come from sysfs, which the kernel fills in
+# for every partition from 4.1 on. Where it does not, a partition is taken to
+# follow the one before it, as every OpenIPC layout has it -- except
+# "firmware", which starts where the kernel does (the fixed slots' alias over
+# kernel and rootfs) or holds the partitions after it (the split layout), and
+# moves nothing on; sysupgrade's mtd_geometry reads the flash the same way.
+# If anything here cannot be worked out the answer is "no", which is the
+# behaviour this replaced.
+flash_aliased() {
+	sysfs=false
+	if [ ! -d /sys/class/mtd ] && mount -t sysfs sysfs /sys 2>/dev/null; then
+		sysfs=true
+	fi
+	# "name offset size", one line per partition, in bytes.
+	geometry=$(awk 'NR > 1 {sub(":", "", $1); gsub("\"", "", $4); print $1, $2, $4}' /proc/mtd | {
+		next=0 kern=
+		while read -r dev size name; do
+			size=$((0x$size))
+			offset=$(cat /sys/class/mtd/$dev/offset 2>/dev/null)
+			if [ -n "$offset" ]; then
+				p=$(readlink -f "/sys/class/mtd/$dev" 2>/dev/null)
+				while [ -n "$p" ] && [ -r "$p/../offset" ]; do
+					p=${p%/*}
+					[ -n "$p" ] || break
+					parent_off=$(cat "$p/offset" 2>/dev/null)
+					[ -n "$parent_off" ] || break
+					offset=$((offset + parent_off))
+				done
+			elif [ "$name" = firmware ]; then
+				offset=${kern:-$next}
+			else
+				offset=$next
+			fi
+			[ "$name" = kernel ] && kern=$offset
+			echo "$dev $offset $size"
+			[ "$name" = firmware ] || next=$((offset + size))
+		done
+	})
+	$sysfs && umount /sys
+
+	total=0
+	head_dev=
+	while read -r dev offset size; do
+		[ -n "$size" ] || continue
+		[ $((offset + size)) -gt $total ] && total=$((offset + size))
+		[ -z "$head_dev" ] && [ "$offset" -eq 0 ] && [ "$size" -gt 0 ] && head_dev=$dev
+	done <<EOF
+$geometry
+EOF
+	half=$((total / 2))
+	[ -n "$head_dev" ] && [ $half -gt 0 ] && [ $((half % 65536)) -eq 0 ] || return 1
+
+	while read -r dev offset size; do
+		[ -n "$size" ] || continue
+		if [ $half -ge $offset ] && [ $half -lt $((offset + size)) ]; then
+			head=$(dd if=/dev/$head_dev bs=65536 count=1 2>/dev/null | md5sum)
+			mirror=$(dd if=/dev/$dev bs=65536 skip=$(((half - offset) / 65536)) count=1 2>/dev/null | md5sum)
+			# A read that failed and a block never written match anything
+			# like them, so neither can prove a mirror.
+			[ "$head" != "$(printf '' | md5sum)" ] || return 1
+			[ "$head" != "$(dd if=/dev/zero bs=65536 count=1 2>/dev/null | tr '\000' '\377' | md5sum)" ] || return 1
+			[ "$head" = "$mirror" ]
+			return
+		fi
+	done <<EOF
+$geometry
+EOF
+	return 1
+}
+
+# True when rootfs_data holds this firmware's own settings, which must never
+# be erased just because this kernel cannot read them.
+#
+# jffs2 keeps a file's name uncompressed in its directory-entry node, so these
+# names are visible in the raw partition, and they are OpenIPC's own:
+# .openipc-overlay, which this script writes the first time it mounts the
+# overlay (below), before anything can put a setting there; eula-accepted and
+# majestic.yaml, which claiming the camera and saving a setting write -- they
+# cover an overlay made before that marker existed; and fake-hwclock.data,
+# which every camera saves on its own. An entry deleted since is still there
+# until jffs2 reclaims its block, which only makes the answer more often yes.
+#
+# What this protects: a kernel built without an option the overlay was written
+# with refuses the whole filesystem -- an xattr node is JFFS2_FEATURE_INCOMPAT,
+# so a kernel without CONFIG_JFFS2_FS_XATTR fails the mount ("Incompatible
+# feature node") -- and the branch below then erased it. That took every
+# setting and the root password with it on an XM510 moved from a kernel with
+# xattrs to one without (#2606 turned them on there). Reads only.
+# Erase rootfs_data for jffs2 to format, with no cleanmarkers: jffs2 writes
+# its own when it first mounts the blank blocks. A marker written here is
+# spaced by the erase size the MTD reports now, and that is not always the
+# one jffs2 mounts with: infinity6c's vendor jffs2 turns its 4 KiB NOR
+# sectors into 64 KiB blocks at mount. Markers every 4 KiB then sit inside
+# blocks jffs2 takes for clean, it programs its nodes over them, and the
+# settings come back with bad CRCs: files written after an upgrade to the
+# split layout were lost on an SSC378DE (#2758).
+erase_overlay() {
+	flash_eraseall "$1"
+}
+
+# Settings an upgrade moved. On the split NOR layout (one "firmware" partition
+# the kernel divides at boot) an upgrade that changes the images moves where
+# rootfs_data starts, so sysupgrade stages the settings at the new start as
+# "OPENIPC-OVL1", a 12-digit length and a gzipped tar. Restore them into a
+# freshly erased overlay before it is mounted. Until the erase, a power cut
+# leaves the blob in place and the next boot does this again.
+overlay_carry_in() {
+	local chr=$1 blk=$2 len blocks
+	[ "$(dd if="$chr" bs=12 count=1 2>/dev/null)" = "OPENIPC-OVL1" ] || return 0
+	# Decimal with leading zeros, which $(( )) would read as octal.
+	len=$(dd if="$chr" bs=24 count=1 2>/dev/null | tail -c 12 | sed 's/^0*//')
+	len=${len:-0}
+	blocks=$(((24 + len + 65535) / 65536))
+	if [ "$len" -eq 0 ]; then
+		# sysupgrade -n: a clean overlay, nothing to restore.
+		echo "Clearing settings after an upgrade..."
+		erase_overlay "$chr"
+		return 0
+	fi
+	echo "Restoring settings carried over by an upgrade..."
+	# Nothing is erased until the archive is whole and in RAM. Until then a
+	# failure keeps the blob for the next boot (return 1: the caller boots on
+	# a RAM overlay, so the jffs2 path never formats it away).
+	if ! mount -t tmpfs tmpfs /overlay; then
+		carry_report "no RAM to restore the carried-over settings into; trying again next boot"
+		return 1
+	fi
+	dd if="$chr" bs=65536 count=$blocks 2>/dev/null | tail -c +25 | head -c "$len" > /overlay/settings.tgz
+	if [ "$(wc -c < /overlay/settings.tgz)" -ne "$len" ]; then
+		umount /overlay
+		carry_report "could not read the carried-over settings; trying again next boot"
+		return 1
+	fi
+	# A damaged archive will not get better: say so, and leave rootfs_data to
+	# the usual mount, which formats what it cannot read.
+	if ! gunzip -c /overlay/settings.tgz | tar -t > /dev/null 2>&1; then
+		umount /overlay
+		carry_report "the carried-over settings are damaged; the camera starts from defaults"
+		return 0
+	fi
+	erase_overlay "$chr"
+	if ! mount -t jffs2 "$blk" /mnt; then
+		carry_report "rootfs_data would not mount after the erase; the carried-over settings are lost"
+	elif gunzip -c /overlay/settings.tgz | tar -x -C /mnt; then
+		echo "Settings restored."
+		sync
+		umount /mnt
+	else
+		sync
+		umount /mnt
+		carry_report "the carried-over settings could not be unpacked in full"
+	fi
+	umount /overlay
+	return 0
+}
+
+carry_report() {
+	echo "$1"
+	echo "<3>init: $1" > /dev/kmsg 2>/dev/null
+}
+
+OVERLAY_MARK=.openipc-overlay
+overlay_is_ours() {
+	grep -qs -e "$OVERLAY_MARK" -e 'eula-accepted' -e 'majestic.yaml' \
+		-e 'fake-hwclock.data' "$1"
+}
+
+mount -t proc proc /proc || exit 1
+# The kernel mounts devtmpfs on /dev only for a root it mounts itself. From an
+# initramfs, /dev holds just the console node until something mounts it --
+# Buildroot's own initramfs /init does, and this file takes its place.
+mountpoint -q /dev || mount -t devtmpfs devtmpfs /dev
+grep -q overlay /proc/filesystems || exit 1
+
+is_flash_root=true
+is_nfs_root=false
+# Anchor these to the root= value. A bare "ram"/"mmcblk"/"nfs" matched the whole
+# command line, so any unrelated token carrying those letters -- e.g. the
+# "ramoops" crash-log parameters -- was mistaken for a ramdisk/SD/NFS root, the
+# flash overlay was never mounted, and the camera booted read-only and unclaimed.
+grep -qE 'root=[^ ]*(nfs|mmcblk|ram)' /proc/cmdline && is_flash_root=false
+grep -qE 'root=[^ ]*nfs' /proc/cmdline && is_nfs_root=true
+
+if $is_flash_root; then
+	# A UBI root -- a UBIFS rootfs, or a squashfs through ubiblock -- keeps its
+	# overlay in the rootfs_data UBI volume, as UBIFS. A ubiblock command line
+	# names no ubifs, and the jffs2 branch below would find gluebi's mtd for
+	# that volume, fail to mount jffs2 on it and erase it: the overlay and the
+	# camera's claim with it.
+	if grep -q ubifs /proc/cmdline || grep -qE 'root=/dev/ubiblock' /proc/cmdline; then
+		# Settings in RAM rather than a camera that does not boot: a volume that
+		# will not mount as UBIFS must not take PID 1 down with it.
+		if ! mount -t ubifs ubi0:rootfs_data /overlay && ! mount -t tmpfs tmpfs /overlay; then
+			echo "Cannot mount overlay."
+			exit 1
+		fi
+	else
+		mtdblkdev=$(awk -F ':' '/rootfs_data/ {print $1}' /proc/mtd | sed 's/mtd/mtdblock/')
+		mtdchrdev=$(grep 'rootfs_data' /proc/mtd | cut -d: -f1)
+		# Before anything touches rootfs_data: mounting jffs2 on a mirror is
+		# already a write, since the scan queues every block it cannot parse
+		# for erasure.
+		aliased=false
+		grep -q 'nand' /proc/cmdline || ! flash_aliased || aliased=true
+		carried=0
+		if ! grep -q 'nand' /proc/cmdline && ! $aliased; then
+			overlay_carry_in /dev/$mtdchrdev /dev/$mtdblkdev || carried=1
+		fi
+		if $aliased; then
+			echo "Flash is smaller than the kernel thinks: leaving it alone, settings will not persist."
+			if ! mount -t tmpfs tmpfs /overlay; then
+				echo "Cannot mount overlay."
+				exit 1
+			fi
+		elif [ "$carried" = 1 ]; then
+			# Settings staged by an upgrade are still waiting in rootfs_data;
+			# mounting it as jffs2 would format them away.
+			if ! mount -t tmpfs tmpfs /overlay; then
+				echo "Cannot mount overlay."
+				exit 1
+			fi
+		elif ! mount -t jffs2 /dev/$mtdblkdev /overlay || dmesg | grep -q "jffs2.*: Magic bitmask.*not found"; then
+			# The format below is for a partition that is not ours to keep: a
+			# vendor's leftovers on a camera just converted, or one that never
+			# held a filesystem. Our own overlay is kept either way. If it
+			# mounted, the complaint was about stray blocks -- a power cut in
+			# the middle of an erase leaves one -- and jffs2 reclaims those
+			# itself. If it did not, this kernel cannot read it, and erasing
+			# it would lose the settings for a kernel that can.
+			if overlay_is_ours /dev/$mtdchrdev; then
+				if ! mountpoint -q /overlay; then
+					# The kernel's own reason. 3.x prints the feature refusal with no
+					# "jffs2:" prefix, so it is matched by its words.
+					why=$(dmesg | grep -m1 -E "Incompatible feature node|jffs2.*(not mount|error)" | sed 's/^\[[^]]*\] //')
+					msg="rootfs_data holds this camera's settings, but this kernel cannot mount them${why:+ ($why)}. Leaving them untouched: settings are in RAM until a kernel that can read them boots, or 'firstboot' erases them."
+					echo "$msg"
+					echo "<3>init: $msg" > /dev/kmsg 2>/dev/null
+					if ! mount -t tmpfs tmpfs /overlay; then
+						echo "Cannot mount overlay."
+						exit 1
+					fi
+				fi
+			else
+				mountpoint -q /overlay && umount /overlay
+				echo "Formatting flash..."
+				erase_overlay /dev/$mtdchrdev
+				if ! mount -t jffs2 /dev/$mtdblkdev /overlay && ! mount -t tmpfs tmpfs /overlay; then
+					echo "Cannot mount overlay."
+					exit 1
+				fi
+			fi
+		fi
+		# Claim the partition the moment it is ours to write, so that
+		# overlay_is_ours() can recognise it before any setting is in it.
+		# Outside the overlayfs upper directory on kernels that have one, and
+		# a dot-file at / on the old overlayfs that uses /overlay itself.
+		if grep -q " /overlay jffs2 " /proc/mounts && [ ! -e "/overlay/$OVERLAY_MARK" ]; then
+			: > "/overlay/$OVERLAY_MARK"
+		fi
+	fi
+elif $is_nfs_root && grep -q ' ro ' /proc/cmdline; then
+	TMPFS_SIZE='@TMPFS_SIZE@'
+	TMPFS_SIZE="${TMPFS_SIZE:-16M}"
+	if ! mount -t tmpfs -o mode=0755,size=${TMPFS_SIZE} tmpfs /overlay; then
+		echo "Cannot mount tmpfs overlay."
+		exit 1
+	fi
+fi
+
+if $is_flash_root || $is_nfs_root; then
+	if grep -q overlayfs /proc/filesystems; then
+		if ! mount -t overlayfs overlayfs -o lowerdir=/,upperdir=/overlay,ro /mnt; then
+			umount /overlay
+			exit 1
+		fi
+	else
+		overlay_rootdir=/overlay/root
+		overlay_workdir=/overlay/work
+		mkdir -p $overlay_rootdir $overlay_workdir
+		if ! mount -t overlay overlay -o lowerdir=/,upperdir=$overlay_rootdir,workdir=$overlay_workdir /mnt; then
+			umount /overlay
+			exit 1
+		fi
+	fi
+
+	pivot_root /mnt /mnt/rom
+	mount -o noatime,move /rom/proc /proc
+	mount -o noatime,move /rom/dev /dev
+	mount -o noatime,move /rom/overlay /overlay
+fi

@@ -1,0 +1,29 @@
+config BR2_PACKAGE_GPIOSTEP_OPENIPC
+	bool "gpiostep-openipc"
+	depends on BR2_LINUX_KERNEL
+	help
+	  In-kernel GPIO half-step pan/tilt stepper driver plus a small
+	  userspace CLI (gpiostep-ctl). A clean reimplementation of the
+	  vendor gpioStep/motor behaviour seen on Goke GK7205V510 PTZ
+	  cameras: two 4-wire stepper coils driven over GPIO from kernel
+	  context, avoiding the per-write syscall cost of the userspace
+	  gpio-motors tool. Sub-tick step delays busy-wait between
+	  scheduler yields, because the kernels that ship this package
+	  have no high-resolution timers and would otherwise round every
+	  sleep up to a whole 10ms tick; the sub-tick pacing holds on an
+	  idle core, not under load.
+
+	  On Goke the pin map defaults to the GK7205V510 (NC-IPTC2200_DL)
+	  layout. Other SoCs have no default: the board's pins must be
+	  given as module params, or the module refuses to load. E.g.
+	  insmod gpiostep.ko pan_gpios=3,4,72,73 tilt_gpios=69,59,58,57
+
+	  Heads that clock the coils into a 74HC595 shift register instead
+	  name its three pins, sck,si,rck, and the module drives the
+	  register (see Readme.md):
+	  insmod gpiostep.ko sr_gpios=53,47,52
+
+	  https://openipc.org
+
+comment "gpiostep-openipc needs a Linux kernel to be built"
+	depends on !BR2_LINUX_KERNEL

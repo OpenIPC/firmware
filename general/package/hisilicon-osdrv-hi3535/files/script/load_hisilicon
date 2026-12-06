@@ -1,0 +1,163 @@
+#!/bin/sh
+#
+# This is part of OpenIPC.org project
+#
+# Hi3535 NVR: the MPP modules of Hi3535_SDK_V2.0.3.0 (load3535, clkcfg_hi3535.sh,
+# sysctl_hi3535.sh), with the media memory taken from what the bootloader
+# leaves Linux. Pads are not touched: they are the board's, and U-Boot sets
+# the ones the console, flash and Ethernet need.
+
+mem_start=0x80000000
+mem_total=$(fw_printenv -n totalmem | tr -d 'M')
+mem_total=${mem_total:=256}
+
+os_mem_size=$(awk 'BEGIN{RS=" "} /^mem=[0-9]+M/{gsub(/^mem=|M.*$/,""); print; exit}' /proc/cmdline)
+if [ -n "$os_mem_size" ] && [ "$os_mem_size" -ge "$mem_total" ]; then
+	os_mem_size=""
+fi
+if [ -z "$os_mem_size" ]; then
+	os_mem_size=$(fw_printenv -n osmem | tr -d 'M')
+fi
+os_mem_size=${os_mem_size:=64}
+
+mmz_start=0
+mmz_size=0
+
+report_error() {
+	echo "******* Error: There's something wrong, please check! *****"
+	exit 1
+}
+
+# The media zone runs from the end of the kernel's memory to the end of DRAM.
+# osmem and totalmem come from the U-Boot environment and may be anything: a
+# zero, negative or non-numeric one, or an osmem at or above totalmem, would
+# give mmz.ko a zone of no size or one outside DRAM. Refuse it, saying why.
+check_mem() {
+	case "$mem_total" in
+	''|*[!0-9]*|0*)
+		echo "load_hisilicon: totalmem '${mem_total}' is not a size in MiB; not placing a media zone"
+		exit 1 ;;
+	esac
+	case "$os_mem_size" in
+	''|*[!0-9]*|0*)
+		echo "load_hisilicon: osmem '${os_mem_size}' is not a size in MiB; not placing a media zone"
+		exit 1 ;;
+	esac
+	if [ "$os_mem_size" -ge "$mem_total" ]; then
+		echo "load_hisilicon: osmem ${os_mem_size}M leaves nothing of totalmem ${mem_total}M for the MMZ"
+		exit 1
+	fi
+	mmz_start=$(printf "0x%x" $((mem_start + os_mem_size * 1024 * 1024)))
+	mmz_size=$((mem_total - os_mem_size))M
+}
+
+apply_crgctrl() {
+	devmem 0x2003007c 32 0x00000002   # CIPHER
+	devmem 0x200300e0 32 0x00000002   # DMA
+}
+
+apply_sysctl() {
+	# MISC QoS: cipher-dma2-dma1-usb3-sata3-vapu-gmac-a9 / vedu-vdh0-vdp-pcie-
+	# sfc-usb2-nandc-sdio / aio-vgs-jpge-tde-vdh1-mdu-jpgd-vpss
+	devmem 0x20120058 32 0x55563621
+	devmem 0x2012005c 32 0x43055555
+	devmem 0x20120060 32 0x34443443
+	devmem 0x20120064 32 0x00000000
+	devmem 0x20120068 32 0x00100000
+	devmem 0x2012006c 32 0x00000000
+
+	# DDRC ports 0-6: QoS mode, write/read priority and timeout
+	for p in 0 1 2 3 4 5 6; do
+		devmem $((0x20110040 + p * 4)) 32 0x81001000
+		devmem $((0x201100c0 + p * 4)) 32 0x76543210
+		devmem $((0x20110100 + p * 4)) 32 0x76543210
+		devmem $((0x20110140 + p * 4)) 32 0x30080200
+		devmem $((0x20110180 + p * 4)) 32 0x30080200
+	done
+}
+
+insert_audio() {
+	insmod tlv_320aic31.ko >/dev/null 2>&1
+	insmod acodec.ko
+	insmod hi3535_aio.ko
+	insmod hi3535_ai.ko
+	insmod hi3535_ao.ko
+	insmod hi3535_aenc.ko
+	insmod hi3535_adec.ko
+}
+
+remove_audio() {
+	rmmod hi3535_adec
+	rmmod hi3535_aenc
+	rmmod hi3535_ao
+	rmmod hi3535_ai
+	rmmod hi3535_aio
+	rmmod acodec
+	rmmod tlv_320aic31 2>/dev/null
+}
+
+insert_ko() {
+	check_mem
+	apply_crgctrl
+	apply_sysctl
+
+	insmod mmz.ko mmz=anonymous,0,$mmz_start,$mmz_size anony=1 || report_error
+	insmod hi3535_base.ko
+	insmod hi3535_sys.ko
+	insmod hi3535_tde.ko
+	insmod hi3535_vgs.ko
+	insmod hi3535_venc.ko
+	insmod hi3535_chnl.ko
+	insmod hi3535_h264e.ko
+	insmod hi3535_rc.ko
+	insmod hi3535_jpege.ko
+	insmod hi3535_vou.ko
+	insmod hi3535_vpss.ko
+	insmod hi3535_ive.ko
+	insmod hi3535_vda.ko
+	insmod hi3535_region.ko
+	# G0, G1: 1080p ARGB1555; G2: D1; G3 (cursor): 128x128
+	insmod hifb.ko video="hifb:vram0_size:8100,vram1_size:8100,vram2_size:1620,vram3_size:32" softcursor="off"
+	insmod hi3535_vdec.ko VBSource=0
+	insmod hiuser.ko
+	insmod hi3535_vfmw.ko
+	insmod hi3535_hdmi.ko
+	insmod hi3535_jpegd.ko
+	insmod gpioi2c.ko
+
+	insert_audio
+}
+
+remove_ko() {
+	remove_audio
+	rmmod gpioi2c
+	rmmod hi3535_jpegd
+	rmmod hi3535_hdmi
+	rmmod hi3535_vfmw
+	rmmod hiuser
+	rmmod hi3535_vdec
+	rmmod hifb
+	rmmod hi3535_region
+	rmmod hi3535_vda
+	rmmod hi3535_ive
+	rmmod hi3535_vpss
+	rmmod hi3535_vou
+	rmmod hi3535_jpege
+	rmmod hi3535_rc
+	rmmod hi3535_h264e
+	rmmod hi3535_chnl
+	rmmod hi3535_venc
+	rmmod hi3535_vgs
+	rmmod hi3535_tde
+	rmmod hi3535_sys
+	rmmod hi3535_base
+	rmmod mmz
+}
+
+cd /lib/modules/3.4.35_hi3535/hisilicon || exit 1
+
+case "$1" in
+-i) insert_ko ;;
+-r) remove_ko ;;
+*)  remove_ko 2>/dev/null; insert_ko ;;
+esac

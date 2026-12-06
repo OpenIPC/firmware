@@ -1,0 +1,75 @@
+name: toolchain-aarch64
+on:
+  workflow_dispatch:
+    inputs:
+      family:
+        description: 'SoC family to build the aarch64-hosted toolchain for'
+        required: true
+        default: novatek-nt9856x
+        type: choice
+        options:
+          # SoC families, as in toolchain-asan.yml: one archive serves every
+          # board on the family. A family is added when someone building on an
+          # aarch64 host asks for it; the others stop at `make` with a message
+          # that says how to build one locally.
+          - novatek-nt9856x
+
+env:
+  TAG_NAME: toolchain
+
+# The upload step creates or updates the release; nothing else needs a token.
+permissions:
+  contents: write
+
+jobs:
+  toolchain-aarch64:
+    name: aarch64-hosted toolchain (${{inputs.family}})
+    # Same guard as the billed jobs in build.yml.
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-24.04-arm
+    # A toolchain build takes about an hour; this stops a hung step from
+    # holding the runner for the six-hour default.
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      # The arm64 runner image is not the one toolchain.yml builds on, so
+      # install what a local build is told to.
+      - name: Install build dependencies
+        run: make deps
+
+      # The x86_64 archives come from toolchain.yml under the family's bare
+      # name. This one is published beside them with -aarch64 appended, which
+      # `make toolname` adds on an aarch64 host, so they never collide.
+      - name: Build toolchain
+        run: |
+          set -eu
+          case "${{inputs.family}}" in
+          # NT98562 and NT98566 share it; proven on an NT98566.
+          novatek-nt9856x) BOARD=nt98566_lite ;;
+          *) echo "::error::no defconfig mapped for ${{inputs.family}}"; exit 1 ;;
+          esac
+          NAME=$(make BOARD="${BOARD}" toolname)
+          # A runner that is not aarch64, or a board that has drifted to
+          # another family, would otherwise publish under a name no host asks for.
+          test "${NAME}" = "toolchain.${{inputs.family}}-aarch64" || {
+            echo "::error::${BOARD} yields ${NAME}, not toolchain.${{inputs.family}}-aarch64"
+            exit 1
+          }
+          GCC=${NAME}.tgz
+          make BOARD="${BOARD}" toolchain
+          SDK=$(find output/images -name '*_sdk-buildroot.tar.gz')
+          mv "${SDK}" "${GCC}"
+          echo "GCC=${GCC}" >> "${GITHUB_ENV}"
+
+      - name: Upload toolchain
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{env.TAG_NAME}}
+          make_latest: false
+          files: ${{env.GCC}}
