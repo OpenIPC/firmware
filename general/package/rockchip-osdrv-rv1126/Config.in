@@ -1,0 +1,11 @@
+config BR2_PACKAGE_ROCKCHIP_OSDRV_RV1126
+	bool "rockchip-osdrv-rv1126"
+	help
+	  rockchip-osdrv-rv1126 - Rockchip RV1126 / RV1109 media libraries
+	  for majestic: rockit (MPI), rkaiq v1.0x67.3 (ISP20), MPP, RGA and
+	  what they load, plus the IQ files rkaiq reads from /etc/sensors.
+	  The drivers are in the kernel (rkisp, rkispp, mpp_service), so
+	  there are no modules. RV1103 / RV1106 are another generation:
+	  rockchip-osdrv-rv1106.
+
+	  https://openipc.org

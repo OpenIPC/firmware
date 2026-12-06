@@ -19,7 +19,7 @@ Required env:
 Optional env:
   BR2_TARGET_ROOTFS_SQUASHFS=y / BR2_TARGET_ROOTFS_UBI=y  (used for cap lookup)
   BR2_OPENIPC_SOC_VENDOR  used for rockchip cap exception
-  BR2_OPENIPC_SOC_FAMILY  rv11xx, whose NAND package the Makefile caps as
+  BR2_OPENIPC_SOC_FAMILY  rv1126, whose NAND package the Makefile caps as
                           SigmaStar's
   BR2_OVERLAY_PATH        defaults to BR2_OUTPUT_DIR/../general/overlay
 
@@ -157,8 +157,8 @@ def kernel_caps(flash_mb: str, vendor: str, has_ubi: bool,
     vendor = vendor.strip('"')
     if has_ubi:
         # The whole UBI image a fresh install stages, as the Makefile holds
-        # SigmaStar and rv11xx to it.
-        if vendor == "sigmastar" or family.strip('"') == "rv11xx":
+        # SigmaStar and rv1126 to it.
+        if vendor == "sigmastar" or family.strip('"') == "rv1126":
             return {"kernel_kb": 0, "rootfs_kb": 24576}
         if vendor == "rockchip":
             return {"kernel_kb": 0, "rootfs_kb": 16384}
