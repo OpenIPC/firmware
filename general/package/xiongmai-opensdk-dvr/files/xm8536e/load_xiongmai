@@ -1,0 +1,114 @@
+#!/bin/sh
+# Loads openxiongmai's open drivers on the XM8536E NVR (NBD88X16S-KL-V3
+# boards) in the order and with the parameters of the vendor's own loader.
+# Most of its media modules are the XM8521DV200's, byte for byte, and use
+# that DVR's open variants; its display has a driver of its own. The vendor
+# modules with no open driver yet are left out, with what needs them:
+# vpss_isp.ko (and so xm_vpss.ko), hevc.ko, xm_jpeg.ko, xm_i2s.ko and
+# xm_i2s_ext.ko. Its watchdog is the kernel's sp805_wdt.
+
+# MMZ is the RAM above the kernel's mem=. OpenIPC's U-Boot keeps the RAM size
+# in totalmem; the boards' 256 MiB is assumed without it.
+MEM_ALL=$(fw_printenv -n totalmem 2>/dev/null | sed 's/[^0-9]//g')
+[ -n "$MEM_ALL" ] || MEM_ALL=256
+# the mem=<n>M argument wherever it is on the command line
+MEM_OS=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^mem=\([0-9]*\)M$/\1/p' | head -1)
+if [ -z "$MEM_OS" ] || [ "$MEM_OS" -ge "$MEM_ALL" ]; then
+	echo "load_xiongmai: no usable mem=<n>M below ${MEM_ALL}M on the kernel command line" >&2
+	exit 1
+fi
+MEM_START=$(printf "0x%03x00000" $((0x800 + MEM_OS)))
+MEM_LEN=$(printf "0x%03x00000" $((MEM_ALL - MEM_OS)))
+echo MEM_START="$MEM_START" MEM_LEN="$MEM_LEN"
+
+report_error() {
+	echo "******* Error: There's something wrong, please check! *****"
+	exit 1
+}
+
+# the media clocks, as the vendor's loader sets them, the DDR controller's
+# four AXI ports, and the codec engines taken out of reset
+set_pll() {
+	devmem 0x100200F0 32 0x0
+	devmem 0x20000000 32 0x1
+	devmem 0x2000004C 32 0x0040F40F
+	devmem 0x20000054 32 0x82707C05
+	devmem 0x20000078 32 0x41050000
+	devmem 0x2000007C 32 0xC102C103
+	devmem 0x20000000 32 0x0
+	devmem 0x20040490 32 0x1
+	devmem 0x20040540 32 0x1
+	devmem 0x200405F0 32 0x1
+	devmem 0x200406A0 32 0x1
+	devmem 0x2000011C 32 0x1
+	devmem 0x20000120 32 0x0
+	devmem 0x20000120 32 0x7
+}
+
+insert_ko() {
+	set_pll
+	modprobe open_dma
+	modprobe open_mmz mmz_start="$MEM_START" mmz_size="$MEM_LEN" || report_error
+	modprobe open_sys
+	modprobe open_vb
+	modprobe open_log
+	modprobe open_ddr
+	modprobe open_vo hdmi=1
+	modprobe open_vdec
+	modprobe open_h265d
+	modprobe open_rtc
+	modprobe open_xm_ir
+	modprobe open_dwc2
+	modprobe open_xm_usb0
+	# The board's audio and EEPROM wiring, as the vendor's loader tells
+	# them apart: with neither pad reading back 0x3010 the boards have an
+	# external codec on I2C (xm_i2s_ext.ko) and the EEPROM on GPIO 70/69,
+	# otherwise the internal codec (xm_i2s.ko) and the EEPROM on 141/135.
+	devmem 0x10020100 32 0x1010
+	devmem 0x10020164 32 0x1010
+	case "$(devmem 0x10020100)$(devmem 0x10020164)" in
+	*3010*)
+		modprobe open_at24c SCL=141 SDA=135
+		;;
+	*)
+		devmem 0x20000000 32 0x1
+		devmem 0x20000064 32 0x8F979787
+		devmem 0x20000000 32 0x0
+		devmem 0x10020310 32 0x88
+		devmem 0x10020314 32 0x88
+		devmem 0x10020044 32 0x84
+		devmem 0x10020208 32 0x84
+		devmem 0x1002020C 32 0x84
+		devmem 0x10020230 32 0x84
+		devmem 0x10020234 32 0x84
+		modprobe open_i2c
+		modprobe open_at24c SCL=70 SDA=69
+		;;
+	esac
+	# the decoder's interrupt on the second core, as the vendor's
+	echo 2 > /proc/irq/84/smp_affinity
+}
+
+remove_ko() {
+	for m in open_at24c open_i2c open_xm_usb0 open_dwc2 open_xm_ir open_rtc \
+		open_h265d open_vdec open_vo open_ddr open_log open_vb open_sys \
+		open_mmz open_dma; do
+		rmmod -w $m 2>/dev/null
+	done
+}
+
+load_usage() {
+	echo "Usage: $0 [-option]"
+	echo "options:"
+	echo "    -i                  insert modules"
+	echo "    -r                  remove modules"
+	echo "    -h                  help information"
+}
+
+case "$1" in
+	-i) insert_ko ;;
+	-r) remove_ko ;;
+	-h) load_usage ;;
+	""|-a) remove_ko; insert_ko ;;
+	*) load_usage; exit 1 ;;
+esac
