@@ -304,7 +304,7 @@ fi
 # ext4 rootfs get the script; NAND/UBI images do not.
 if grep -q '^BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y' "${BR2_CONFIG}" &&
    grep -q '^BR2_TARGET_ROOTFS_EXT2_4=y' "${BR2_CONFIG}"; then
-	cat > "${TARGET_DIR}/etc/init.d/S00resize" <<'RESIZE_EOF'
+	cat > "${TARGET_DIR}/etc/init.d/S39resize" <<'RESIZE_EOF'
 #!/bin/sh
 # Grow the root filesystem to the partition it lives in. On a filesystem
 # that already fills the partition this only reads the superblock.
@@ -315,5 +315,5 @@ ext2|ext3|ext4)
 	;;
 esac
 RESIZE_EOF
-	chmod 755 "${TARGET_DIR}/etc/init.d/S00resize"
+	chmod 755 "${TARGET_DIR}/etc/init.d/S39resize"
 fi
