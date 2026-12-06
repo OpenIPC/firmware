@@ -21,6 +21,17 @@ load() {
 	modprobe "${mod}" "$@"
 }
 
+# Optional functions from a trusted board image overlay:
+#   board_ak_isp         load ak_isp (may pass board-specific parameters)
+#   board_sensor <name>  load a sensor absent from the built-in list; return
+#                        nonzero if unsupported or if loading failed
+#   board_modules        load optional modules after the video modules
+# Hooks may call load. The removal path is unchanged.
+if [ -r /usr/share/openipc/anyka-board.sh ]; then
+	# shellcheck source=/dev/null
+	. /usr/share/openipc/anyka-board.sh
+fi
+
 load_sensor() {
 	case "$1" in
 		gc1084)
@@ -43,7 +54,7 @@ load_sensor() {
 			load sensor_sc3332
 			;;
 		*)
-			return 1
+			command -v board_sensor >/dev/null 2>&1 && board_sensor "$1"
 			;;
 	esac
 }
@@ -58,7 +69,11 @@ insert_ko() {
 	load ak_uio
 	load ak_hcd
 
-	load ak_isp
+	if command -v board_ak_isp >/dev/null 2>&1; then
+		board_ak_isp || return $?
+	else
+		load ak_isp
+	fi
 	SENSOR=$(fw_printenv -n sensor 2>/dev/null)
 	if [ -n "${SENSOR}" ]; then
 		log_vendor "Get data from environment and set SENSOR as ${SENSOR}"
@@ -73,7 +88,10 @@ insert_ko() {
 	fi
 
 	load ak_venc_adapter
-	load ak_venc_bridge
+	load ak_venc_bridge || return $?
+	if command -v board_modules >/dev/null 2>&1; then
+		board_modules
+	fi
 }
 
 remove_ko() {
