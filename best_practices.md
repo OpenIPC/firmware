@@ -160,6 +160,71 @@ in 327 lines, while 18 builder devices override the whole file. Treat those 46 a
 grandfathered, not as precedent: a new arm is a board-specific value in
 `general/overlay/` and belongs in the device's own copy of the file.
 
+### 1.6 A shared script grows no hook points — the board is described in its device tree
+
+`#3059` made the AK3918AV130 `load_anyka` source `/usr/share/openipc/anyka-board.sh`
+when an image carried one, and call three functions from it: `board_ak_isp` in place
+of `load ak_isp`, `board_sensor` for a name outside the case arms, and `board_modules`
+after the encoder. No image carried the file. The interface was a guess at what some
+future board might need, and the family's load order became whatever an unreviewed
+file said. The one board that prompted it needed none of the three: the Yoton WS03's
+SC4336 is a kernel config symbol plus an `sc4336)` arm.
+
+The tree already has the two answers.
+
+- **The device tree says what a board has.** `general/package/fullhan-osdrv-fh8626/load_fullhan`
+  loads nothing by name. The FH8626V100 device tree binds the drivers, and the script
+  modprobes every modalias under `/sys/devices`. A board that differs gets its own DTS:
+  the WS03 has `arch/arm/boot/dts/ak3918av130-ws03.dts` in OpenIPC/linux
+  (`OpenIPC/linux#338`), which includes the EVB's tree and overrides only what is wired
+  differently, and its builder profile selects it with `CONFIG_AK_OPENIPC_DTB`.
+- **Where the vendor design defeats that**, as Anyka's does by giving every sensor the
+  same `compatible = "anyka,sensor0"`, the sensor is an additive case arm chosen by the
+  `sensor` environment variable (§1.2). Any other board difference is a device-tree
+  overlay shipped from the board's builder profile, never a module that a firmware pull
+  request loads for one board.
+
+The same holds outside load scripts. `#3092` gave `openipc-claim` (root's login shell,
+and the gate where the EULA is accepted) a directory of set-up steps to run, for
+the one consumer it added. A gate is kept small so that it cannot lock an owner out,
+and a plug-in point turns it into whatever gets dropped there.
+
+Flag a shared `load_<vendor>`, init script or gate that sources a board file, calls a
+function it does not define, runs every executable in a directory, or loads a module for
+one board. For a module, ask which device node it serves, and send the board's
+difference to that board's DTS. The seams in §1.4 (`customizer.sh`, `muxes.sh`,
+`gpio.conf`, `late-overlays.list`) already exist and are not new hook points: a board
+uses them, it does not invent another. The same goes for udhcpc's
+`/usr/share/udhcpc/default.script.d/`, which `default.script` has run since 2021. A
+package that installs a lease hook there is using a seam, not adding one.
+
+### 1.7 A camera has one GPIO daemon
+
+`reset-button` reads `/usr/share/openipc/gpio.conf`, the per-device pin map from §1.4,
+and owns the board's button. `#3089` added a second mechanism next to it for the
+status LEDs: a script, an init script and a udhcpc hook in `general/overlay/`, with a
+pin map of their own in `/etc/default/status-led`. `#3094` added a third, an overlay
+script that power-cycles a USB Wi-Fi adapter. OpenIPC/majestic#426 asks the streamer to
+drive the same status LED. Each is reasonable on its own. Together they are three pin
+maps, three state machines, and three things that must keep off each other's pins.
+
+The direction given on `#3089` is to extend `reset-button` instead. That is a direction,
+not something that exists yet. Today the daemon reads only `button=` and
+`button_active=` from `gpio.conf`, exports its pin as an input, has no control
+interface, and refuses a pin that is already exported as an output. That refusal is
+what stops a wrong `button=` from switching off an adapter's power or an IR-cut coil,
+and the extension keeps it. Outputs become roles of their own, declared by name in
+`gpio.conf` (`led1`, `led2`, `usb`, each with an `*_active`, or an LED-class device
+where the board's DTS declares `gpio-leds`), and the button role never drives a pin.
+Patterns per state are set per device in the builder profile. States reach the daemon
+through one control path it owns, posted from the udhcpc hook, sysupgrade, or
+majestic. Because it ships from its package, only the images that select it pay for it.
+
+Flag a new script, init script or daemon that drives a GPIO or an LED-class device for
+a button, a status LED, board power or a Wi-Fi set-up trigger, and redirect it to
+`reset-button`. Day/night switching, IR-cut and illuminators stay majestic's
+(`nightMode`).
+
 ---
 
 ## 2. Provenance of sources and binaries
@@ -555,6 +620,27 @@ a directory no consumer knows about — `/etc/ir/` being the case in hand. Where
 asserts a consumer, check that the consumer is actually called; a stale comment is how a
 dead file keeps looking justified. "The vendor's firmware had it" is not an answer.
 
+### 6.4 An optional feature ships from a package, not from the overlay
+
+§6.3 covers files nothing opens. This rule covers files that do run, on every camera,
+for a case few cameras have. `#3090` added `ntp-peers` and a change to the udhcpc script
+so that NTP servers named by DHCP option 42 come first. That only matters on a network
+whose DHCP server names NTP servers and whose owner cannot edit `/etc/ntp.conf`, which
+describes few installations. `#3089` to `#3094` arrived on one evening from one
+contributor's single board, each a kilobyte or two compressed. The shared overlay has
+no budget except the squashfs cap of the tightest board it reaches, and a steady stream
+of additions like these is what tips that board over.
+
+A feature most cameras will not use ships from a package (or through
+`late-overlays.list` keyed on one), and the board's defconfig or builder profile turns
+it on. A change that adds behaviour to `general/overlay/` states what it costs: the
+stripped, compressed size of what it adds (`awk -f
+general/scripts/strip-shell-comments.awk <file> | xz -9 | wc -c` is close enough), and
+the headroom that `make size-report` shows on the tightest board it reaches.
+
+Flag new files or new behaviour in `general/overlay/` that serves a minority
+configuration, and ask for it to move behind a package symbol.
+
 ---
 
 ## 7. Shipped shell scripts
@@ -688,6 +774,9 @@ enforces them. Summarised here because they are the most common review findings:
   `general/overlay/` or into a shared `load_<vendor>` default.
 - Single-board scripts and packages in the shared tree — those go to OpenIPC/builder,
   through the per-device seams in §1.4.
+- A new hook point in a shared `load_<vendor>`, init script or `openipc-claim`: a
+  sourced board file, a call to a function the script does not define, or a directory
+  of steps to run. The §1.4 seams are the route, not a precedent (§1.6).
 - New sources that no `Config.in` selects and no defconfig builds, and overlay files
   that nothing on the camera reads.
 - A shipped script calling a command the image does not contain — `ipctool` is the one
