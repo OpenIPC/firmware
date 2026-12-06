@@ -25,8 +25,13 @@ report_error() {
 	exit 1
 }
 
-# the media clocks, as the vendor's pll.sh sets them (its values differ from
-# the XM8520D's; it leaves 0x2000003C alone)
+# Media/PLL clocks. These devmem writes are reproduced verbatim from the stock
+# firmware's own clock script (pll.sh) as it ships on this board -- observable
+# device configuration, not a datasheet register map, so individual bitfields
+# are deliberately not annotated (no datasheet; same stance as the open modules).
+# 0x20000000-0x20000074 is the SoC clock/PLL controller (the writes are gated by
+# the 0x1 then 0x0 to 0x20000000); 0x100B0040/0x100B0060 are the media glue
+# block. Values differ from the XM8520D's; the vendor leaves 0x2000003C alone.
 set_pll() {
 	devmem 0x20000000 32 0x1
 	devmem 0x20000040 32 0x01034B4B
