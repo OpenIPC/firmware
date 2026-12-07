@@ -6,12 +6,9 @@
 # no daemon runs yet; S49ntpd starts it with the stored servers.
 case "$1" in
 bound | renew) ntp-peers dhcp ;;
-deconfig | leasefail | nak)
-	# this interface's servers only; the daemon keeps its peers until a
-	# lease says otherwise
-	ntp-peers clear
-	exit 0
-	;;
+# this interface's servers only; a daemon still using them is restarted
+# below without them, other interfaces' servers stay
+deconfig | leasefail | nak) ntp-peers clear ;;
 *) exit 0 ;;
 esac
 # A running daemon took its peers when it started. Checked and restarted
