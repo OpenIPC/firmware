@@ -20,8 +20,10 @@ ROCKCHIP_OSDRV_RV1126_LICENSE = PROPRIETARY, LGPL-2.1+, MIT
 # IQ files, which rkaiq picks by the devicetree's module and lens names:
 # imx335_MTV4-IR-E-P_40IRC-4MP-F16 from that camera (rv1109_emmc_lite);
 # imx307_MTV4-IR-E-P_40IRC-4MP-F16 (rv1109_lite's devicetree),
-# imx378_A12N01B_48IRC-12M-F18 and gc4c33_PCORW0009A_40IRC-4M (rv1126_lite's)
-# from Rockchip's camera_engine_rkaiq v1.0x67.3 iqfiles/.
+# imx378_A12N01B_48IRC-12M-F18 and gc4c33_PCORW0009A_40IRC-4M (the AI-camera
+# devicetree rv1126_lite used to build) and imx415_YT10092_IR0147-28IRC-8M-F20
+# (rv1126_lite's 38x38 SPI NAND board, e.g. the Ebaina EB-RV1126-BC-191) from
+# Rockchip's camera_engine_rkaiq v1.0x67.3 iqfiles/.
 # rockit dlopen()s librga.so and libv4l2.so by those unversioned names, so
 # both links are installed: without librga.so the encoder crashes at start,
 # without libv4l2.so the capture fails.

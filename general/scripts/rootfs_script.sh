@@ -190,10 +190,14 @@ if [ -f "${NAND_FIT_ITS}" ] && grep -q "^BR2_TARGET_ROOTFS_UBI=y" "${BR2_CONFIG}
 	# @SOC@ is the SoC the FIT is stamped with (sysupgrade's fit_soc reads it);
 	# @PLATFORM@ the BUILD_PLATFORM above (fit_platform reads that one);
 	# @DTB@ is for a family .its whose models each build their own
-	# <model>-demb.dtb (hi3516ev200 family). An .its naming its DTB outright
-	# has no @DTB@ and is copied as it is.
+	# <model>-demb.dtb (hi3516ev200 family); @KERNEL_DTB@ for one whose
+	# defconfigs each name an in-tree devicetree of their own (rv1126 family:
+	# the first of BR2_LINUX_KERNEL_INTREE_DTS_NAME). An .its naming its DTB
+	# outright has neither and is copied as it is.
+	KERNEL_DTB=$(sed -n 's/^BR2_LINUX_KERNEL_INTREE_DTS_NAME="\([^" ]*\).*/\1.dtb/p' "${BR2_CONFIG}")
 	sed -e "s/@SOC@/${OPENIPC_SOC_MODEL}/" -e "s/@PLATFORM@/${PLATFORM}/" \
 		-e "s/@DTB@/${OPENIPC_SOC_MODEL}-demb.dtb/g" \
+		-e "s#@KERNEL_DTB@#${KERNEL_DTB}#g" \
 		"${NAND_FIT_ITS}" > "${FIT_DIR}/nand-fit.its" || exit 1
 	# Every file the stamped .its names: DTBs from the kernel's dts output, at
 	# the path the .its gives them, the kernel from the boot directory.
