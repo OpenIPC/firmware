@@ -1,0 +1,82 @@
+#!/bin/bash
+# Regression tests for bootcount-clear, which writes 0 to the bootloader's boot
+# counter through /dev/mem.
+#
+# It writes physical memory, so what matters most is where it does NOT write:
+# only at an address the bootloader named on the kernel command line
+# (bootcount=0x<addr>) or the device tree reserves (bootcount@<addr>), and
+# nowhere when there is neither.
+#
+# Run the real script against a sandboxed command line and device tree, with a
+# devmem that records its arguments. Pure shell, no root, runs in a second.
+
+set -u
+
+SRC=${SRC:-general/package/openipc-failsafe/files/bootcount-clear}
+fail=0
+ok()  { echo "ok   $*"; }
+bad() { echo "FAIL $*"; fail=$((fail + 1)); }
+
+[ -f "$SRC" ] || { echo "FAIL cannot find $SRC — run me from the repo root"; exit 1; }
+
+SB=$(mktemp -d)
+trap 'rm -rf "$SB"' EXIT
+mkdir -p "$SB/bin" "$SB/dt/reserved-memory"
+
+sed -e "s|/proc/cmdline|$SB/cmdline|g" \
+    -e "s|/sys/firmware/devicetree/base|$SB/dt|g" "$SRC" > "$SB/bootcount-clear"
+for p in /proc/cmdline /sys/firmware/devicetree/base; do
+    grep -q "$p" "$SRC" || bad "$p is gone from bootcount-clear; this test is testing nothing there"
+done
+
+printf '#!/bin/sh\necho "$*" >> "%s/log"\nexit ${DEVMEM_RC:-0}\n' "$SB" > "$SB/bin/devmem"
+chmod +x "$SB/bin/devmem"
+
+# run <cmdline> [dt node]: what devmem was called with, and the exit status
+run() {
+    : > "$SB/log"
+    echo "$1" > "$SB/cmdline"
+    rm -rf "$SB/dt/reserved-memory"/*
+    [ -n "${2:-}" ] && mkdir "$SB/dt/reserved-memory/$2"
+    PATH="$SB/bin:$PATH" sh "$SB/bootcount-clear"
+    rc=$?
+    got=$(cat "$SB/log")
+}
+
+check() {  # check <name> <want devmem args> <want rc>
+    if [ "$got" = "$2" ] && [ "$rc" = "$3" ]; then ok "$1"
+    else bad "$1: devmem '$got' rc $rc, want '$2' rc $3"; fi
+}
+
+run "console=ttyS0 bootcount=0x27fff000 ro"
+check "the command line's address is cleared" "0x27fff000 32 0" 0
+
+run "bootcount=0x2ffff00C ramoops.mem_size=0x8000"
+check "upper-case hex" "0x2ffff00C 32 0" 0
+
+run "console=ttyS0 root=/dev/mtdblock3"
+check "no argument, no node: nothing written" "" 0
+
+run "bootcount=0x27fff001"
+check "not a word address: nothing written" "" 0
+
+run "bootcount=0x27ffzz00"
+check "not hex: nothing written" "" 0
+
+run "bootcount=0x"
+check "empty address: nothing written" "" 0
+
+run "bootcount=2 nobootcount=0x1000 xbootcount=0x2000"
+check "other arguments that look alike: nothing written" "" 0
+
+run "console=ttyS0" "bootcount@42f00000"
+check "the device tree's node still works" "0x42f00000 32 0" 0
+
+run "bootcount=0x27fff000" "bootcount@42f00000"
+check "the command line wins over the node" "0x27fff000 32 0" 0
+
+DEVMEM_RC=1 run "bootcount=0x27fff000"
+check "a failed write is reported" "0x27fff000 32 0" 1
+
+[ "$fail" -eq 0 ] && echo "all bootcount-clear tests passed"
+exit "$fail"
