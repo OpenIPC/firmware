@@ -17,7 +17,7 @@ ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 mkdir -p "$T/bin" "$T/etc" "$T/rom" "$T/run"
-for a in start-stop-daemon pidof timeout; do ln -s "$BB" "$T/bin/$a"; done
+for a in start-stop-daemon pidof timeout flock; do ln -s "$BB" "$T/bin/$a"; done
 # ntpd: -q sleeps ONESHOT s and exits (the one-shot); otherwise writes its
 # arguments to $T/args.<pid> and waits (the daemon)
 cat > "$T/ntpd.c" <<'EOF'
@@ -52,9 +52,10 @@ grep -q "$T/bin/ntp-peers" "$T/S49ntpd" || { echo "FAIL S49ntpd has no ntp-peers
 printf 'server 0.pool.ntp.org iburst\nserver 1.pool.ntp.org iburst\n' > "$T/rom/ntp.conf"
 cp "$T/rom/ntp.conf" "$T/etc/ntp.conf"
 export T PATH="$T/bin:$PATH" NTP_CONF="$T/etc/ntp.conf" NTP_ROM_CONF="$T/rom/ntp.conf" \
-	NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_ACTIVE="$T/run/ntp.active"
+	NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_DHCP_LOCK="$T/run/ntp-dhcp.lock" NTP_ACTIVE="$T/run/ntp.active"
 
-daemon() { for p in $(pidof ntpd); do [ -e "$T/args.$p" ] && echo "$p"; done; }
+# a killed ntpd stays visible to pidof until it is reaped; count live ones
+daemon() { for p in $(pidof ntpd); do [ -e "$T/args.$p" ] && ! grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null && echo "$p"; done; }
 args() { p=$(daemon); [ -n "$p" ] && cat "$T/args.$p"; }
 peers_of() { args | sed 's/^-n -S [^ ]*//; s/^ //'; }
 # udhcpc event: what default.script does for NTP (one-shot first), then
@@ -115,6 +116,22 @@ d4=$(daemon)
 IFACE=wlan0 event leasefail
 [ "$(daemon)" = "$d4" ] && [ -e "$T/run/ntp.dhcp.d/eth0" ] && echo "$(peers_of)" | grep -q -- "-p 192.0.2.7" &&
 	ok "dual: a leasefail on wlan0 keeps eth0's servers and the daemon" || bad "dual: $(daemon) '$(peers_of)'"
+# 13. both interfaces renew at the same moment with new lists: the two
+#     background restarts end with exactly one daemon on the merged peers
+IFACE=eth0 ntpsrv="192.0.2.21" interface=eth0 "$T/hook" renew &
+IFACE=wlan0 ntpsrv="192.0.2.22" interface=wlan0 "$T/hook" renew &
+wait; sleep 3
+n=0; for p in $(daemon); do n=$((n + 1)); done
+[ "$n" = 1 ] && [ "$(peers_of)" = "-p 192.0.2.21 -p 192.0.2.22 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "simultaneous renews: one daemon, eth0 then wlan0 servers" || bad "simultaneous: $n daemons '$(peers_of)'"
+# 14. wlan0 loses its lease: its servers stay in the running daemon until the
+#     next lease event of any interface, which restarts it without them
+d5=$(daemon)
+IFACE=wlan0 event leasefail
+[ "$(daemon)" = "$d5" ] && ok "leasefail: no restart" || bad "leasefail restarted"
+IFACE=eth0 event renew 192.0.2.21
+[ -n "$(daemon)" ] && [ "$(daemon)" != "$d5" ] && [ "$(peers_of)" = "-p 192.0.2.21 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "next renew on eth0 (same list): restarted without wlan0's servers" || bad "after leasefail: '$(peers_of)'"
 # 11. without the package: S49ntpd starts ntpd on ntp.conf as before
 for p in $(pidof ntpd); do kill "$p"; done; sleep 0.5
 sed "s#$T/bin/ntp-peers#/nonexistent/ntp-peers#g" "$T/S49ntpd" > "$T/S49ntpd.nopkg"

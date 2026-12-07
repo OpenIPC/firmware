@@ -14,8 +14,15 @@ deconfig | leasefail | nak)
 	;;
 *) exit 0 ;;
 esac
-# a running daemon took its peers when it started
-if pidof ntpd >/dev/null && ntp-peers changed; then
-	/etc/init.d/S49ntpd restart >/dev/null 2>&1 &
-fi
+# A running daemon took its peers when it started. Checked and restarted
+# in the background under one lock: two interfaces renewing at the same
+# moment would otherwise restart it twice at once and leave two daemons;
+# the second one in finds the peers unchanged.
+(
+	flock 9
+	if pidof ntpd >/dev/null && ntp-peers changed; then
+		# without the lock's descriptor: the new daemon must not hold it
+		/etc/init.d/S49ntpd restart 9>&-
+	fi
+) 9>"${NTP_DHCP_LOCK:-/run/ntp-dhcp.lock}" >/dev/null 2>&1 &
 exit 0
