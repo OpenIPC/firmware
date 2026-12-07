@@ -47,20 +47,22 @@ XIONGMAI_OPENSDK_DVR_MODULE_MAKE_OPTS := $(subst VO_CHIP=xm8520d,VO_CHIP=xm8536d
 endif
 else ifeq ($(OPENIPC_SOC_MODEL),xm8536e)
 # The XM8536E NVR: the XM8521DV200's modules where its vendor's are the same
-# binaries (mmz, sys, log, ddr, i2c, dma, vb, vdec, h265d, rtc, ir, at24c,
-# usb), its own display, JPEG and audio (both: the internal codec's
-# open_i2s and the ES8311 boards' open_i2s_ext, from a copy of the driver),
-# and no capture side
+# binaries (mmz, sys, log, ddr, i2c, dma, vb, vpss, vdec, h265d, rtc, ir,
+# at24c, usb), its own display, VPSS noise reduction, H.265 encoder, JPEG
+# and audio (both: the internal codec's open_i2s and the ES8311 boards'
+# open_i2s_ext, from a copy of the driver), and no capture side
 XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS = drivers/xm_mmz drivers/xm_v200_sys \
 	drivers/xm_v200_log drivers/xm_v200_ddr drivers/xm_v200_i2c \
 	drivers/xm_v200_dma drivers/xm_dvr_vb drivers/xm8536e_vo \
+	drivers/xm_dvr_vpss_isp drivers/xm_dvr_vpss drivers/xm_hevc \
 	drivers/xm_v200_vdec drivers/xm_dvr_h265d drivers/xm530v200_jpeg \
 	drivers/xm_dvr_i2s drivers/xm_dvr_i2s_ext drivers/xm_v200_rtc \
 	drivers/xm_dvr_ir drivers/xm_dvr_at24c drivers/dwc2 drivers/xm_v200_usb0
 XIONGMAI_OPENSDK_DVR_MODULE_MAKE_OPTS = MMZ_ALLOCATOR=list \
 	DDR_CHIP=xm8521dv200 I2C_CHIP=xm8521dv200 RTC_CHIP=xm8521dv200 \
 	USB0_CHIP=xm8521dv200 VDEC_CHIP=xm8521dv200 DVR_VB=xm8521dv200 \
-	IR_CHIP=xm8521dv200 JPEG_CHIP=xm8536e I2S_CHIP=xm8536e
+	IR_CHIP=xm8521dv200 JPEG_CHIP=xm8536e I2S_CHIP=xm8536e \
+	VPSS_ISP_CHIP=xm8536e HEVC_LAYOUT=xm8536e
 define XIONGMAI_OPENSDK_DVR_I2S_EXT_COPY
 	rm -rf $(@D)/drivers/xm_dvr_i2s_ext
 	cp -r $(@D)/drivers/xm_dvr_i2s $(@D)/drivers/xm_dvr_i2s_ext
