@@ -31,6 +31,15 @@ for arg in $(cat /proc/cmdline 2>/dev/null); do
 				*[048cC]) ;;
 				*) continue ;;
 			esac
+			# Only a word that holds U-Boot's counter is cleared: its upper
+			# half is the magic 0xb001, the lower the count. A word already
+			# cleared, or one that is something else -- an address from a
+			# bootloader that means another thing by it -- is left alone.
+			word=$(devmem "0x$addr" 32 2>/dev/null) || exit 1
+			case "$word" in
+				0x[bB]001????) ;;
+				*) exit 0 ;;
+			esac
 			devmem "0x$addr" 32 0 2>/dev/null
 			exit $?
 			;;

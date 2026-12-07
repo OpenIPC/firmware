@@ -4,8 +4,9 @@
 #
 # It writes physical memory, so what matters most is where it does NOT write:
 # only at an address the bootloader named on the kernel command line
-# (bootcount=0x<addr>) or the device tree reserves (bootcount@<addr>), and
-# nowhere when there is neither.
+# (bootcount=0x<addr>), and there only over a word that holds the counter, or
+# one the device tree reserves (bootcount@<addr>); nowhere when there is
+# neither.
 #
 # Run the real script against a sandboxed command line and device tree, with a
 # devmem that records its arguments. Pure shell, no root, runs in a second.
@@ -29,7 +30,18 @@ for p in /proc/cmdline /sys/firmware/devicetree/base; do
     grep -q "$p" "$SRC" || bad "$p is gone from bootcount-clear; this test is testing nothing there"
 done
 
-printf '#!/bin/sh\necho "$*" >> "%s/log"\nexit ${DEVMEM_RC:-0}\n' "$SB" > "$SB/bin/devmem"
+# devmem <addr> 32: prints $WORD (the counter after two boots, unless the test
+# says otherwise); devmem <addr> 32 <value>: records the write
+cat > "$SB/bin/devmem" <<EOF2
+#!/bin/sh
+if [ \$# -eq 2 ]; then
+    [ "\${READ_RC:-0}" = 0 ] || exit 1
+    echo "\${WORD:-0xB0010002}"
+    exit 0
+fi
+echo "\$*" >> "$SB/log"
+exit \${DEVMEM_RC:-0}
+EOF2
 chmod +x "$SB/bin/devmem"
 
 # run <cmdline> [dt node]: what devmem was called with, and the exit status
@@ -77,6 +89,18 @@ check "the command line wins over the node" "0x27fff000 32 0" 0
 
 DEVMEM_RC=1 run "bootcount=0x27fff000"
 check "a failed write is reported" "0x27fff000 32 0" 1
+
+WORD=0x00000000 run "bootcount=0x27fff000"
+check "a word already cleared: nothing written" "" 0
+
+WORD=0x5AA55AA5 run "bootcount=0x27fff000"
+check "a word that is not the counter: nothing written" "" 0
+
+WORD=0xb001000a run "bootcount=0x27fff000"
+check "lower-case magic" "0x27fff000 32 0" 0
+
+READ_RC=1 run "bootcount=0x27fff000"
+check "a word that cannot be read is reported, not written" "" 1
 
 [ "$fail" -eq 0 ] && echo "all bootcount-clear tests passed"
 exit "$fail"
