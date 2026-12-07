@@ -319,25 +319,3 @@ esac
 RESIZE_EOF
 	chmod 755 "${TARGET_DIR}/etc/init.d/S39resize"
 fi
-
-# The eMMC DTS carries flash-ir (compatible "led,rgb13h") on PWM3, the IR
-# illuminator. When the kernel fragment builds the LED flash class and the
-# DL3020 driver, install S39led to load them after mdev, so night mode has
-# /sys/class/leds/pwm-flash-ir to drive.
-if ls "${TARGET_DIR}"/lib/modules/*/kernel/drivers/leds/leds-rgb13h.ko >/dev/null 2>&1; then
-	cat > "${TARGET_DIR}/etc/init.d/S39led" <<'LED_EOF'
-#!/bin/sh
-# Load the IR-illuminator driver (flash-ir, led,rgb13h on PWM3).
-case "$1" in
-start)
-	[ -e /sys/class/leds/pwm-flash-ir ] && exit 0
-	if ! modprobe leds-rgb13h 2>/dev/null; then
-		base=/lib/modules/$(uname -r)
-		insmod "$base/kernel/drivers/leds/led-class-flash.ko" 2>/dev/null
-		insmod "$base/kernel/drivers/leds/leds-rgb13h.ko" 2>/dev/null
-	fi
-	;;
-esac
-LED_EOF
-	chmod 755 "${TARGET_DIR}/etc/init.d/S39led"
-fi

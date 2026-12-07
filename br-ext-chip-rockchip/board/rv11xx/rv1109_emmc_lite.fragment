@@ -1,6 +1,0 @@
-# The eMMC board's DTS carries flash-ir (compatible "led,rgb13h") on PWM3:
-# it drives the IR illuminator. Build the LED flash class and the DL3020
-# driver as modules; S39led (installed by rootfs_script) loads them after
-# mdev, so /sys/class/leds/pwm-flash-ir exists once the camera boots.
-CONFIG_LEDS_CLASS_FLASH=m
-CONFIG_LEDS_RGB13H=m
