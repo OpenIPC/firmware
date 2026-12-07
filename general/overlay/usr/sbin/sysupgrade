@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.91
+scr_version=1.0.92
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -3756,6 +3756,9 @@ enter_ramfs() {
 	ramfs_kernel_file=$(path_after_pivot "$kernel_file")
 	ramfs_rootfs_file=$(path_after_pivot "$rootfs_file")
 
+	# Before /proc and /sys move under the RAM root: it reads both.
+	rootfs_gluebi_vol=$(rootfs_ubi_volume)
+
 	# Carry over the mounts the flash still needs: /dev for the MTD nodes, /proc
 	# for get_device and sysrq, /tmp for the unpacked images. Moving rather than
 	# binding leaves nothing pointing back into the old root.
@@ -3812,8 +3815,6 @@ enter_ramfs() {
 	# split_env_chr/split_env_new: the env read past mtdblock, and the split
 	# layout's env the flash phase must still find before it writes.
 	# rclocal_stopped: restore_resources starts rc.local only if it was stopped.
-	# rootfs_gluebi_vol: found while /sys is certainly here.
-	rootfs_gluebi_vol=$(rootfs_ubi_volume)
 	export split_env_chr split_env_new rclocal_stopped rootfs_gluebi_vol
 
 	cd "$RAM_ROOT" || { ramfs_unwind; return 1; }

@@ -466,6 +466,12 @@ esac
 # ramfs pivot mounts tmpfs and relocates existing mounts; those are a different
 # operation and must not inherit the fault being injected, or the hang case
 # wedges before the code under test is even reached.
+# STUB_MOVE_HIDES_PROC: moving /proc into the RAM root takes /proc/mtd with it,
+# as on a camera, so a read of it after the move fails as it would there.
+case " $* " in *" -o move /proc "*)
+    [ "1" = "$STUB_MOVE_HIDES_PROC" ] && mv "${FLASH_LOG%/tmp/*}/proc/mtd" "${FLASH_LOG%/tmp/*}/proc/mtd.moved"
+    exit 0 ;;
+esac
 for a in "$@"; do
     case "$a" in
         # quiesce_overlay remounts the jffs2 read-only before the erase. Log it
@@ -3102,6 +3108,19 @@ if handed_off && ! grep -qE "ubirsvol|flashcp|ubiupdatevol" "$SB/tmp/flash.log";
 else
     bad "gluebi: expected the hand-off, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
+# The volume is found before /proc and /sys move under the RAM root; after the
+# move the read of /proc/mtd failed on every hand-off and nothing was carried.
+gluebi_setup 0 100
+make_squashfs "$US" 400000
+STUB_PIVOT_RC=0
+RUN_ENV="MTD_SYS=$SB/sys/class/mtd STUB_MOVE_HIDES_PROC=1" run -z --rootfs="$US"
+if handed_off && grep -q "rootfs_gluebi_vol=./dev/ubi0_1" "$SB/ram/sysupgrade.env" &&
+    ! printf '%s' "$OUT" | grep -q "proc/mtd"; then
+    ok "gluebi: the rootfs volume is found before /proc moves, and carried into the RAM phase"
+else
+    bad "gluebi: rootfs_gluebi_vol not carried env='$(grep gluebi "$SB/ram/sysupgrade.env" 2>&1)' out='$OUT'"
+fi
+mv "$SB/proc/mtd.moved" "$SB/proc/mtd" 2>/dev/null
 gluebi_setup 0 100
 make_squashfs "$US" 400000
 RUN_ENV="MTD_SYS=$SB/sys/class/mtd _ramfs_phase=1 _handoff=1 update_rootfs=1 rootfs_file=$US model=ssc338q skip_soc=1 skip_ver=1 root_on_flash=1 ram_root_shipped=1"

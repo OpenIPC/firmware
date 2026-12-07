@@ -5,7 +5,7 @@
 ################################################################################
 
 XIONGMAI_OPENSDK_DVR_SITE = $(call github,openipc,openxiongmai,$(XIONGMAI_OPENSDK_DVR_VERSION))
-XIONGMAI_OPENSDK_DVR_VERSION = 8dfa995ae753fc01c73c5f435ff99fc93d14ed10
+XIONGMAI_OPENSDK_DVR_VERSION = 2e42cec94a07199199dca0825d81c902133c063d
 
 XIONGMAI_OPENSDK_DVR_LICENSE = GPL-2.0 (open_mmz, open_sys, open_log, open_ddr, open_i2c, open_dma, open_vb, open_vi, open_vpss_isp, open_vpss, open_vo, open_rgn, open_venc, open_hevc, open_jpeg, open_vdec, open_i2s, open_acodec, open_rtc, open_xm_ir, open_at24c, open_vga_i2c, open_xm_usb0, open_var kernel modules), GPL-2.0+ (open_h265d, open_h265e kernel modules), GPL-2.0+ or BSD-3-Clause (open_dwc2 kernel module)
 XIONGMAI_OPENSDK_DVR_LICENSE_FILES = LICENSE
@@ -38,6 +38,19 @@ XIONGMAI_OPENSDK_DVR_MODULE_MAKE_OPTS = MMZ_ALLOCATOR=list \
 	VDEC_CHIP=xm8520d VENC_LAYOUT=xm8520d RGN_CHIP=xm8520d \
 	VI_CHIP=xm8520d VPSS_ISP_CHIP=xm8520d VPSS_CHIP=xm8520d VO_CHIP=xm8520d \
 	H265D_CHIP=xm8520d I2S_CHIP=xm8520d VAR_CHIP=xm8520d ACODEC_CHIP=xm530
+else ifeq ($(OPENIPC_SOC_MODEL),xm8536e)
+# The XM8536E NVR: the XM8521DV200's modules where its vendor's are the same
+# binaries (mmz, sys, log, ddr, i2c, dma, vb, vdec, h265d, rtc, ir, at24c,
+# usb), its own display, and no capture side
+XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS = drivers/xm_mmz drivers/xm_v200_sys \
+	drivers/xm_v200_log drivers/xm_v200_ddr drivers/xm_v200_i2c \
+	drivers/xm_v200_dma drivers/xm_dvr_vb drivers/xm8536e_vo \
+	drivers/xm_v200_vdec drivers/xm_dvr_h265d drivers/xm_v200_rtc \
+	drivers/xm_dvr_ir drivers/xm_dvr_at24c drivers/dwc2 drivers/xm_v200_usb0
+XIONGMAI_OPENSDK_DVR_MODULE_MAKE_OPTS = MMZ_ALLOCATOR=list \
+	DDR_CHIP=xm8521dv200 I2C_CHIP=xm8521dv200 RTC_CHIP=xm8521dv200 \
+	USB0_CHIP=xm8521dv200 VDEC_CHIP=xm8521dv200 DVR_VB=xm8521dv200 \
+	IR_CHIP=xm8521dv200
 else
 # the XM530V200's HEVC encoder, JPEG and DMA in its layouts
 XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS += drivers/xm_hevc \

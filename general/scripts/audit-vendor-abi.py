@@ -166,7 +166,7 @@ LINKER_INTERNALS = {
 # importing these is not a musl problem: libgcc / libgcc_eh / libstdc++ get
 # linked into whichever executable loads the library.  Reporting them as
 # "missing from musl" is what inflated the counts in issue #1992 -- e.g.
-# rockchip-osdrv-rv11xx imports 15 C++ ABI symbols that libstdc++ provides.
+# rockchip-osdrv-rv1106 imports 15 C++ ABI symbols that libstdc++ provides.
 TOOLCHAIN_RUNTIME_PREFIXES = (
     "__aeabi_",      # ARM EABI helpers (libgcc)
     "__cxa_",        # C++ ABI (libstdc++)
