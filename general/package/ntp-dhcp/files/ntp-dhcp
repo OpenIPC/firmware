@@ -1,0 +1,21 @@
+#!/bin/sh
+# udhcpc lease events to ntp-peers (ntp-dhcp package): the NTP servers of
+# DHCP option 42. default.script runs its drop-ins after its own case, so
+# after its one-shot ntpd -q has exited: a restart started here cannot meet
+# the one-shot (which S49ntpd would otherwise take for its daemon). At boot
+# no daemon runs yet; S49ntpd starts it with the stored servers.
+case "$1" in
+bound | renew) ntp-peers dhcp ;;
+deconfig | leasefail | nak)
+	# this interface's servers only; the daemon keeps its peers until a
+	# lease says otherwise
+	ntp-peers clear
+	exit 0
+	;;
+*) exit 0 ;;
+esac
+# a running daemon took its peers when it started
+if pidof ntpd >/dev/null && ntp-peers changed; then
+	/etc/init.d/S49ntpd restart >/dev/null 2>&1 &
+fi
+exit 0

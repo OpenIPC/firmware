@@ -74,7 +74,9 @@ running() {
 start() {
 	restore_conf && echo "Restored $CONF from $ROM_CONF"
 	echo -n "Starting $DAEMON: "
-	start-stop-daemon -b -S -q -x "$DAEMON" -- $DAEMON_ARGS
+	# DHCP option 42 servers when the ntp-dhcp package is installed
+	peers=; [ -x /usr/sbin/ntp-peers ] && peers=$(ntp-peers start)
+	start-stop-daemon -b -S -q -x "$DAEMON" -- $DAEMON_ARGS $peers
 	case $? in
 		0) echo "OK"; return 0 ;;
 		1) echo "OK (already running)"; return 0 ;;

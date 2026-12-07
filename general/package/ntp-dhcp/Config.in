@@ -1,0 +1,19 @@
+config BR2_PACKAGE_NTP_DHCP
+	bool "ntp-dhcp"
+	help
+	  Use the NTP servers a DHCP server announces (option 42, RFC
+	  2132 section 8.3), so the time servers of a network can be set
+	  or changed centrally, like addresses and DNS.
+
+	  A udhcpc hook stores the valid IPv4 addresses of the lease's
+	  option 42 under /run, one list per interface, and restarts a
+	  running ntpd when the servers change; losing an interface's
+	  lease removes its list. S49ntpd then starts
+	  ntpd with those servers first and the image's ntp.conf servers
+	  as fallback. An /etc/ntp.conf that the owner has changed always
+	  wins: ntpd reads it and the lease's servers are not used.
+	  Networks without option 42 behave as without this package.
+
+	  Leaving the package out is the off switch.
+
+	  https://openipc.org
