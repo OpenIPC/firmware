@@ -2,10 +2,10 @@
 # Loads openxiongmai's open drivers on the XM8536E NVR (NBD88X16S-KL-V3
 # boards) in the order and with the parameters of the vendor's own loader.
 # Most of its media modules are the XM8521DV200's, byte for byte, and use
-# that DVR's open variants; its display has a driver of its own. The vendor
-# modules with no open driver yet are left out, with what needs them:
-# vpss_isp.ko (and so xm_vpss.ko), hevc.ko, xm_jpeg.ko, xm_i2s.ko and
-# xm_i2s_ext.ko. Its watchdog is the kernel's sp805_wdt.
+# that DVR's open variants; its display, JPEG and audio have builds of their
+# own. The vendor modules with no open driver yet are left out, with what
+# needs them: vpss_isp.ko (and so xm_vpss.ko) and hevc.ko, which its
+# application uses only to transcode. Its watchdog is the kernel's sp805_wdt.
 
 # MMZ is the RAM above the kernel's mem=. OpenIPC's U-Boot keeps the RAM size
 # in totalmem; the boards' 256 MiB is assumed without it.
@@ -56,6 +56,7 @@ insert_ko() {
 	modprobe open_vo hdmi=1
 	modprobe open_vdec
 	modprobe open_h265d
+	modprobe open_jpeg
 	modprobe open_rtc
 	modprobe open_xm_ir
 	modprobe open_dwc2
@@ -68,6 +69,7 @@ insert_ko() {
 	devmem 0x10020164 32 0x1010
 	case "$(devmem 0x10020100)$(devmem 0x10020164)" in
 	*3010*)
+		modprobe open_i2s
 		modprobe open_at24c SCL=141 SDA=135
 		;;
 	*)
@@ -82,6 +84,7 @@ insert_ko() {
 		devmem 0x10020230 32 0x84
 		devmem 0x10020234 32 0x84
 		modprobe open_i2c
+		modprobe open_i2s_ext
 		modprobe open_at24c SCL=70 SDA=69
 		;;
 	esac
@@ -90,9 +93,9 @@ insert_ko() {
 }
 
 remove_ko() {
-	for m in open_at24c open_i2c open_xm_usb0 open_dwc2 open_xm_ir open_rtc \
-		open_h265d open_vdec open_vo open_ddr open_log open_vb open_sys \
-		open_mmz open_dma; do
+	for m in open_at24c open_i2s_ext open_i2s open_i2c open_xm_usb0 \
+		open_dwc2 open_xm_ir open_rtc open_jpeg open_h265d open_vdec open_vo \
+		open_ddr open_log open_vb open_sys open_mmz open_dma; do
 		rmmod -w $m 2>/dev/null
 	done
 }
