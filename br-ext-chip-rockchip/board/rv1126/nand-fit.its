@@ -10,6 +10,8 @@
 / {
 	/* "OpenIPC <soc>": sysupgrade's SoC check reads it (fit_soc). */
 	description = "OpenIPC @SOC@";
+	/* The build's platform: sysupgrade's fit_platform reads it. */
+	openipc,platform = "BUILD_PLATFORM=@PLATFORM@";
 	#address-cells = <1>;
 
 	images {

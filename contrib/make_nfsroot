@@ -140,7 +140,7 @@ fi
 
 make BOARD="$BOARD" || exit 1
 
-KERNEL=$(find output/images/ -regextype posix-extended -iregex '.*/(uimage|zimage).*')
+KERNEL=$(find output/images/ -regextype posix-extended -iregex '.*/(uimage|zimage|zboot\.img|fitimage)\.[a-z0-9]+')
 ROOTFS=$(find output/images/ -name '*.tar')
 echo "\nNFS-root build complete"
 echo "-----------------------"
