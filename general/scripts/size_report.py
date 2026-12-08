@@ -320,7 +320,10 @@ def build_report() -> dict:
 
     uimage = find_image(images_dir, "uImage", soc_model)
     zboot = find_image(images_dir, "zboot.img", soc_model)
-    kernel_img = uimage or zboot
+    # A NAND-only board whose kernel ships as a FIT inside the rootfs
+    # (rv1109_lite, rv1126_lite): the FIT is its kernel image
+    fit = find_image(images_dir, "fitImage", soc_model)
+    kernel_img = uimage or zboot or fit
     vmlinux = find_vmlinux(br_output)
 
     kernel_block = {

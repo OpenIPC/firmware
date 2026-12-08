@@ -195,8 +195,14 @@ repack-final: build
 
 repack:
 ifeq ($(BR2_PACKAGE_OPENIPC_NFS_ROOT),y)
-ifeq ($(BR2_OPENIPC_SOC_FAMILY),"rv1126")
+# The kernel the board's U-Boot boots, by the build's configuration rather
+# than by what a reused output directory holds: the vendor U-Boot's Android
+# boot image (rv1109_emmc_lite), the FIT (zImage + devicetree) of a board
+# that builds no uImage (rv1109_lite, rv1126_lite), or the uImage.
+ifeq ($(BR2_LINUX_KERNEL_IMAGE_NAME),"zboot.img")
 	@$(call PREPARE_REPACK,zboot.img,16384,,,nfs-root)
+else ifneq ($(and $(BR2_LINUX_KERNEL_ZIMAGE),$(BR2_LINUX_KERNEL_DTS_SUPPORT),$(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/board/$(subst ",,$(BR2_OPENIPC_SOC_FAMILY))/nand-fit.its)),)
+	@$(call PREPARE_REPACK,fitImage,16384,,,nfs-root)
 else
 	@$(call PREPARE_REPACK,uImage,16384,,,nfs-root)
 endif
@@ -228,11 +234,11 @@ endif
 # A NOR+NAND build (ultimate with BR2_TARGET_ROOTFS_UBI) packages its NAND
 # image whichever NOR layout it ships.
 ifeq ($(BR2_TARGET_ROOTFS_UBI),y)
-# SigmaStar and rv1126: rootfs.ubi is the whole UBI image (kernel, rootfs,
-# rootfs_data and `other` volumes) a fresh install writes from RAM, held to the
-# 24M the installer stages, as the FIT NAND images below are. The infinity6e
-# ultimate images carry the NPU's models and take it past 16M.
-ifneq ($(or $(filter "sigmastar",$(BR2_OPENIPC_SOC_VENDOR)),$(filter "rv1126",$(BR2_OPENIPC_SOC_FAMILY))),)
+# SigmaStar: rootfs.ubi is the whole UBI image (kernel, rootfs, rootfs_data
+# and `other` volumes) a fresh install writes from RAM, held to the 24M the
+# installer stages, as the FIT NAND images below are. The infinity6e ultimate
+# images carry the NPU's models and take it past 16M.
+ifneq ($(filter "sigmastar",$(BR2_OPENIPC_SOC_VENDOR)),)
 	@$(call PREPARE_REPACK,,,rootfs.ubi,24576,nand)
 else ifneq ($(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/board/$(subst ",,$(BR2_OPENIPC_SOC_FAMILY))/nand-fit.its),)
 # FIT NAND (board/<family>/nand-fit.its): the kernel lives inside the UBIFS
@@ -273,10 +279,14 @@ ifneq ($(wildcard $(TARGET)/images/sdcard.img),)
 	@$(call REPACK_SD)
 endif
 # An eMMC board (rk35xx) also gets the two files U-Boot's recovery writes to
-# the eMMC: the kernel FIT and the ext4 rootfs (board's post-image.sh).
+# the eMMC: the kernel FIT and the ext4 rootfs (board's post-image.sh). Not
+# the vendor-boot eMMC board below, whose output directory can still hold a
+# NAND build's fitImage.<soc> (rv1109_lite, the same SoC model).
+ifeq ($(findstring post-image-emmc,$(BR2_ROOTFS_POST_IMAGE_SCRIPT)),)
 ifneq ($(wildcard $(TARGET)/images/fitImage.$(subst ",,$(BR2_OPENIPC_SOC_MODEL))),)
 	@$(call CHECK_SIZE,fitImage.$(BR2_OPENIPC_SOC_MODEL),32768)
 	@$(call REPACK_EMMC,fitImage rootfs.ext4)
+endif
 endif
 # eMMC (rv1109 + vendor boot_android): zboot.img + rootfs.ext2 + flash.fls,
 # produced by post-image-emmc.sh. The stock U-Boot and the partition table stay
