@@ -145,7 +145,7 @@ valid_ipv4_host() {
 		esac
 		[ "$oct" -le 255 ] || return 1
 	done
-	[ "$4" -ge 1 ] && [ "$4" -le 254 ]
+	[ "$1" -ge 1 ] && [ "$1" -ne 127 ] && [ "$1" -le 223 ] && [ "$4" -ge 1 ] && [ "$4" -le 254 ]
 }
 
 ap_ip_addr() {
