@@ -34,14 +34,17 @@ rewrite() {
         -e "s|/sys/class/net|$SB/sys/class/net|g" \
         -e "s|/etc/wlan.conf|$SB/etc/wlan.conf|g" \
         -e "s|/etc/wlanap.pass|$SB/etc/wlanap.pass|g" \
+        -e "s|/etc/wlanap.pending|$SB/etc/wlanap.pending|g" \
         -e "s|/etc/shadow|$SB/etc/shadow|g" \
-        -e "s|^POLL=2$|POLL=1|" \
+        -e "s|^POLL=5$|POLL=1|" \
+        -e "s|^ENV_REFRESH=30$|ENV_REFRESH=1|" \
+        -e "s|^SETUP_ENV_REFRESH=5$|SETUP_ENV_REFRESH=1|" \
         -e "s|^STA_WAIT=60$|STA_WAIT=2|" \
         -e "s|^STA_PROBE=30$|STA_PROBE=2|" \
         -e "s|^AP_RETRY=180$|AP_RETRY=2|" \
         -e "s|^AP_UP_WAIT=6$|AP_UP_WAIT=3|" \
-        -e "s|^SETUP_TIMEOUT=900$|SETUP_TIMEOUT=3|" \
-        -e "s|^CLAIM_GRACE=180$|CLAIM_GRACE=3|" \
+        -e "s|^SETUP_TIMEOUT=900$|SETUP_TIMEOUT=5|" \
+        -e "s|^CLAIM_GRACE=180$|CLAIM_GRACE=5|" \
         "$1" > "$2"
     chmod +x "$2"
 }
@@ -51,7 +54,14 @@ RUN="$SB/run/wlanap"
 LOG="$SB/log"
 stub() { printf '#!/bin/sh\n%s\n' "$2" > "$SB/bin/$1"; chmod +x "$SB/bin/$1"; }
 
-stub fw_printenv '[ "$1" = -n ] && shift
+stub fw_printenv 'if [ $# -eq 0 ]; then
+    for f in "'"$SB"'/env/"*; do
+        [ -f "$f" ] || continue
+        printf "%s=%s\n" "${f##*/}" "$(cat "$f")"
+    done
+    exit 0
+fi
+[ "$1" = -n ] && shift
 [ -f "'"$SB"'/env/$1" ] && { cat "'"$SB"'/env/$1"; exit 0; }
 exit 1'
 
@@ -107,17 +117,14 @@ chmod +x "$SB/bin/wpa_supplicant"
 
 cat > "$SB/bin/udhcpd" <<STUB
 #!/bin/sh
-if [ "\$1" = "--daemon" ]; then
+echo "UDHCPD: \$*" >> "$LOG"
+[ -f "$SB/dhcp_fail" ] && exit 1
+if [ "\$1" = "-f" ]; then
     trap 'kill \$sp 2>/dev/null; exit 0' TERM INT
     sleep 60 & sp=\$!
     wait \$sp
     exit 0
 fi
-echo "UDHCPD: \$*" >> "$LOG"
-[ -f "$SB/dhcp_fail" ] && exit 1
-pfile=\$(awk '\$1=="pidfile"{print \$2}' "\$1")
-"$SB/bin/udhcpd" --daemon "\$1" </dev/null >/dev/null 2>&1 &
-[ -n "\$pfile" ] && echo "\$!" > "\$pfile"
 exit 0
 STUB
 chmod +x "$SB/bin/udhcpd"
@@ -125,7 +132,7 @@ chmod +x "$SB/bin/udhcpd"
 stub wpa_cli 'if [ "$3" = "status" ]; then
     [ -f "'"$SB"'/ap_unsupported" ] && exit 1
     printf "mode=AP\nwpa_state=COMPLETED\n"
-elif [ "$3" = "all_sta" ]; then
+elif [ "$3" = "raw" ] && [ "$4" = "STA-FIRST" ]; then
     [ -f "'"$SB"'/ap_client" ] && cat "'"$SB"'/ap_client"
 fi'
 
@@ -137,8 +144,8 @@ set_claimed()   { printf 'root:$5$salt$hash:0:0:99999:7:::\n' > "$SB/etc/shadow"
 reset_state() {
     "$SHELL_UNDER_TEST" "$SB/S41wlanap" stop >/dev/null 2>&1 || true
     rm -rf "$SB/sys/class/net/wlan1" "$RUN"
-    rm -f "$LOG" "$SB/env/"* "$SB/etc/wlan.conf" "$SB/etc/wlanap.pass" "$SB/sta_ip" \
-          "$SB/sta_will_connect" "$SB/ap_client" "$SB/ap_unsupported" "$SB/dhcp_fail" \
+    rm -f "$LOG" "$SB/env/"* "$SB/etc/wlan.conf" "$SB/etc/wlanap.pass" "$SB/etc/wlanap.pending" \
+          "$SB/sta_ip" "$SB/sta_will_connect" "$SB/ap_client" "$SB/ap_unsupported" "$SB/dhcp_fail" \
           "$SB/tmp/"* "$SB/run/"*
     echo 0 > "$SB/sys/class/net/wlan0/carrier"
     echo 0 > "$SB/sys/class/net/eth0/carrier"
@@ -199,11 +206,36 @@ else
     bad "unclaimed camera did not start expected open setup AP"; cat "$LOG" 2>/dev/null || true
 fi
 set_claimed
-if wait_for 8 test ! -f "$RUN/wpa_ap.pid" && wait_for 4 test ! -f "$SB/run/wlanap-watch.pid" && \
-   grep -q "open setup AP grace expired after claim" "$LOG"; then
-    ok "open setup AP expires after claim grace even if client stays attached"
+if wait_for 12 grep -q "open setup AP grace expired after claim" "$LOG" && \
+   wait_for 6 test ! -f "$SB/run/wlanap-watch.pid" && \
+   [ ! -f "$RUN/wpa_ap.pid" ] && [ -f "$SB/etc/wlanap.pending" ]; then
+    ok "open setup AP expires after claim grace and keeps pending marker"
 else
-    bad "open setup AP did not expire after claim grace"; cat "$LOG" 2>/dev/null || true
+    bad "open setup AP did not expire cleanly with pending marker"; cat "$LOG" 2>/dev/null || true
+fi
+# Simulated reboot after claim without Wi-Fi creds -> pending marker brings setup AP back
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    ok "reboot after claim without Wi-Fi creds resumes setup AP via pending marker"
+else
+    bad "camera stranded after claim without Wi-Fi creds"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 3b (single-iface): Wrong Wi-Fi creds during setup -> probes STA, fails, restarts setup AP (never strands!)
+reset_state
+set_unclaimed
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    set_claimed
+    echo "WrongWiFi" > "$SB/env/wlanssid"
+    if wait_for 10 grep -q "restarting setup AP" "$LOG" && wait_for 6 test -f "$RUN/udhcpd_ap.pid" && \
+       [ -f "$SB/etc/wlanap.pending" ]; then
+        ok "single-iface setup: failed STA probe restarts setup AP instead of stranding"
+    else
+        bad "single-iface setup: failed STA probe did not restart setup AP"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "single-iface setup: unclaimed did not start setup AP"
 fi
 
 # Case 4: Unclaimed camera with invalid preset wlanappass refuses to start open AP
@@ -321,8 +353,8 @@ echo "auto" > "$SB/env/wlanap"
 echo "HomeWiFi" > "$SB/env/wlanssid"
 touch "$SB/dhcp_fail"
 "$SHELL_UNDER_TEST" "$SB/S41wlanap" start
-if wait_for 8 grep -q "udhcpd failed to start" "$LOG" && wait_for 4 test ! -f "$RUN/wpa_ap.pid" && \
-   grep -q "IFUP: wlan0" "$LOG"; then
+if wait_for 8 grep -q "udhcpd failed to start" "$LOG" && wait_for 6 grep -q "IFUP: wlan0" "$LOG" && \
+   [ ! -f "$RUN/wpa_ap.pid" ]; then
     ok "udhcpd failure tears down AP and restores STA"
 else
     bad "udhcpd failure did not roll back AP cleanly"; cat "$LOG" 2>/dev/null || true
@@ -390,20 +422,35 @@ else
     bad "concurrent auto: did not stop wlan1 AP after client left"; cat "$LOG" 2>/dev/null || true
 fi
 
-# Case 15 (concurrent wlan1, unclaimed): setup AP -> claim + save creds -> connects wlan0, retires setup AP & exits
+# Case 15 (concurrent wlan1, unclaimed): setup AP -> claim + save creds -> external killall wpa_supplicant
+# (simulating wlan0 post-down) recovers wlan1 AP -> once STA connects, retires AP, clears pending & exits
 reset_state
 set_unclaimed
 enable_wlan1
-touch "$SB/sta_will_connect"
 "$SHELL_UNDER_TEST" "$SB/S41wlanap" start
-if wait_for 6 test -f "$RUN/wpa_ap.pid"; then
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
     set_claimed
     echo "HomeWiFi" > "$SB/env/wlanssid"
-    if wait_for 8 test ! -f "$RUN/wpa_ap.pid" && wait_for 4 test ! -f "$SB/run/wlanap-watch.pid" && \
-       grep -q "IFUP: wlan0" "$LOG"; then
-        ok "concurrent setup: saving creds connects wlan0, retires setup AP, and exits"
+    wait_for 6 grep -q "IFUP: wlan0" "$LOG"
+    # Simulate wlan0 post-down `killall -q wpa_supplicant` killing wlan1's AP supplicant
+    old_wpa=$(cat "$RUN/wpa_ap.pid" 2>/dev/null)
+    [ -n "$old_wpa" ] && kill "$old_wpa" 2>/dev/null || true
+    ap_restarted() { [ "$(grep -c 'setup AP started on wlan1' "$LOG" 2>/dev/null || echo 0)" -ge 2 ]; }
+    if wait_for 10 ap_restarted && \
+       wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+        ok "concurrent setup: recovers wlan1 AP after external wpa_supplicant kill"
     else
-        bad "concurrent setup: did not connect wlan0 and retire setup AP"; cat "$LOG" 2>/dev/null || true
+        bad "concurrent setup: did not recover wlan1 AP after killall"; cat "$LOG" 2>/dev/null || true
+    fi
+    # Now STA actually connects -> retires AP, clears pending marker, exits
+    echo 1 > "$SB/sys/class/net/wlan0/carrier"
+    echo 10.10.40.175 > "$SB/sta_ip"
+    if wait_for 8 grep -q "STA connected; retiring setup AP" "$LOG" && \
+       wait_for 6 test ! -f "$SB/run/wlanap-watch.pid" && \
+       [ ! -f "$RUN/wpa_ap.pid" ] && [ ! -f "$SB/etc/wlanap.pending" ]; then
+        ok "concurrent setup: retires setup AP and clears pending marker once STA connects"
+    else
+        bad "concurrent setup: did not retire AP cleanly after STA connected"; cat "$LOG" 2>/dev/null || true
     fi
 else
     bad "concurrent setup: unclaimed did not start wlan1 AP"; cat "$LOG" 2>/dev/null || true

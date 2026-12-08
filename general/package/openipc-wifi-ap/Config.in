@@ -13,6 +13,9 @@ config BR2_PACKAGE_OPENIPC_WIFI_AP
 	  SoftAP stays off and never broadcasts uninvited. On brand-new
 	  unclaimed Wi-Fi-only cameras (empty root password, no Wi-Fi
 	  credentials, no eth0 link), a temporary setup AP runs for 15 minutes.
+	  Once that 15-minute window expires, the setup AP returns after a
+	  power cycle until STA connects once (or the camera is claimed over
+	  eth0).
 
 	  Setting `fw_setenv wlanap auto` (fallback on STA loss) or
 	  `fw_setenv wlanap always` (concurrent AP on wlan1 alongside STA)
