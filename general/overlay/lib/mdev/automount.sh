@@ -2,6 +2,7 @@
 
 destdir=/mnt
 sysblock=/sys/block
+meminfo=/proc/meminfo
 
 # Is this device what the camera is running from?
 #
@@ -119,7 +120,117 @@ my_umount() {
 # ever reach this script.
 disk_fstypes="vfat exfat ext4 ext3 ext2 f2fs xfs msdos ntfs iso9660 udf"
 
+# $3 bytes at offset $2 of $1, as a little-endian unsigned number.
+le() {
+	od -An -tu1 -j "$2" -N "$3" "$1" 2>/dev/null |
+		awk '{ for (i = NF; i >= 1; i--) v = v * 256 + $i } END { printf "%.0f\n", v }'
+}
+
+text() {
+	dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null
+}
+
+# What a checker may use, in KB. MemAvailable arrived in 3.14; the 3.x
+# kernels in this tree have only the parts it is made of.
+avail_kb() {
+	awk '/^MemAvailable:/ { a = $2 } /^(MemFree|Buffers|Cached):/ { f += $2 }
+		END { print (a != "" ? a : f) + 0 }' "${meminfo}"
+}
+
+# A card that lost power while mounted is checked before it is mounted again.
+#
+# FAT has no journal. The kernel marks the boot sector dirty while the card is
+# mounted read-write and clears the mark on a clean unmount, and on a camera the
+# usual end of a mount is a power cut or a watchdog reset, so the mark is still
+# there next time. vfat then only warns ("Volume was not properly unmounted")
+# and mounts read-write anyway. The first broken cluster chain it meets flips
+# the mount read-only, and majestic stops recording to it until a reboot,
+# which mounts the same unrepaired card. #3140.
+#
+# Only a dirty card is checked; a clean one costs one sector read. Only with a
+# checker the image already carries: dosfstools' fsck.fat or exfatprogs'
+# fsck.exfat. And only when it fits in RAM, because the OOM killer stopping a
+# repair halfway is worse than not starting one. fsck.fat holds about 8 bytes
+# per cluster plus about 100 per file: about 37 MB for a 128 GiB FAT32 card at
+# 32 KiB clusters holding a month of one-minute clips. fsck.exfat keeps three
+# bitmaps of one bit per cluster, under 1 MB for the same card.
+card_check() {
+	dev=$1
+	if [ "$(text "${dev}" 3 8)" = "EXFAT   " ]; then
+		fs=exfat
+		dirty=$(( $(le "${dev}" 106 2) & 2 ))
+		need=$(( $(le "${dev}" 92 4) * 3 / 8192 + 2048 ))
+		set -- fsck.exfat -p
+	else
+		# 0xAA55, and the type label mkfs.fat, Windows and cameras all write.
+		# fsck.fat repairs by writing, so a boot sector that only looks a bit
+		# like FAT is left alone.
+		[ "$(le "${dev}" 510 2)" = 43605 ] || return 0
+		bps=$(le "${dev}" 11 2)
+		spc=$(le "${dev}" 13 1)
+		nfats=$(le "${dev}" 16 1)
+		fatsz=$(le "${dev}" 22 2)
+		if [ "${fatsz}" = 0 ]; then
+			[ "$(text "${dev}" 82 5)" = FAT32 ] || return 0
+			fatsz=$(le "${dev}" 36 4)
+			dirty=$(le "${dev}" 65 1)
+		else
+			case "$(text "${dev}" 54 5)" in
+				FAT12 | FAT16) ;;
+				*) return 0 ;;
+			esac
+			dirty=$(le "${dev}" 37 1)
+		fi
+		case "${bps}" in
+			512 | 1024 | 2048 | 4096) ;;
+			*) return 0 ;;
+		esac
+		[ "${spc}" -gt 0 ] && [ "${nfats}" -gt 0 ] || return 0
+		total=$(le "${dev}" 19 2)
+		[ "${total}" != 0 ] || total=$(le "${dev}" 32 4)
+		rootsec=$(( ($(le "${dev}" 17 2) * 32 + bps - 1) / bps ))
+		clusters=$(( (total - $(le "${dev}" 14 2) - nfats * fatsz - rootsec) / spc ))
+		fs=fat
+		dirty=$(( dirty & 1 ))
+		need=$(( clusters / 128 + 4096 ))
+		# -w: write each repair as it is made. Without it fsck.fat queues
+		# every change in memory until the end, which the figure above
+		# leaves out.
+		set -- fsck.fat -a -w
+	fi
+
+	[ "${dirty}" != 0 ] || return 0
+
+	if ! command -v "$1" >/dev/null 2>&1; then
+		logger -s -p daemon.warn -t automount \
+			"${dev} was not cleanly unmounted; this image has no $1 to check it"
+		return 0
+	fi
+
+	avail=$(avail_kb)
+	if [ "${need}" -gt "${avail}" ]; then
+		logger -s -p daemon.warn -t automount \
+			"${dev} was not cleanly unmounted; checking it needs ~${need} KB and ${avail} KB is available, mounting it unchecked"
+		[ "${fs}" = fat ] && logger -s -p daemon.warn -t automount \
+			"exFAT on the same card needs a fraction of that to check"
+		return 0
+	fi
+
+	logger -s -p daemon.notice -t automount \
+		"${dev} was not cleanly unmounted; checking it with $1"
+	out=$("$@" "${dev}" 2>&1)
+	rc=$?
+	printf '%s\n' "${out}" | tail -n 5 | logger -p daemon.info -t "$1"
+	case "${rc}" in
+		0) logger -s -p daemon.notice -t automount "${dev}: no errors" ;;
+		1) logger -s -p daemon.notice -t automount "${dev}: repaired" ;;
+		*) logger -s -p daemon.err -t automount "${dev}: $1 exited ${rc}, mounting it as it is" ;;
+	esac
+}
+
 my_mount() {
+	card_check "/dev/$1"
+
 	mkdir -p "${destdir}/$1" || exit 1
 
 	# mount's own stderr goes nowhere. mdev is spawned through

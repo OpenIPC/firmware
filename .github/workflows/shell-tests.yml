@@ -216,6 +216,28 @@ jobs:
             general/overlay/init > /tmp/init.stripped
           SRC=/tmp/init.stripped bash .github/scripts/test_init_overlay.sh
 
+  automount-card-check:
+    name: a card that lost power is checked before it is mounted
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The checkers the images carry come from dosfstools and exfatprogs;
+      # the runner's are the same versions Buildroot pins.
+      - name: Install busybox and the filesystem tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox-static dosfstools exfatprogs mtools
+      - run: bash .github/scripts/test_automount_card_check.sh
+      - name: Re-run against the stripped form that actually ships
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/lib/mdev/automount.sh > /tmp/automount.stripped
+          SRC=/tmp/automount.stripped bash .github/scripts/test_automount_card_check.sh
+
   # Only sysupgrade was ever parse-checked; every other script in the image --
   # the init scripts, /etc/profile, /init on initramfs boards, the vendor load_*
   # scripts that insert the SoC drivers -- reached cameras without anything
@@ -326,6 +348,7 @@ jobs:
       - build-request
       - network-failover
       - vigil-supervise
+      - automount-card-check
     # always() so the gate reports when a needed job fails, but not on a run
     # whose jobs the guard above deliberately skipped. Upstream the added
     # disjunct is true, so this reduces to always().
@@ -338,7 +361,7 @@ jobs:
     steps:
       - name: Require every shell test to succeed
         run: |
-          echo "load-hisilicon=${{ needs.load-hisilicon-parsing.result }} sysupgrade=${{ needs.sysupgrade-verify.result }} camera-mac=${{ needs.camera-mac.result }} init-overlay=${{ needs.init-overlay.result }} crashlog=${{ needs.crashlog-capture.result }} excludes=${{ needs.excludes-report.result }} ca-bundle=${{ needs.ca-bundle-lite.result }} shell-parse=${{ needs.shipped-shell-parse.result }} build-request=${{ needs.build-request.result }} network-failover=${{ needs.network-failover.result }} vigil=${{ needs.vigil-supervise.result }}"
+          echo "load-hisilicon=${{ needs.load-hisilicon-parsing.result }} sysupgrade=${{ needs.sysupgrade-verify.result }} camera-mac=${{ needs.camera-mac.result }} init-overlay=${{ needs.init-overlay.result }} crashlog=${{ needs.crashlog-capture.result }} excludes=${{ needs.excludes-report.result }} ca-bundle=${{ needs.ca-bundle-lite.result }} shell-parse=${{ needs.shipped-shell-parse.result }} build-request=${{ needs.build-request.result }} network-failover=${{ needs.network-failover.result }} vigil=${{ needs.vigil-supervise.result }} card-check=${{ needs.automount-card-check.result }}"
           # 'skipped' is not accepted, for the reason given in lint.yml: a
           # skipped job would take this context green having checked nothing.
           if [ "${{ needs.load-hisilicon-parsing.result }}" != "success" ]; then
@@ -355,6 +378,9 @@ jobs:
           fi
           if [ "${{ needs.vigil-supervise.result }}" != "success" ]; then
             echo "::error::S95vigil supervisor tests did not succeed"; exit 1
+          fi
+          if [ "${{ needs.automount-card-check.result }}" != "success" ]; then
+            echo "::error::the card check before mounting did not succeed"; exit 1
           fi
           if [ "${{ needs.camera-mac.result }}" != "success" ]; then
             echo "::error::the MAC the camera gives itself did not succeed"; exit 1
