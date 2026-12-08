@@ -174,6 +174,12 @@ jobs:
             general/overlay/usr/share/udhcpc/default.script > /tmp/default.script.stripped
           S40=/tmp/S40network.stripped DS=/tmp/default.script.stripped \
             bash .github/scripts/test_network_failover.sh
+      - run: bash .github/scripts/test_wlanap.sh
+      - name: Re-run S41wlanap against the comment-stripped form
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/package/openipc-wifi-ap/files/S41wlanap > /tmp/S41wlanap.stripped
+          SRC=/tmp/S41wlanap.stripped bash .github/scripts/test_wlanap.sh
 
   camera-mac:
     name: the MAC the camera gives itself

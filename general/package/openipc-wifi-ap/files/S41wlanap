@@ -1,0 +1,643 @@
+#!/bin/sh
+# Automatic Wi-Fi SoftAP onboarding and opt-in STA-loss fallback.
+#
+# Uses wpa_supplicant's built-in nl80211 AP mode (mode=2) and BusyBox udhcpd,
+# so Wi-Fi cameras can serve a setup/fallback AP without a separate hostapd:
+#   - Already-configured or already-claimed cameras with `wlanap` unset:
+#     SoftAP stays completely off (never broadcasts a network uninvited).
+#   - Brand-new unclaimed camera (empty root password in /etc/shadow, no Wi-Fi
+#     credentials, no eth0 link, `wlanap` unset): serves a temporary setup AP
+#     (OpenIPC_<last4mac>, open unless `wlanappass` is preset) for SETUP_TIMEOUT
+#     seconds while unclaimed (pausing timeout while a client is attached).
+#     Matches openipc-claim / setup.html, which gate shell and video until claim.
+#   - Opt-in managed modes (`wlanap=auto` or `wlanap=always`): always WPA2-PSK
+#     using `wlanappass` (auto-generating a random 12-char unambiguous password
+#     on first use and persisting it to U-Boot env or /etc/wlanap.pass).
+#   - Concurrent drivers exposing wlan1 (e.g. rtl8188fu with CONFIG_CONCURRENT_MODE):
+#     run SoftAP on wlan1 while leaving wlan0 STA untouched to connect/reconnect.
+#   - Single-interface drivers exposing only wlan0 (e.g. mt7601u, r8188eu):
+#     switch wlan0 between STA and fallback AP, retrying STA every AP_RETRY
+#     seconds once no client is attached.
+#
+# U-Boot env variables:
+#   wlanap=off|0|false|no       disable SoftAP completely (even on first boot)
+#   wlanap=auto                 opt in to WPA2-PSK fallback AP on STA loss
+#   wlanap=always|on|1|true|yes keep WPA2-PSK SoftAP active alongside STA (wlan1)
+#   wlanapssid=<name>           override SSID (default: OpenIPC_<last4mac>)
+#   wlanappass=<pass>           WPA2-PSK passphrase (8..63 chars; auto-generated
+#                               as 12 unambiguous lowercase/digit chars if unset)
+#   wlanapip=<ipv4>             override AP IP (default: 192.168.42.1)
+
+STA_IFACE=wlan0
+CONC_IFACE=wlan1
+AP_IFACE=
+WATCHER=/var/run/wlanap-watch.pid
+AP_WPA_PID=/var/run/wpa_ap.pid
+AP_DHCP_PID=/var/run/udhcpd_ap.pid
+AP_WPA_CONF=/tmp/wpa_ap.conf
+AP_DHCP_CONF=/tmp/udhcpd_ap.conf
+AP_LEASES=/tmp/udhcpd_ap.leases
+AP_PASS_FILE=/etc/wlanap.pass
+NETAPPLY_PENDING=/tmp/netapply.pending
+SHADOW=/etc/shadow
+
+POLL=2
+STA_WAIT=60
+STA_PROBE=30
+AP_RETRY=180
+AP_UP_WAIT=6
+SETUP_TIMEOUT=900
+
+PASS_ALPHABET='abcdefghjkmnpqrstuvwxyz23456789'
+
+say() {
+	logger -t wlanap "$*" 2>/dev/null || true
+}
+
+set_ap_iface() {
+	if [ -e "/sys/class/net/$CONC_IFACE" ]; then
+		AP_IFACE=$CONC_IFACE
+	else
+		AP_IFACE=$STA_IFACE
+	fi
+}
+
+ap_mode() {
+	val=$(fw_printenv -n wlanap 2>/dev/null)
+	case "$val" in
+		off|0|false|no|OFF|FALSE|NO) printf 'off' ;;
+		auto|AUTO) printf 'auto' ;;
+		always|on|1|true|yes|ALWAYS|ON|TRUE|YES) printf 'always' ;;
+		*) printf '' ;;
+	esac
+}
+
+claimed() {
+	# Fail closed: unreadable /etc/shadow counts as claimed so we never
+	# accidentally expose an open setup AP.
+	[ -r "$SHADOW" ] || return 0
+	[ -n "$(awk -F: '$1 == "root" { print $2; exit }' "$SHADOW" 2>/dev/null)" ]
+}
+
+has_creds() {
+	[ -n "$(fw_printenv -n wlanssid 2>/dev/null)" ] || [ -s /etc/wlan.conf ]
+}
+
+eth0_carrier() {
+	[ -r /sys/class/net/eth0/carrier ] || return 1
+	c=
+	read -r c 2>/dev/null < /sys/class/net/eth0/carrier
+	[ "$c" = 1 ]
+}
+
+ap_ip_addr() {
+	ip=$(fw_printenv -n wlanapip 2>/dev/null)
+	case "$ip" in
+		*[!0-9.]*|"") ip=192.168.42.1 ;;
+	esac
+	printf '%s' "$ip"
+}
+
+read_saved_pass() {
+	p=$(fw_printenv -n wlanappass 2>/dev/null)
+	if [ -z "$p" ] && [ -r "$AP_PASS_FILE" ]; then
+		read -r p 2>/dev/null < "$AP_PASS_FILE"
+	fi
+	if [ "${#p}" -ge 8 ] && [ "${#p}" -le 63 ]; then
+		printf '%s' "$p"
+		return 0
+	fi
+	return 1
+}
+
+gen_ap_pass() {
+	pass=
+	while [ "${#pass}" -lt 12 ]; do
+		chunk=$(dd if=/dev/urandom bs=512 count=1 2>/dev/null | tr -dc "$PASS_ALPHABET")
+		pass="${pass}${chunk}"
+	done
+	printf '%.12s' "$pass"
+}
+
+ensure_ap_pass() {
+	p=$(read_saved_pass) && { printf '%s' "$p"; return 0; }
+	p=$(gen_ap_pass)
+	if ! fw_setenv wlanappass "$p" >/dev/null 2>&1; then
+		( umask 077; printf '%s\n' "$p" > "$AP_PASS_FILE" ) 2>/dev/null || true
+	fi
+	printf '%s' "$p"
+}
+
+sta_connected() {
+	[ -r "/sys/class/net/$STA_IFACE/carrier" ] || return 1
+	c=
+	read -r c 2>/dev/null < "/sys/class/net/$STA_IFACE/carrier"
+	[ "$c" = 1 ] || return 1
+	cur=$(ip -4 addr show dev "$STA_IFACE" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1)
+	[ -n "$cur" ] && [ "$cur" != "0.0.0.0" ] && [ "$cur" != "$(ap_ip_addr)" ]
+}
+
+kill_by_pidfile() {
+	pfile=$1
+	want=$2
+	pid=$(cat "$pfile" 2>/dev/null)
+	[ -n "$pid" ] || { rm -f "$pfile"; return 0; }
+	comm=
+	read -r comm 2>/dev/null < "/proc/$pid/comm"
+	if [ "$comm" = "$want" ]; then
+		kill "$pid" 2>/dev/null
+		i=0
+		while kill -0 "$pid" 2>/dev/null && [ $i -lt 5 ]; do
+			i=$((i + 1))
+			sleep 1
+		done
+		kill -9 "$pid" 2>/dev/null || true
+	fi
+	rm -f "$pfile"
+}
+
+ap_running() {
+	pid=$(cat "$AP_WPA_PID" 2>/dev/null)
+	[ -n "$pid" ] || return 1
+	comm=
+	read -r comm 2>/dev/null < "/proc/$pid/comm"
+	[ "$comm" = wpa_supplicant ]
+}
+
+ap_has_clients() {
+	ap_running || return 1
+	wpa_cli -i "$AP_IFACE" all_sta 2>/dev/null | grep -Eq '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$'
+}
+
+ap_stop() {
+	[ -n "$AP_IFACE" ] || set_ap_iface
+	had_ap=0
+	if ap_running || [ -f "$AP_WPA_CONF" ] || [ -f "$AP_DHCP_CONF" ]; then
+		had_ap=1
+	fi
+	kill_by_pidfile "$AP_DHCP_PID" udhcpd
+	kill_by_pidfile "$AP_WPA_PID" wpa_supplicant
+	rm -f "$AP_WPA_CONF" "$AP_DHCP_CONF" "$AP_LEASES"
+	if [ "$had_ap" = 1 ] && [ -e "/sys/class/net/$AP_IFACE" ]; then
+		ip addr flush dev "$AP_IFACE" 2>/dev/null || true
+		[ "$AP_IFACE" != "$STA_IFACE" ] && ip link set "$AP_IFACE" down 2>/dev/null || true
+	fi
+}
+
+sta_stop() {
+	ifdown -f "$STA_IFACE" >/dev/null 2>&1 || true
+	kill_by_pidfile "/var/run/udhcpc.$STA_IFACE.pid" udhcpc
+	# S40network/interfaces.d/wlan0 launches wpa_supplicant without a pidfile.
+	for p in /proc/[0-9]*; do
+		pid=${p#/proc/}
+		comm=
+		read -r comm 2>/dev/null < "$p/comm"
+		[ "$comm" = wpa_supplicant ] || continue
+		case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
+			*"-i $STA_IFACE "*|*"-i$STA_IFACE "*) kill "$pid" 2>/dev/null ;;
+		esac
+	done
+}
+
+# $1: "setup" (temporary open AP unless wlanappass is preset) or "secured" (WPA2-PSK)
+ap_start() {
+	sec_mode=${1:-secured}
+	set_ap_iface
+	mac4=$(tr -d ':\n' < "/sys/class/net/$STA_IFACE/address" 2>/dev/null | tail -c 4 | tr 'A-F' 'a-f')
+	[ -n "$mac4" ] || mac4=0000
+	ssid=$(fw_printenv -n wlanapssid 2>/dev/null)
+	[ -n "$ssid" ] || ssid="OpenIPC_${mac4}"
+	ip=$(ap_ip_addr)
+	pfx=${ip%.*}
+	ssid_hex=$(printf '%s' "$ssid" | od -An -tx1 | tr -d ' \n')
+
+	pass=
+	psk=
+	open_ap=0
+	if [ "$sec_mode" = setup ]; then
+		if pass=$(read_saved_pass); then
+			psk=$(wpa_passphrase "$ssid" "$pass" 2>/dev/null | sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p')
+		else
+			open_ap=1
+		fi
+	else
+		pass=$(ensure_ap_pass)
+		psk=$(wpa_passphrase "$ssid" "$pass" 2>/dev/null | sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p')
+		[ -n "$psk" ] || return 1
+	fi
+
+	[ "$AP_IFACE" = "$STA_IFACE" ] && sta_stop
+	ap_stop
+	sleep 1
+
+	ip link set "$AP_IFACE" up 2>/dev/null || return 1
+	ip addr flush dev "$AP_IFACE" 2>/dev/null || true
+	ip addr add "${ip}/24" dev "$AP_IFACE" 2>/dev/null || true
+
+	(
+		umask 077
+		{
+			printf 'ctrl_interface=/var/run/wpa_supplicant\n'
+			printf 'ap_scan=2\n'
+			printf 'network={\n'
+			printf '\tssid=%s\n' "$ssid_hex"
+			printf '\tmode=2\n'
+			printf '\tfrequency=2437\n'
+			if [ "$open_ap" = 1 ]; then
+				printf '\tkey_mgmt=NONE\n'
+			else
+				printf '\tproto=RSN\n'
+				printf '\tkey_mgmt=WPA-PSK\n'
+				printf '\tpairwise=CCMP\n'
+				printf '\tpsk=%s\n' "$psk"
+			fi
+			printf '}\n'
+		} > "$AP_WPA_CONF"
+	)
+
+	if ! wpa_supplicant -B -i "$AP_IFACE" -D nl80211 -c "$AP_WPA_CONF" -P "$AP_WPA_PID" >/dev/null 2>&1; then
+		ap_stop
+		return 1
+	fi
+
+	i=0
+	ready=0
+	while [ $i -lt "$AP_UP_WAIT" ]; do
+		st=$(wpa_cli -i "$AP_IFACE" status 2>/dev/null)
+		case "$st" in
+			*"mode=AP"*"wpa_state=COMPLETED"*|*"wpa_state=COMPLETED"*"mode=AP"*)
+				ready=1
+				break
+				;;
+		esac
+		ap_running || break
+		i=$((i + 1))
+		sleep 1
+	done
+
+	if [ "$ready" != 1 ]; then
+		ap_stop
+		return 1
+	fi
+
+	{
+		printf 'start %s.10\n' "$pfx"
+		printf 'end %s.50\n' "$pfx"
+		printf 'interface %s\n' "$AP_IFACE"
+		printf 'pidfile %s\n' "$AP_DHCP_PID"
+		printf 'lease_file %s\n' "$AP_LEASES"
+		printf 'opt subnet 255.255.255.0\n'
+		printf 'opt lease 3600\n'
+	} > "$AP_DHCP_CONF"
+	: > "$AP_LEASES"
+	udhcpd "$AP_DHCP_CONF" >/dev/null 2>&1 || true
+
+	if [ "$open_ap" = 1 ]; then
+		say "setup AP started on $AP_IFACE (open, ${SETUP_TIMEOUT}s window): SSID=$ssid IP=$ip"
+	else
+		say "AP started on $AP_IFACE (WPA2-PSK): SSID=$ssid IP=$ip"
+	fi
+	return 0
+}
+
+watching() {
+	pid=$(cat "$WATCHER" 2>/dev/null)
+	[ -n "$pid" ] || return 1
+	set -- $(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+	[ $# -ge 2 ] || return 1
+	eval "script=\${$(($# - 1))} last=\${$#}"
+	[ "$last" = watch ] && [ "${script##*/}" = "${0##*/}" ]
+}
+
+watch_start() {
+	watching && return 0
+	(
+		trap '' HUP
+		exec sh "$0" watch
+	) </dev/null >/dev/null 2>&1 &
+	echo $! > "$WATCHER"
+}
+
+watch_stop() {
+	if watching; then
+		kill "$pid" 2>/dev/null
+		i=0
+		while kill -0 "$pid" 2>/dev/null && [ $i -lt 10 ]; do
+			i=$((i + 1))
+			sleep 1
+		done
+	fi
+	rm -f "$WATCHER"
+}
+
+watch() {
+	trap '' HUP
+	trap 'ap_stop; rm -f "$WATCHER"; exit 0' TERM INT
+	echo $$ > "$WATCHER"
+
+	state=sta
+	had_creds=0
+	has_creds && had_creds=1
+	down_s=0
+	ap_s=0
+	setup_s=0
+	ap_is_open=0
+	deferred=0
+
+	while :; do
+		mode=$(ap_mode)
+		if [ ! -e "/sys/class/net/$STA_IFACE" ] || [ "$mode" = off ]; then
+			ap_running && ap_stop
+			[ "$mode" = off ] && { rm -f "$WATCHER"; exit 0; }
+			sleep "$POLL"
+			continue
+		fi
+
+		if [ -e "$NETAPPLY_PENDING" ]; then
+			sleep "$POLL"
+			continue
+		fi
+
+		set_ap_iface
+
+		# Unconfigured `wlanap`: temporary setup AP only for unclaimed cameras.
+		if [ -z "$mode" ]; then
+			if has_creds; then
+				if ap_running; then
+					if [ "$AP_IFACE" != "$STA_IFACE" ]; then
+						[ "$had_creds" = 0 ] && { had_creds=1; sta_connected || ifup "$STA_IFACE" >/dev/null 2>&1 || true; }
+						if sta_connected && ! ap_has_clients; then
+							say "STA connected; retiring setup AP"
+							ap_stop
+							rm -f "$WATCHER"
+							exit 0
+						fi
+						if ap_has_clients; then
+							setup_s=0
+						else
+							setup_s=$((setup_s + POLL))
+							if [ "$setup_s" -ge "$SETUP_TIMEOUT" ]; then
+								say "setup AP window expired (${setup_s}s); stopping"
+								ap_stop
+								rm -f "$WATCHER"
+								exit 0
+							fi
+						fi
+					elif ! ap_has_clients; then
+						say "Wi-Fi configured; retiring setup AP and starting STA"
+						ap_stop
+						ifup "$STA_IFACE" >/dev/null 2>&1 || true
+						rm -f "$WATCHER"
+						exit 0
+					fi
+					sleep "$POLL"
+					continue
+				fi
+				rm -f "$WATCHER"
+				exit 0
+			fi
+
+			if eth0_carrier; then
+				if ap_running && ! ap_has_clients; then
+					say "eth0 link up and no AP clients; stopping setup AP"
+					ap_stop
+					ap_is_open=0
+				fi
+				if claimed && ! ap_running; then
+					rm -f "$WATCHER"
+					exit 0
+				fi
+			elif ap_running; then
+				if ap_has_clients; then
+					setup_s=0
+				else
+					setup_s=$((setup_s + POLL))
+					if [ "$setup_s" -ge "$SETUP_TIMEOUT" ]; then
+						say "setup AP window expired (${setup_s}s); stopping"
+						ap_stop
+						rm -f "$WATCHER"
+						exit 0
+					fi
+				fi
+			else
+				if claimed; then
+					rm -f "$WATCHER"
+					exit 0
+				fi
+				if ap_start setup; then
+					setup_s=0
+					ap_is_open=$open_ap
+				else
+					say "$AP_IFACE does not support AP mode; stopping"
+					rm -f "$WATCHER"
+					exit 0
+				fi
+			fi
+			sleep "$POLL"
+			continue
+		fi
+
+		# Opt-in managed mode (`wlanap=auto` or `wlanap=always`): always WPA2-PSK.
+		if [ "$ap_is_open" = 1 ] && ap_running && ! ap_has_clients; then
+			say "switching setup AP to secured WPA2-PSK mode"
+			ap_stop
+			ap_is_open=0
+		fi
+
+		if ! has_creds; then
+			had_creds=0
+			if eth0_carrier && [ "$mode" != always ]; then
+				if ap_running && ! ap_has_clients; then
+					say "eth0 link up and no AP clients; stopping AP"
+					ap_stop
+					state=sta
+				fi
+			elif ! ap_running; then
+				if ap_start secured; then
+					state=ap
+					ap_s=0
+					ap_is_open=0
+					deferred=0
+				else
+					say "$AP_IFACE does not support AP mode; stopping"
+					rm -f "$WATCHER"
+					exit 0
+				fi
+			fi
+			sleep "$POLL"
+			continue
+		fi
+
+		if [ "$AP_IFACE" != "$STA_IFACE" ]; then
+			# Concurrent mode: wlan0 handles STA independently; wlan1 serves AP.
+			if [ "$had_creds" = 0 ]; then
+				had_creds=1
+				sta_connected || ifup "$STA_IFACE" >/dev/null 2>&1 || true
+			fi
+			if [ "$mode" = always ]; then
+				if ! ap_running; then
+					if ap_start secured; then
+						ap_is_open=0
+					else
+						say "$AP_IFACE does not support AP mode; stopping"
+						rm -f "$WATCHER"
+						exit 0
+					fi
+				fi
+			elif sta_connected; then
+				down_s=0
+				if ap_running; then
+					if ! ap_has_clients; then
+						say "STA connected and no AP clients; stopping AP on $AP_IFACE"
+						ap_stop
+						ap_is_open=0
+						deferred=0
+					elif [ "$deferred" = 0 ]; then
+						say "STA connected; keeping AP until clients disconnect"
+						deferred=1
+					fi
+				fi
+			elif eth0_carrier; then
+				down_s=0
+				if ap_running && ! ap_has_clients; then
+					say "eth0 link up and no AP clients; stopping AP on $AP_IFACE"
+					ap_stop
+					ap_is_open=0
+					deferred=0
+				fi
+			else
+				deferred=0
+				if ! ap_running; then
+					down_s=$((down_s + POLL))
+					if [ "$down_s" -ge "$STA_WAIT" ]; then
+						say "STA unavailable for ${down_s}s; starting fallback AP on $AP_IFACE"
+						if ap_start secured; then
+							down_s=0
+							ap_is_open=0
+						else
+							say "$AP_IFACE does not support AP mode; stopping"
+							rm -f "$WATCHER"
+							exit 0
+						fi
+					fi
+				fi
+			fi
+			sleep "$POLL"
+			continue
+		fi
+
+		# Single-interface mode: switch wlan0 between STA and fallback AP.
+		if [ "$had_creds" = 0 ]; then
+			had_creds=1
+			[ "$state" = ap ] && ap_s=$AP_RETRY
+		fi
+
+		case "$state" in
+		sta|probing)
+			if sta_connected; then
+				if [ "$state" = probing ]; then
+					say "reconnected to saved Wi-Fi"
+				fi
+				state=sta
+				down_s=0
+			elif eth0_carrier; then
+				down_s=0
+			else
+				down_s=$((down_s + POLL))
+				limit=$STA_WAIT
+				[ "$state" = probing ] && limit=$STA_PROBE
+				if [ "$down_s" -ge "$limit" ]; then
+					say "STA unavailable for ${down_s}s; starting fallback AP"
+					if ap_start secured; then
+						state=ap
+						ap_s=0
+						down_s=0
+						ap_is_open=0
+						deferred=0
+					else
+						say "$AP_IFACE does not support AP mode; restoring STA and stopping"
+						ifup "$STA_IFACE" >/dev/null 2>&1 || true
+						rm -f "$WATCHER"
+						exit 0
+					fi
+				fi
+			fi
+			;;
+		ap)
+			if ! ap_running; then
+				state=sta
+				down_s=0
+				sleep "$POLL"
+				continue
+			fi
+			if eth0_carrier && ! ap_has_clients; then
+				say "eth0 link up; leaving fallback AP for STA"
+				ap_stop
+				ifup "$STA_IFACE" >/dev/null 2>&1 || true
+				state=sta
+				down_s=0
+				sleep "$POLL"
+				continue
+			fi
+			ap_s=$((ap_s + POLL))
+			if [ "$ap_s" -ge "$AP_RETRY" ]; then
+				if ap_has_clients; then
+					if [ "$deferred" = 0 ]; then
+						say "AP client attached; deferring STA retry"
+						deferred=1
+					fi
+				else
+					say "retrying saved Wi-Fi"
+					ap_stop
+					ifup "$STA_IFACE" >/dev/null 2>&1 || true
+					state=probing
+					down_s=0
+					ap_s=0
+					deferred=0
+				fi
+			fi
+			;;
+		esac
+		sleep "$POLL"
+	done
+}
+
+start() {
+	[ -e "/sys/class/net/$STA_IFACE" ] || return 0
+	mode=$(ap_mode)
+	[ "$mode" = off ] && return 0
+	# Never start SoftAP uninvited on already-claimed or already-configured cameras.
+	if [ -z "$mode" ] && { claimed || has_creds; }; then
+		return 0
+	fi
+	watch_start
+}
+
+stop() {
+	watch_stop
+	ap_stop
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart|reload)
+		stop
+		start
+		;;
+	ensure-pass)
+		ensure_ap_pass
+		printf '\n'
+		;;
+	watch)
+		watch
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|reload|ensure-pass}"
+		exit 1
+		;;
+esac

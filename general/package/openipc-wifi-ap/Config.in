@@ -1,0 +1,20 @@
+config BR2_PACKAGE_OPENIPC_WIFI_AP
+	bool "OpenIPC automatic Wi-Fi SoftAP onboarding and fallback"
+	depends on BR2_PACKAGE_WPA_SUPPLICANT
+	select BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT
+	select BR2_PACKAGE_WPA_SUPPLICANT_CLI
+	select BR2_PACKAGE_WPA_SUPPLICANT_PASSPHRASE
+	help
+	  Provides automatic Wi-Fi SoftAP onboarding and opt-in STA-loss
+	  fallback (OpenIPC_<last4mac>, 192.168.42.1/24 + BusyBox udhcpd)
+	  using wpa_supplicant's built-in AP mode (mode=2).
+
+	  On already-claimed or configured cameras where `wlanap` is unset,
+	  SoftAP stays off and never broadcasts uninvited. On brand-new
+	  unclaimed Wi-Fi-only cameras (empty root password, no Wi-Fi
+	  credentials, no eth0 link), a temporary setup AP runs for 15 minutes.
+
+	  Setting `fw_setenv wlanap auto` (fallback on STA loss) or
+	  `fw_setenv wlanap always` (concurrent AP on wlan1 alongside STA)
+	  enables WPA2-PSK SoftAP using a random 12-character unambiguous
+	  passphrase stored in `wlanappass` (or /etc/wlanap.pass).
