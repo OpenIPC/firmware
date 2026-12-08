@@ -24,9 +24,12 @@ BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMI
 # OpenIPC U-Boot (openipc-rockchip) loads zImage + rv1109-38x38-v10-spi-nand.dtb as
 # /boot/fitImage inside the UBIFS rootfs (board/rv1126/nand-fit.its). One
 # devicetree for the Longse RV1109 38x38 SPI NAND boards: the sensor is
-# detected at boot (imx415, imx335, imx307, imx378, gc2053, gc2093, imx347,
-# os04a10, ov4689, gc4c33), all over MIPI CSI-2, and the Ethernet PHY is found
-# by scanning MDIO. No BR2_OPENIPC_SNS_MODEL, so every IQ file is installed.
+# detected at boot, all over MIPI CSI-2, and the Ethernet PHY is found by
+# scanning MDIO. Detected: imx415, imx335, imx307, imx378, gc2053, gc2093,
+# imx347, os04a10, ov4689, gc4c33. Of those, rockchip-osdrv-rv1126 has IQ
+# files, and so a picture, for imx415, imx335, imx307, imx378 and gc4c33
+# only; the others bind but rkaiq has no tuning for them. No
+# BR2_OPENIPC_SNS_MODEL, so all five IQ files are installed.
 BR2_LINUX_KERNEL_ZIMAGE=y
 BR2_LINUX_KERNEL_XZ=y
 BR2_LINUX_KERNEL_DTS_SUPPORT=y
