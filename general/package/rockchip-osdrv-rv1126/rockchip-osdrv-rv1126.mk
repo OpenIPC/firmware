@@ -24,6 +24,8 @@ ROCKCHIP_OSDRV_RV1126_LICENSE = PROPRIETARY, LGPL-2.1+, MIT
 # devicetree rv1126_lite used to build) and imx415_YT10092_IR0147-28IRC-8M-F20
 # (rv1126_lite's 38x38 SPI NAND board, e.g. the Ebaina EB-RV1126-BC-191) from
 # Rockchip's camera_engine_rkaiq v1.0x67.3 iqfiles/.
+# Each is also installed as <sensor>_OPENIPC_DEFAULT.xml, the name a
+# devicetree that detects its sensor at boot gives rkaiq.
 # rockit dlopen()s librga.so and libv4l2.so by those unversioned names, so
 # both links are installed: without librga.so the encoder crashes at start,
 # without libv4l2.so the capture fails.
@@ -37,6 +39,23 @@ ROCKCHIP_OSDRV_RV1126_IQ = $(ROCKCHIP_OSDRV_RV1126_PKGDIR)/files/sensors/$(if $(
 define ROCKCHIP_OSDRV_RV1126_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(ROCKCHIP_OSDRV_RV1126_IQ)
+	# One IQ file per sensor under OpenIPC's module and lens names: a
+	# devicetree whose camera node fits whichever sensor is found
+	# (rv1109-38-v10-spi-nand) names them OPENIPC/DEFAULT, and rkaiq looks
+	# for <sensor>_OPENIPC_DEFAULT.xml
+	# for the files this build installs, not whatever an earlier build
+	# left in the target; one per sensor, or the build stops: a second
+	# module for the same sensor needs a decision about which is the default
+	rm -f $(TARGET_DIR)/etc/sensors/*_OPENIPC_DEFAULT.xml
+	for f in $(ROCKCHIP_OSDRV_RV1126_IQ); do \
+		b=$$(basename $$f); \
+		l=$(TARGET_DIR)/etc/sensors/$${b%%_*}_OPENIPC_DEFAULT.xml; \
+		if [ -e $$l ]; then \
+			echo "rockchip-osdrv-rv1126: $$b and $$(readlink $$l) are both $${b%%_*}'s IQ" >&2; \
+			exit 1; \
+		fi; \
+		ln -s $$b $$l; \
+	done
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(ROCKCHIP_OSDRV_RV1126_PKGDIR)/files/lib/*
