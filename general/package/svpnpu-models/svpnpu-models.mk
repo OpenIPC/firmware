@@ -10,7 +10,10 @@
 SVPNPU_MODELS_VERSION = cv610-v1
 SVPNPU_MODELS_SITE = https://github.com/OpenIPC/svpnpu-models/releases/download/$(SVPNPU_MODELS_VERSION)
 SVPNPU_MODELS_SOURCE = yolov8n.om
-SVPNPU_MODELS_LPR = lpr_spotter.om lpr_stn.om lpr_rec.om lpr_dec.bin
+# The two .json are the plate models' manifests, what majestic's dataset
+# samples of them are described by; without them it keeps none.
+SVPNPU_MODELS_LPR = lpr_spotter.om lpr_stn.om lpr_rec.om lpr_dec.bin \
+	lpr_spotter.json lpr_recognizer.json
 SVPNPU_MODELS_EXTRA_DOWNLOADS = yolov8n.json $(SVPNPU_MODELS_LPR)
 SVPNPU_MODELS_LICENSE = AGPL-3.0
 

@@ -11,7 +11,7 @@
 ifeq ($(OPENIPC_SOC_FAMILY),infinity6e)
 SGSNPU_MODELS_VERSION = i6e-v1
 else
-SGSNPU_MODELS_VERSION = v2
+SGSNPU_MODELS_VERSION = v3
 endif
 SGSNPU_MODELS_SITE = https://github.com/OpenIPC/sgsnpu-models/releases/download/$(SGSNPU_MODELS_VERSION)
 SGSNPU_MODELS_SOURCE = yolov8n.img
@@ -19,7 +19,11 @@ SGSNPU_MODELS_SOURCE = yolov8n.img
 # for it, measured by the same release; majestic reads it beside the model.
 # The lpr_* files are majestic's licence-plate reading (lpr.enabled): three
 # IPU networks and the decoder it runs on the CPU.
-SGSNPU_MODELS_LPR = lpr_spotter.img lpr_stn.img lpr_rec.img lpr_dec.bin
+# The two .json are the plate models' manifests, what majestic's dataset
+# samples of them are described by; without them it keeps none. infinity6c
+# has them from v3.
+SGSNPU_MODELS_LPR = lpr_spotter.img lpr_stn.img lpr_rec.img lpr_dec.bin \
+	lpr_spotter.json lpr_recognizer.json
 SGSNPU_MODELS_EXTRA_DOWNLOADS = yolov8n.json $(SGSNPU_MODELS_LPR)
 SGSNPU_MODELS_LICENSE = AGPL-3.0
 
