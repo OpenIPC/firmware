@@ -5,7 +5,7 @@
 ################################################################################
 
 XIONGMAI_OPENSDK_DVR_SITE = $(call github,openipc,openxiongmai,$(XIONGMAI_OPENSDK_DVR_VERSION))
-XIONGMAI_OPENSDK_DVR_VERSION = f809a4028168b51f865cb652237cf2b7d93437bb
+XIONGMAI_OPENSDK_DVR_VERSION = 628aa8b7e8b14e7683cbd7f7c96b07637504c40a
 
 XIONGMAI_OPENSDK_DVR_LICENSE = GPL-2.0 (open_mmz, open_sys, open_log, open_ddr, open_i2c, open_dma, open_vb, open_vi, open_vpss_isp, open_vpss, open_vo, open_rgn, open_venc, open_hevc, open_jpeg, open_vdec, open_i2s, open_acodec, open_rtc, open_xm_ir, open_at24c, open_vga_i2c, open_xm_usb0, open_var kernel modules), GPL-2.0+ (open_h265d, open_h265e kernel modules), GPL-2.0+ or BSD-3-Clause (open_dwc2 kernel module)
 XIONGMAI_OPENSDK_DVR_LICENSE_FILES = LICENSE
@@ -50,7 +50,7 @@ else ifeq ($(OPENIPC_SOC_MODEL),xm8536e)
 # binaries (mmz, sys, log, ddr, i2c, dma, vb, vpss, vdec, h265d, rtc, ir,
 # at24c, usb), its own display, VPSS noise reduction, H.265 encoder, JPEG
 # and audio (both: the internal codec's open_i2s and the ES8311 boards'
-# open_i2s_ext, from a copy of the driver), and no capture side
+# open_i2s_ext), and no capture side
 XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS = drivers/xm_mmz drivers/xm_v200_sys \
 	drivers/xm_v200_log drivers/xm_v200_ddr drivers/xm_v200_i2c \
 	drivers/xm_v200_dma drivers/xm_dvr_vb drivers/xm8536e_vo \
@@ -63,13 +63,6 @@ XIONGMAI_OPENSDK_DVR_MODULE_MAKE_OPTS = MMZ_ALLOCATOR=list \
 	USB0_CHIP=xm8521dv200 VDEC_CHIP=xm8521dv200 DVR_VB=xm8521dv200 \
 	IR_CHIP=xm8521dv200 JPEG_CHIP=xm8536e I2S_CHIP=xm8536e \
 	VPSS_ISP_CHIP=xm8536e HEVC_LAYOUT=xm8536e
-define XIONGMAI_OPENSDK_DVR_I2S_EXT_COPY
-	rm -rf $(@D)/drivers/xm_dvr_i2s_ext
-	cp -r $(@D)/drivers/xm_dvr_i2s $(@D)/drivers/xm_dvr_i2s_ext
-	sed -i '1a override I2S_CHIP := xm8536e_ext' \
-		$(@D)/drivers/xm_dvr_i2s_ext/Makefile
-endef
-XIONGMAI_OPENSDK_DVR_PRE_BUILD_HOOKS += XIONGMAI_OPENSDK_DVR_I2S_EXT_COPY
 else
 # the XM530V200's HEVC encoder, JPEG and DMA in its layouts
 XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS += drivers/xm_hevc \
