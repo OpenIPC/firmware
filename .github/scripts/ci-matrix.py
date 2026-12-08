@@ -120,7 +120,7 @@ ALL_BOARDS = [
     # probe. On a Yoton WS03 (#2962) the I2C, ION, RTC, eFuse, PCM, SD, UIO and
     # USB host modules have run; ak_isp and the encoder modules have not (see
     # anyka-osdrv-ak3918av130.mk).
-    "ak3910_lite", "ak3918_lite", "ak3918ev200_lite", "ak3918ev300_lite",
+    "ak3910_lite", "ak3918_lite", "ak3918ev200_lite", "ak3918ev200_ultimate", "ak3918ev300_lite",
     "ak3916ev300_lite", "ak3918ev330_lite", "ak3918ev331_lite",
     "ak3918av130_lite",
     # Anyka [AK3918AV100]
@@ -1105,7 +1105,7 @@ def self_test():
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
          25, "reached via Config.in select"),
         # Shared packages narrow too, just barely.
-        (["general/package/majestic/majestic.mk"], 120, "majestic is nearly everywhere"),
+        (["general/package/majestic/majestic.mk"], 121, "majestic is nearly everywhere"),
         # Board configs and kernel configs.
         (["br-ext-chip-goke/configs/gk7205v200_lite_defconfig"], 1, "one defconfig"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/hi3516ev300.generic.config"],
@@ -1212,7 +1212,7 @@ def self_test():
         (["LICENSES/vendor.txt"], full, "LICENSES/ is not the licence file"),
         (["READMEgenerator.c"], full, "README prefix is not a readme"),
         (["general/package/majestic/README.md"],
-         120, "markdown inside a package is that package"),
+         121, "markdown inside a package is that package"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/NOTES.md"],
          8, "markdown inside a board dir is that family"),
         (["general/scripts/pr_compliance_checklist.yaml"],
