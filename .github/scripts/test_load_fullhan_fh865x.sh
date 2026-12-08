@@ -31,7 +31,8 @@ modprobe() { echo "modprobe $*" >>"$CALLS"; }
 logger() { echo "logger $*" >>"$CALLS"; }
 set_gpio() { :; }
 cd() { :; }
-reboot() { echo "reboot" >>"$CALLS"; }
+reboot() { echo "reboot" >>"$CALLS"; [ -z "${REBOOT_FAILS:-}" ]; }
+bootcount-clear() { echo "bootcount-clear" >>"$CALLS"; }
 fw_printenv() {
 	[ "$1" = -n ] && [ -f "$ENVF" ] || return 1
 	sed -n "s/^$2=//p" "$ENVF" | grep . || return 1
@@ -101,6 +102,16 @@ run "mem=32M $boot" "$(chip FH8652 512)" "mem=32M $boot"
 rebooted "64 MB: mem= lowered and the camera rebooted, before any module"
 bootargs "mem=31M $boot" "... to mem=31M, the rest of the bootargs as they were"
 logged "mem=32M -> mem=31M" "... and says so"
+
+if [ "$(grep -v '^logger' "$work/calls" | tr '\n' ' ')" = "bootcount-clear reboot " ]; then
+	ok "... the boot counter cleared first: a planned reboot is not a failed boot"
+else
+	bad "... the boot counter not cleared before the reboot: $(tr '\n' ';' <"$work/calls")"
+fi
+
+REBOOT_FAILS=1 run "mem=32M $boot" "$(chip FH8652 512)" "mem=32M $boot"
+pool "0xA2000000,31M" "64 MB, the reboot fails: the modules load, with a pool that fits mem=32M"
+logged "the reboot failed" "... and says so"
 
 run "mem=31M $boot" "$(chip FH8652 512)" "mem=31M $boot"
 pool "0xA1F00000,32M" "64 MB after that reboot: 32M, a megabyte short of the ARC"

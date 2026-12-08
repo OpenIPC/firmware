@@ -94,8 +94,14 @@ make_room()
 	fw_setenv "$var" "$new" 2>/dev/null || return 0
 	[ "$(fw_printenv -n "$var" 2>/dev/null)" = "$new" ] || return 0
 	logger -s -t load_fullhan "mem=${os_mb}M -> mem=${want}M in U-Boot's $var, for a 32M media pool below the ARC; rebooting"
-	reboot
-	exit 0
+	# A reboot planned here is not a failed boot: give back the attempt it
+	# costs U-Boot's boot counter, which S99bootok has not cleared yet, or
+	# an upgrade that arrives on the last attempt lands in failsafe. It
+	# happens once: the next boot has the lowered mem= and does not get here.
+	command -v bootcount-clear >/dev/null 2>&1 && bootcount-clear
+	reboot && exit 0
+	# Still up: the pool below fits the mem= this kernel has
+	logger -s -t load_fullhan "the reboot failed: mem=${os_mb}M until the next boot"
 }
 
 # mmz:name,0,start,size,type
