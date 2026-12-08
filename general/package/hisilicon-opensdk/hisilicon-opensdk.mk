@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 2bc0f04134e703c17327e143ec791496c5670adf
+HISILICON_OPENSDK_VERSION = 3a6a4591fb2b422ef5954748303e379f0ee7b9ba
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
@@ -907,9 +907,11 @@ ifeq ($(OPENIPC_SOC_MODEL),hi3531a)
 # The Hi3531A (HI3521A_DIE=hi3531a): what its load_hisilicon loads.
 HISILICON_OPENSDK_HI3521A_KO = mmz hiuser hi_media nvp6124 tp2823
 else
+# gpioi2c: the decoder's bus where the board puts it on two GPIOs the I2C0
+# controller cannot drive (load_hisilicon's ad_attach).
 HISILICON_OPENSDK_HI3521A_KO = mmz hiuser hi_media base sys vdec vfmw jpegd \
 	tde region vgs viu vpss vou hifb hdmi rc venc chnl h264e jpege vda ive \
-	nvp6124 tp2823 aio ai ao aenc adec
+	nvp6124 tp2823 gpioi2c aio ai ao aenc adec
 endif
 define HISILICON_OPENSDK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(HISILICON_OPENSDK_KMOD_DST)

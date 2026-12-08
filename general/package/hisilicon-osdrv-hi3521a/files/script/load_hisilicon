@@ -188,6 +188,204 @@ vigil_image() {
 	[ -x /usr/bin/vigild ]
 }
 
+# A plain decimal number: no sign, no leading zero (shell arithmetic would
+# read 09 as octal and stop the script).
+is_num() {
+	case $1 in
+	''|*[!0-9]*|0[0-9]*) return 1 ;;
+	esac
+}
+
+# GPIO12_6 and GPIO12_7 are the I2C0 pads (muxctrl 0x120F00E0/E4); any
+# other pair leaves them alone.
+i2c0_pads() {
+	[ "$1" = 12 ] && [ $(( (1 << $2) | (1 << $3) )) = 192 ]
+}
+
+# Where the decoder answers. The I2C0 controller's driver (i2c-hisilicon)
+# takes plain I2C transfers only, no SMBus (i2cget is refused), and the
+# 8-bit address (it shifts it right): one byte read from Nextchip's 0x60-0x66
+# or Techwell's 0x50-0x56. Techpoint's 0x88-0x8e are past what i2ctransfer
+# takes (0x7f), so a Techpoint chip is not seen here: its board gets each
+# reset line pulsed once and put back, and vigil probes it as before.
+i2c0_answers() {
+	for a in 0x60 0x62 0x64 0x66 0x50 0x52 0x54 0x56; do
+		i2ctransfer -f -y 0 r1@$a >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+
+# Some boards wire the decoder to the I2C0 pads with its clock and data the
+# other way round, so the controller cannot reach it and only a driver that
+# bit-banges the two pins as GPIOs can. Xiongmai's AHB7004T-MH-V2 does:
+# its gpioi2c.ko (V4.03.R11 firmware) clocks on GPIO12_6 (the pad the SoC
+# calls I2C_SDA, muxctrl 0x120F00E0) and carries data on GPIO12_7
+# (I2C_SCL, 0x120F00E4), both driven push-pull; its NVP6114A answers at
+# 0x60 there (qemu-bench, its Sofia on that bus: "SampleChipType_V1 ...
+# 6114A"). gpio_answers BANK SCL SDA sends a START and the write address of
+# each Nextchip address, as that driver does, and reads the ACK; the pads
+# and the bank's direction and levels are put back afterwards.
+gpio_answers() {
+	gb=$((0x12150000 + $1 * 0x10000))
+	c=$((1 << $2))
+	d=$((1 << $3))
+	dirr=$((gb + 0x400))
+	o_dir=$(devmem $dirr 32)
+	o_lvl=$(devmem $((gb + 0x3fc)) 32)
+	o_e0=""
+	if i2c0_pads "$1" "$2" "$3"; then
+		o_e0=$(devmem 0x120F00E0 32)
+		o_e4=$(devmem 0x120F00E4 32)
+		devmem 0x120F00E0 32 0
+		devmem 0x120F00E4 32 0
+	fi
+	# SCL driven high, SDA released: a data line that stays low is held by
+	# something else, and would read as every address's ACK.
+	devmem $((gb + (c << 2))) 32 $c
+	devmem $dirr 32 $(( (o_dir | c) & ~d ))
+	ok=1
+	addrs="0x60 0x62 0x64 0x66"
+	[ $(( $(devmem $((gb + (d << 2))) 32) & d )) = 0 ] && addrs=""
+	devmem $dirr 32 $((o_dir | c | d))
+	for a in $addrs; do
+		devmem $((gb + (d << 2))) 32 $d	# idle: both high
+		devmem $((gb + (c << 2))) 32 $c
+		devmem $((gb + (d << 2))) 32 0	# START
+		devmem $((gb + (c << 2))) 32 0
+		i=7
+		while [ $i -ge 0 ]; do
+			devmem $((gb + (d << 2))) 32 $(( (a >> i) & 1 ? d : 0 ))
+			devmem $((gb + (c << 2))) 32 $c
+			devmem $((gb + (c << 2))) 32 0
+			i=$((i - 1))
+		done
+		devmem $dirr 32 $(( ($(devmem $dirr 32) & ~d) | c ))	# SDA to the chip
+		devmem $((gb + (c << 2))) 32 $c
+		ack=$(( $(devmem $((gb + (d << 2))) 32) & d ))
+		devmem $((gb + (c << 2))) 32 0
+		devmem $dirr 32 $(( $(devmem $dirr 32) | d ))
+		devmem $((gb + (d << 2))) 32 0	# STOP
+		devmem $((gb + (c << 2))) 32 $c
+		devmem $((gb + (d << 2))) 32 $d
+		[ "$ack" = 0 ] && { ok=0; break; }
+	done
+	devmem $((gb + ((c | d) << 2))) 32 $((o_lvl & (c | d)))
+	devmem $dirr 32 "$o_dir"
+	[ -n "$o_e0" ] && { devmem 0x120F00E0 32 "$o_e0"; devmem 0x120F00E4 32 "$o_e4"; }
+	return $ok
+}
+
+# The decoder's bus: ad_i2c=i2c0 or ad_i2c=gpio:BANK:SCL:SDA in the U-Boot
+# environment, or else the I2C0 controller, then the I2C0 pads crossed
+# (gpio:12:6:7). Prints the bus that answers, nothing when none does.
+ad_bus() {
+	buses=$(fw_printenv -n ad_i2c 2>/dev/null)
+	for bus in ${buses:-i2c0 gpio:12:6:7}; do
+		case $bus in
+		i2c0)
+			i2c0_answers && { echo i2c0; return; } ;;
+		gpio:*)
+			set -- $(echo "${bus#gpio:}" | tr ':' ' ')
+			if [ $# -eq 3 ] && is_num "$1" && is_num "$2" && is_num "$3" &&
+			    [ "$1" -le 13 ] && [ "$2" -le 7 ] && [ "$3" -le 7 ] && [ "$2" != "$3" ]; then
+				gpio_answers "$1" "$2" "$3" && { echo "$bus"; return; }
+			else
+				echo "load_hisilicon: ad_i2c '$bus' is not gpio:BANK:SCL:SDA" >&2
+			fi ;;
+		*)
+			echo "load_hisilicon: ad_i2c '$bus': i2c0 or gpio:BANK:SCL:SDA" >&2 ;;
+		esac
+	done
+}
+
+ad_answers() {
+	[ -n "$(ad_bus)" ]
+}
+
+# A decoder on GPIO lines gets the bit-banging driver (/dev/gpioi2c, which
+# vigil takes over /dev/i2c-0 when it is there), with the I2C0 pads given
+# to the GPIOs when those are its lines.
+ad_attach() {
+	[ "$AD_TYPE" = none ] && return
+	bus=$(ad_bus)
+	case $bus in
+	gpio:*)
+		set -- $(echo "${bus#gpio:}" | tr ':' ' ')
+		o_e0=""
+		if i2c0_pads "$1" "$2" "$3"; then
+			o_e0=$(devmem 0x120F00E0 32)
+			o_e4=$(devmem 0x120F00E4 32)
+			devmem 0x120F00E0 32 0
+			devmem 0x120F00E4 32 0
+		fi
+		if modprobe open_gpioi2c gpio_bank=$1 scl=$2 sda=$3; then
+			echo "load_hisilicon: decoder on GPIO${1}_$2 (SCL) / GPIO${1}_$3 (SDA)"
+		else
+			echo "load_hisilicon: open_gpioi2c failed to load"
+			failed="$failed open_gpioi2c"
+			[ -n "$o_e0" ] && { devmem 0x120F00E0 32 "$o_e0"; devmem 0x120F00E4 32 "$o_e4"; }
+		fi
+		;;
+	esac
+}
+
+# The decoder's reset line, on boards that hold it until a GPIO lets it go:
+# before that the chip answers nothing on I2C, and whoever drives it (vigil,
+# or the vendor driver below) finds no decoder. Xiongmai DVRs are such
+# boards; their fvideo.ko drives the line high at start (V4.03.R11
+# firmware): GPIO9_3 on the AHB7004T-MH-V2 (Hi3520DV300), its pad taken from
+# I2S2_MCLK (muxctrl 0x120F00AC: 00 GPIO9_3, 10 I2S2_MCLK), GPIO12_3 on the
+# AHB7008T-MH-V2. As on the Hi3520DV200's Xiongmai boards (GPIO1_2): only
+# when no decoder answers, each line in turn is pulsed low and held high
+# (RSTB low at least 10 ms, then 100 ms before I2C), and a line after which
+# none answers either is put back as it was, its function, direction and
+# level. ad_reset=<bank>_<bit> in the U-Boot environment names the board's
+# line instead, ad_reset=none tries none.
+release_line() {
+	bank=${1%_*}
+	bit=${1#*_}
+	if ! is_num "$bank" || ! is_num "$bit"; then
+		echo "load_hisilicon: ad_reset '$1' is not <bank>_<bit>"
+		return 1
+	fi
+	if [ "$bank" -gt 13 ] || [ "$bit" -gt 7 ]; then
+		echo "load_hisilicon: ad_reset '$1': no such GPIO"
+		return 1
+	fi
+	base=$((0x12150000 + bank * 0x10000))
+	mask=$((1 << bit))
+	data=$((base + (mask << 2)))	# the bit's own data address
+	mux=""
+	[ "$1" = 9_3 ] && mux=$(devmem 0x120F00AC 32)
+	dir=$(devmem $((base + 0x400)) 32)
+	lvl=$(devmem $data 32)
+
+	[ -n "$mux" ] && devmem 0x120F00AC 32 0
+	devmem $data 32 0
+	devmem $((base + 0x400)) 32 $((dir | mask))
+	usleep 20000
+	devmem $data 32 $mask
+	usleep 100000
+	if ad_answers; then
+		echo "load_hisilicon: decoder out of reset on GPIO${bank}_${bit}"
+		return 0
+	fi
+	devmem $data 32 "$lvl"
+	devmem $((base + 0x400)) 32 "$dir"
+	[ -n "$mux" ] && devmem 0x120F00AC 32 "$mux"
+	return 1
+}
+
+release_ad() {
+	[ "$AD_TYPE" = none ] && return
+	lines=$(fw_printenv -n ad_reset 2>/dev/null)
+	[ "$lines" = none ] && return
+	ad_answers && return
+	for line in ${lines:-9_3 12_3}; do
+		release_line "$line" && return
+	done
+}
+
 insert_ad() {
 	if vigil_image; then
 		echo "vigil drives the decoder: no vendor driver for ad_type '$AD_TYPE'"
@@ -212,6 +410,7 @@ insert_ad() {
 remove_ad() {
 	rmmod open_nvp6124 2>/dev/null
 	rmmod open_tp2823 2>/dev/null
+	rmmod open_gpioi2c 2>/dev/null
 }
 
 insert_ko() {
@@ -221,6 +420,9 @@ insert_ko() {
 	[ "$(fw_printenv -n pinmux 2>/dev/null)" = none ] || apply_pinmux
 	apply_crgctrl
 	apply_sysctl
+	# After the clocks: the decoder may run from VI_ADC_REFCLK (27 MHz).
+	release_ad
+	ad_attach
 
 	# One anonymous zone from the end of the kernel's memory to the end of
 	# DRAM; the boot logo U-Boot keeps in the top 8M is inside it, and is
