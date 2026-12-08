@@ -43,10 +43,18 @@ define ROCKCHIP_OSDRV_RV1126_INSTALL_TARGET_CMDS
 	# devicetree whose camera node fits whichever sensor is found
 	# (rv1109-38-v10-spi-nand) names them OPENIPC/DEFAULT, and rkaiq looks
 	# for <sensor>_OPENIPC_DEFAULT.xml
-	for f in $(TARGET_DIR)/etc/sensors/*_*.xml; do \
+	# for the files this build installs, not whatever an earlier build
+	# left in the target; one per sensor, or the build stops: a second
+	# module for the same sensor needs a decision about which is the default
+	rm -f $(TARGET_DIR)/etc/sensors/*_OPENIPC_DEFAULT.xml
+	for f in $(ROCKCHIP_OSDRV_RV1126_IQ); do \
 		b=$$(basename $$f); \
-		case $$b in *_OPENIPC_DEFAULT.xml) continue ;; esac; \
-		ln -sf $$b $(TARGET_DIR)/etc/sensors/$${b%%_*}_OPENIPC_DEFAULT.xml; \
+		l=$(TARGET_DIR)/etc/sensors/$${b%%_*}_OPENIPC_DEFAULT.xml; \
+		if [ -e $$l ]; then \
+			echo "rockchip-osdrv-rv1126: $$b and $$(readlink $$l) are both $${b%%_*}'s IQ" >&2; \
+			exit 1; \
+		fi; \
+		ln -s $$b $$l; \
 	done
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
