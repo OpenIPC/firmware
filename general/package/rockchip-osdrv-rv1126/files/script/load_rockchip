@@ -4,8 +4,7 @@
 # rockchip-rknpu has for majestic's object detection; S70vendor runs this
 # with -i at boot.
 
-GALCORE=/lib/modules/4.19.111/rknpu/galcore.ko
-
-if [ -f "$GALCORE" ] && [ ! -e /dev/galcore ]; then
-	insmod "$GALCORE" || echo "load_rockchip: galcore did not load; no object detection on the NPU"
+if grep -q '/galcore.ko:' "/lib/modules/$(uname -r)/modules.dep" 2>/dev/null &&
+	[ ! -e /dev/galcore ] && ! modprobe galcore; then
+	logger -s -t load_rockchip "galcore did not load: no object detection on the NPU"
 fi

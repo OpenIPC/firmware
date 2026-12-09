@@ -25,17 +25,27 @@ ROCKCHIP_RKNPU_EXTRA_DOWNLOADS = \
 	$(addprefix $(ROCKCHIP_RKNPU_DRIVERS)/linux-armhf-puma-mini/usr/lib/,$(ROCKCHIP_RKNPU_LIBS))
 ROCKCHIP_RKNPU_LICENSE = PROPRIETARY
 
-# The driver's own place, outside modules.dep: load_rockchip (in
-# rockchip-osdrv-rv1126) loads it by path when the image carries it.
-ROCKCHIP_RKNPU_KMOD_DIR = /lib/modules/4.19.111/rknpu
+# The release Rockchip built galcore_puma.ko for. It is installed under the
+# release the built kernel reports, in extra/, where the build's depmod
+# indexes it, and load_rockchip (rockchip-osdrv-rv1126) modprobes it at boot;
+# the build stops when the kernel is another release, which it would not load
+# into.
+ROCKCHIP_RKNPU_KVER = 4.19.111
+ROCKCHIP_RKNPU_DEPENDENCIES = linux
 
 define ROCKCHIP_RKNPU_EXTRACT_CMDS
 	cp $(addprefix $(ROCKCHIP_RKNPU_DL_DIR)/,$(ROCKCHIP_RKNPU_SOURCE) $(ROCKCHIP_RKNPU_LIBS)) $(@D)/
 endef
 
 define ROCKCHIP_RKNPU_INSTALL_TARGET_CMDS
-	$(INSTALL) -m 755 -d $(TARGET_DIR)$(ROCKCHIP_RKNPU_KMOD_DIR)
-	$(INSTALL) -m 644 $(@D)/galcore_puma.ko $(TARGET_DIR)$(ROCKCHIP_RKNPU_KMOD_DIR)/galcore.ko
+	kver=$(LINUX_VERSION_PROBED); \
+	if [ "$$kver" != "$(ROCKCHIP_RKNPU_KVER)" ]; then \
+		echo "rockchip-rknpu: kernel release is '$$kver'," \
+			"galcore was built for $(ROCKCHIP_RKNPU_KVER)" >&2; \
+		exit 1; \
+	fi; \
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/$$kver/extra && \
+	$(INSTALL) -m 644 $(@D)/galcore_puma.ko $(TARGET_DIR)/lib/modules/$$kver/extra/galcore.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(addprefix $(@D)/,$(ROCKCHIP_RKNPU_LIBS))
 	# The names librknn_runtime asks for; links in Rockchip's tree.
