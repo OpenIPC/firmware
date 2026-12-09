@@ -809,6 +809,27 @@ else
     bad "wrong SoC -> expected refusal with no write, rc=$RC log='$(cat "$SB/tmp/flash.log")'"
 fi
 
+# A SoC model with a hyphen of its own: nt98332-a64 (AArch64) beside the
+# AArch32 nt98332. A rootfs is read by its BUILD_PLATFORM and hostname
+# together, so a 64-bit one is "nt98332-a64" on either camera: each takes
+# its own and refuses the other's, nothing written.
+for case in "nt98332-a64 nt98332-a64 0" "nt98332 nt98332-a64 1" "nt98332-a64 nt98332 1"; do
+    set -- $case
+    reset_env
+    set_platform "$1_lite"
+    STUB_SOC=$1; STUB_VENDOR=novatek
+    STUB_IMG_SOC=$2; STUB_IMG_PLATFORM="$2_lite"
+    run -z --rootfs="$R"
+    if [ "$3" = 0 ] && [ "$RC" -eq 0 ] && flashed /dev/mtd3; then
+        ok "rootfs-only: an $1 camera takes the $2 rootfs"
+    elif [ "$3" = 1 ] && [ "$RC" -ne 0 ] && nothing_wrote &&
+        printf '%s' "$OUT" | grep -qF "Wrong SoC!"; then
+        ok "rootfs-only: an $1 camera refuses the $2 rootfs, nothing written"
+    else
+        bad "rootfs-only, $1 camera, $2 rootfs: rc=$RC log='$(cat "$SB/tmp/flash.log")'"
+    fi
+done
+
 # --- unmountable rootfs ----------------------------------------------------
 # Not a defect in the image: the RUNNING kernel lacks the decompressor the NEW
 # image uses. flashcp never needs the mount, so this must not reject the flash.
