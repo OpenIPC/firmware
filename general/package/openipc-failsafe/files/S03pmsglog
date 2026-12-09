@@ -25,6 +25,22 @@ esac
 
 [ -c /dev/pmsg0 ] || exit 0
 
+# Whether syslogd's buffer is there to follow. sysupgrade stops syslogd for the
+# whole upgrade, and a logread started every second against no buffer was a
+# fresh process each second on a camera sysupgrade was trying to keep from
+# running out of memory (#3116). The buffer is busybox's SysV segment, key
+# 0x414e4547: looked for with the shell's own read (sleep is a builtin too), so
+# waiting for it starts nothing, and logread -f goes back to following within
+# a second of syslogd's return. No /proc/sysvipc to look in is no opinion.
+syslog_buffer() {
+	local key rest
+	[ -r /proc/sysvipc/shm ] || return 0
+	while read -r key rest; do
+		[ "$key" = 1095648583 ] && return 0
+	done < /proc/sysvipc/shm
+	return 1
+}
+
 printf "Starting pmsg log: "
 (
 	i=0
@@ -36,7 +52,7 @@ printf "Starting pmsg log: "
 	logread -F
 	while :; do
 		sleep 1
-		logread -f
+		syslog_buffer && logread -f
 	done
 ) < /dev/null > /dev/pmsg0 2>/dev/null &
 echo "OK"
