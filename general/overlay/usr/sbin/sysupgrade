@@ -4101,7 +4101,9 @@ create_lock() {
 oom_shield() {
 	local v=0
 	[ "on" = "$1" ] && v=-1000
-	{ echo "$v" > /proc/$$/oom_score_adj; } 2>&3
+	{ echo "$v" > /proc/$$/oom_score_adj; } 2>&3 && return 0
+	[ "on" = "$1" ] && echo_c 33 "Could not take this run out of the OOM killer's reach; carrying on without it."
+	return 0
 }
 
 create_lock_held() {
@@ -5187,6 +5189,10 @@ done
 if [ "1" = "$_ramfs_phase" ]; then
 	[ "1" = "$_handoff" ] && follow_start
 	echo_c 34 "Flashing from RAM (pid $$)"
+	# Again: handed off, this is PID 1, started afresh by init at 0, and the
+	# writers below are its children -- a flashcp killed mid-write is worse
+	# than any sacrifice before it.
+	oom_shield on
 	# pivot_root detached the tmpfs from the old root's $RAM_ROOT and parked that
 	# root at /mnt, so what is left there is the bare mount point enter_ramfs
 	# created — an empty directory in the overlay's upper layer that nothing will

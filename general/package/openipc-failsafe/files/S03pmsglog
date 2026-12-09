@@ -34,20 +34,9 @@ printf "Starting pmsg log: "
 		sleep 1
 	done
 	logread -F
-	# While syslogd is down -- sysupgrade stops it for the whole upgrade --
-	# logread fails at once, and retrying every second was a fresh process
-	# each second on a camera that sysupgrade is trying to keep from running
-	# out of memory (#3116). Wait longer after each failure, up to half a
-	# minute, and go back to following as soon as the buffer is back.
-	n=1
 	while :; do
-		sleep $n
-		if logread >/dev/null 2>&1; then
-			n=1
-			logread -f
-		elif [ "$n" -lt 32 ]; then
-			n=$((n * 2))
-		fi
+		sleep 1
+		logread -f
 	done
 ) < /dev/null > /dev/pmsg0 2>/dev/null &
 echo "OK"
