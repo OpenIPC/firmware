@@ -67,6 +67,8 @@ define NOVATEK_OSDRV_NT9856X_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kflow_audiocapture/unit $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kflow_audiocapture/unit/kflow_audiocap.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kflow_audioout/unit
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kflow_audioout/unit $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kflow_audioout/unit/kflow_audioout.ko
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/aud_emu
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/aud_emu $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/aud_emu/nvt_aud_emu.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_aac
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_aac $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kdrv_audioio/audlib_aac/nvt_audlib_aac.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_audioio/audlib_g711
