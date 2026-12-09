@@ -1,0 +1,11 @@
+#!/bin/sh
+# The RV1126's media drivers (rkisp, rkispp, mpp_service) are in the kernel.
+# What is not is the NPU's, galcore, which an image that carries
+# rockchip-rknpu has for majestic's object detection; S70vendor runs this
+# with -i at boot.
+
+GALCORE=/lib/modules/4.19.111/rknpu/galcore.ko
+
+if [ -f "$GALCORE" ] && [ ! -e /dev/galcore ]; then
+	insmod "$GALCORE" || echo "load_rockchip: galcore did not load; no object detection on the NPU"
+fi

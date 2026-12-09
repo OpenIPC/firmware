@@ -1,0 +1,12 @@
+config BR2_PACKAGE_RKNPU_MODELS
+	bool "rknpu-models"
+	default n
+	help
+	  YOLOv8n object detector compiled for the NPU of Rockchip's RV1126
+	  and RV1109 (rknn-toolkit 1.7.7, precompiled on an RV1126; one
+	  model serves both chips), for majestic's object detection; the NPU
+	  itself is rockchip-rknpu. Eight classes: person, bicycle, car,
+	  motorcycle, bus, truck, cat and dog (majestic reports them as
+	  human, vehicle and animal). 2.7 MB. AGPL-3.0.
+
+	  https://github.com/OpenIPC/rknpu-models

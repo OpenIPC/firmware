@@ -1,0 +1,11 @@
+config BR2_PACKAGE_ROCKCHIP_RKNPU
+	bool "rockchip-rknpu"
+	depends on BR2_PACKAGE_ROCKCHIP_OSDRV_RV1126
+	help
+	  rockchip-rknpu - the RV1126 / RV1109 NPU for majestic's object
+	  detection: Rockchip's galcore.ko driver and its "mini" runtime
+	  (librknn_runtime and the OpenVX libraries under it, 5.5 MB), which
+	  runs precompiled models only, from airockchip/rknpu 1.7.7.
+	  load_rockchip loads the driver at boot. The models are rknpu-models.
+
+	  https://github.com/airockchip/rknpu

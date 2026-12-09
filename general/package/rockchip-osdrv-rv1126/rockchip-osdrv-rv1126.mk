@@ -61,6 +61,11 @@ define ROCKCHIP_OSDRV_RV1126_INSTALL_TARGET_CMDS
 		ln -s $$b $$l; \
 	done
 
+	# S70vendor's load_rockchip: the NPU's driver when rockchip-rknpu is in
+	# the image, nothing otherwise.
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
+	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(ROCKCHIP_OSDRV_RV1126_PKGDIR)/files/script/load_rockchip
+
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(ROCKCHIP_OSDRV_RV1126_PKGDIR)/files/lib/*
 	ln -sf librga.so.2 $(TARGET_DIR)/usr/lib/librga.so
