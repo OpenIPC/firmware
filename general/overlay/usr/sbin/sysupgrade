@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.93
+scr_version=1.0.94
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -146,6 +146,26 @@ echo_c() {
 	# 31 red, 32 green, 33 yellow, 34 blue, 35 magenta, 36 cyan, 37 white, 38 grey
 	[ -z "$HASERLVER" ] && t="\e[1;$1m$2\e[0m" || t="$2"
 	echo -e "$t"
+	trail "$2"
+}
+
+# The run's own record, where the next boot can read it. free_resources stops
+# syslogd, and with it the only copy S03pmsglog makes into the pstore pmsg
+# ring, so a run that wedged the camera or reset it -- the OOM kill of #3116,
+# a flash that hung -- left the failed boot's log ending where the upgrade
+# began. From then on every echo_c line, die()'s reason among them, is also
+# written there; on the next boot it is /sys/fs/pstore/pmsg-ramoops-0, which
+# failsafe-rescue and S98crashlog keep. Only where the kernel has the ring,
+# never instead of the output, and the uptime is read with the shell's own
+# read: no process per line, on a camera this run is keeping out of the OOM
+# killer.
+trail() {
+	[ "1" = "$pmsg_trail" ] || return 0
+	local up rest m=${1#\\n}
+	[ -n "$m" ] || return 0
+	read -r up rest < /proc/uptime 2>&3
+	{ echo -e "sysupgrade[${up:-?}]: $m" >> /dev/pmsg0; } 2>&3
+	return 0
 }
 
 die() {
@@ -2327,11 +2347,13 @@ check_flash_ram() {
 	usable_ram || return 0
 	avail=$ram_kb
 	echo "RAM left to flash from: $avail KB${ram_cma_kb:+ (free CMA not counted: $ram_cma_kb KB)}"
+	trail "RAM left to flash from: $avail KB"
 	[ "$avail" -ge "$FLASH_RAM_FLOOR_KB" ] && return 0
 	if stop_majestic_for_memory "$((FLASH_RAM_FLOOR_KB - avail))"; then
 		usable_ram || return 0
 		avail=$ram_kb
 		echo "RAM left to flash from: $avail KB with majestic stopped"
+		trail "RAM left to flash from: $avail KB with majestic stopped"
 		[ "$avail" -ge "$FLASH_RAM_FLOOR_KB" ] && return 0
 	fi
 	flash_ram_refusal="Not enough memory left to flash safely: $avail KB once the flash phase
@@ -3010,6 +3032,8 @@ free_resources() {
 	}
 	/etc/init.d/S01syslogd stop
 	services_stopped=1
+	[ -c /dev/pmsg0 ] && [ -w /dev/pmsg0 ] && pmsg_trail=1 &&
+		trail "sysupgrade $scr_version on $(get_build_id): syslogd stopped for the upgrade; this run's log continues here"
 	sleep 1
 
 	sync
@@ -3050,6 +3074,9 @@ free_resources() {
 # Started low-number-first, the reverse of the order they were stopped in.
 restore_resources() {
 	oom_shield off
+	# syslogd comes back below, and S03pmsglog copies it again from there.
+	trail "restarting the services stopped for the upgrade"
+	pmsg_trail=
 	release_vm_for_flash
 	# Best effort: a /tmp still holding more than the old cap keeps the new one.
 	[ -n "$tmp_cap_kb" ] && mount -o remount,size=${tmp_cap_kb}k /tmp 2>&3
@@ -3770,7 +3797,7 @@ enter_ramfs() {
 	# false-success this script was fixed to stop doing.
 	export model kernel_file rootfs_file kernel_device fw_dev flash_type vendor
 	export update_kernel update_rootfs clear_overlay image_combined exit_update
-	export skip_soc skip_ver skip_reboot skip_md5 web_update vigil_update silent_update
+	export skip_soc skip_ver skip_reboot skip_md5 web_update vigil_update silent_update pmsg_trail
 	export live_flash_dirty root_on_flash flash_touched services_stopped
 	# remote_update: verify_rootfs branches on it for an unmountable rootfs.
 	# lock_owned: die() needs it to know the lock is ours to remove.
