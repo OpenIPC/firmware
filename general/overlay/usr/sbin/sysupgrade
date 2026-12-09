@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.94
+scr_version=1.0.95
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2166,10 +2166,21 @@ stop_majestic_for_memory() {
 # it would from /tmp. It sits under /tmp, so the pivot to the RAM root carries
 # it along.
 #
-# The start of the zone is left alone (MMZ_STAGE_SKIP_KB), and nothing is mapped
-# unless every block the modules hold ends below it: the zone's own allocator
-# does not know about the mapping.
+# The start of the HiSilicon zone is left alone (MMZ_STAGE_SKIP_KB), and
+# nothing is mapped unless every block the modules hold ends below it: the
+# zone's own allocator does not know about the mapping.
+#
+# Novatek's HDAL carve-out works the same way through /proc/hdal/comm/info,
+# except HDAL publishes its own occupancy map (Pool-NN lines plus a trailing
+# [free] span). Because the kernel names the free tail directly, Novatek needs
+# no skipped head: the [free] span is rounded inward to 4 KiB page boundaries
+# and refused if any allocated Pool- entry overlaps it. [free] is already
+# present while majestic runs and grows once S95majestic stop frees the private
+# pools, so every Novatek upgrade with phram stops majestic before unpacking,
+# matching HiSilicon.
 MMZ_STAGE_SKIP_KB=${MMZ_STAGE_SKIP_KB:-4096}
+HISI_MMZ_ALLOC=${HISI_MMZ_ALLOC:-/sys/module/hisi_mem/parameters/allocator}
+HDAL_COMM_INFO=${HDAL_COMM_INFO:-/proc/hdal/comm/info}
 
 # A contiguous span of the media reserve free to borrow while the pipeline is
 # stopped, echoed as "start_bytes len_bytes", or nothing. HiSilicon's hisi_mem
@@ -2177,7 +2188,7 @@ MMZ_STAGE_SKIP_KB=${MMZ_STAGE_SKIP_KB:-4096}
 # window); Novatek's hdal gives the span it marks [free].
 mmz_free_region() {
 	local base size_mb start top lo hi end line al=$((0x1000)) bad p plo phi
-	if [ "ot" = "$(cat /sys/module/hisi_mem/parameters/allocator 2>&3)" ]; then
+	if [ "ot" = "$(cat "$HISI_MMZ_ALLOC" 2>&3)" ]; then
 		base=$(cut -d, -f3 /sys/module/hisi_mem/parameters/mmz 2>&3)
 		size_mb=$(cut -d, -f4 /sys/module/hisi_mem/parameters/mmz 2>&3 | tr -d M)
 		[ -n "$base" ] && [ -n "$size_mb" ] || return 1
@@ -2192,8 +2203,8 @@ mmz_free_region() {
 		echo "$start $((size_mb * 1024 * 1024 - MMZ_STAGE_SKIP_KB * 1024))"
 		return 0
 	fi
-	if [ -r /proc/hdal/comm/info ]; then
-		line=$(grep '\[free\]' /proc/hdal/comm/info 2>&3 | head -1)
+	if [ -r "$HDAL_COMM_INFO" ]; then
+		line=$(grep '\[free\]' "$HDAL_COMM_INFO" 2>&3 | head -1)
 		[ -n "$line" ] || return 1
 		lo=$(echo "$line" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
 		hi=$(echo "$line" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
@@ -2214,7 +2225,7 @@ mmz_free_region() {
 			[ -n "$plo" ] && [ -n "$phi" ] || continue
 			[ "$((0x$plo))" -lt "$end" ] && [ "$((0x$phi))" -gt "$start" ] && bad=1
 		done <<EOF
-$(grep 'Pool-[0-9]' /proc/hdal/comm/info 2>&3 | grep -v '\[free\]')
+$(grep 'Pool-[0-9]' "$HDAL_COMM_INFO" 2>&3 | grep -v '\[free\]')
 EOF
 		[ "$bad" = 1 ] && return 1
 		echo "$start $((end - start))"
@@ -2223,14 +2234,15 @@ EOF
 	return 1
 }
 
-# Whether stage_in_mmz could run at all here: a phram module and a vendor zone.
+# Whether stage_in_mmz could run at all here: a vendor zone and a phram module.
 mmz_stage_possible() {
+	if [ "ot" != "$(cat "$HISI_MMZ_ALLOC" 2>&3)" ] &&
+		! { [ -r "$HDAL_COMM_INFO" ] && grep -q '\[free\]' "$HDAL_COMM_INFO" 2>&3; }; then
+		return 1
+	fi
 	# A phram someone already loaded is theirs, mapping who knows what.
 	grep -q '^phram ' /proc/modules 2>&3 && return 1
-	find "/lib/modules/$(uname -r)" -name phram.ko 2>&3 | grep -q . || return 1
-	[ "ot" = "$(cat /sys/module/hisi_mem/parameters/allocator 2>&3)" ] && return 0
-	[ -r /proc/hdal/comm/info ] && grep -q '\[free\]' /proc/hdal/comm/info 2>&3 && return 0
-	return 1
+	find "/lib/modules/$(uname -r)" -name phram.ko 2>&3 | grep -q .
 }
 
 stage_in_mmz() {
