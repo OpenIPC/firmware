@@ -1,0 +1,93 @@
+# NA51103 (NT98332) in AArch64: Xiongmai's NBD80N36RA-KL-V3 NVR (1 GiB, MAC0 + an RGMII PHY).
+# Its loader warm-resets the two Cortex-A53s into AArch64 and its BL31 enters
+# U-Boot at EL2, and its stock kernel, modules and App are all 64-bit, so
+# this image is too: the NS02501 SDK's 5.10.168 for arm64 (OpenIPC/linux
+# novatek-na51103), an aarch64 user space, and opennovatek built for
+# AArch64. The AArch32 NA51103 boards (nt98331_lite, nt98332_lite) cannot
+# boot it: their loaders start an ARMv7 U-Boot and have no BL31.
+# The model name is OpenIPC U-Boot's for this board (u-boot-nt98332-a64-nor.bin,
+# soc=nt98332-a64), whose recovery fetches uImage, rootfs.squashfs and
+# firmware.bin by it.
+
+# Architecture
+BR2_aarch64=y
+BR2_cortex_a53=y
+
+# Toolchain
+# AX620E's (aarch64 musl, built for the Cortex-A53, 5.15 headers): no
+# NA51103 aarch64 toolchain is published, and the 5.10-header aarch64 one
+# (hi3519dv500) is built for the Cortex-A55, whose libstdc++ uses ARMv8.1
+# atomics that an A53 does not have.
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
+BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
+BR2_TOOLCHAIN_EXTERNAL_URL="https://github.com/openipc/firmware/releases/download/toolchain/toolchain.axera-ax620e$(OPENIPC_TOOLCHAIN_SUFFIX).tgz"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="aarch64-openipc-linux-musl"
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_5_15=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_MUSL=y
+BR2_GCC_VERSION_13_X=y
+BR2_TOOLCHAIN_EXTERNAL_CXX=y
+
+# Kernel
+# No device tree in the image: U-Boot hands the kernel the loader's
+# (arch/arm64/boot/dts/novatek/nt98332-xm-nbd80n36ra-kl-v3.dts in the kernel
+# tree is the same). The uImage is the LZMA'd Image alone. At 0x200000:
+# bootm runs a legacy arm64 Image where its header puts it, and the kernel
+# needs a 2 MiB-aligned base (at the stock uImage's 0x80000 it hangs before
+# its first message; the stock U-Boot's booti moves it).
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github.com/openipc/linux/archive/$(OPENIPC_KERNEL).tar.gz"
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/nt98332-a64.generic.config"
+BR2_LINUX_KERNEL_IMAGE=y
+BR2_LINUX_KERNEL_UIMAGE_LOADADDR="0x200000"
+BR2_OPENIPC_ARM64_UIMAGE_COMP="lzma"
+# BR2_OPENIPC_ARM64_UIMAGE_DTB is not set
+
+# Filesystem
+BR2_PACKAGE_BUSYBOX_CONFIG="$(BR2_EXTERNAL)/package/busybox/busybox.config"
+BR2_PACKAGE_E2FSPROGS=y
+# BR2_PACKAGE_E2FSPROGS_FSCK is not set
+BR2_PACKAGE_EXFATPROGS=y
+BR2_PACKAGE_LINUX_FIRMWARE=y
+BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7601U=y
+BR2_PACKAGE_LINUX_FIRMWARE_RALINK_RT2XX=y
+BR2_PACKAGE_UBOOT_TOOLS=y
+BR2_PACKAGE_ZLIB=y
+# BR2_PACKAGE_IFUPDOWN_SCRIPTS is not set
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
+
+# OpenIPC
+BR2_OPENIPC_SOC_VENDOR="novatek"
+BR2_OPENIPC_SOC_MODEL="nt98332-a64"
+BR2_OPENIPC_SOC_FAMILY="na51103"
+BR2_OPENIPC_VARIANT="lite"
+BR2_OPENIPC_FLASH_SIZE="16"
+
+# Packages
+BR2_PACKAGE_DROPBEAR_OPENIPC=y
+BR2_PACKAGE_IPCTOOL=y
+BR2_PACKAGE_IW=y
+BR2_PACKAGE_LIBCURL_OPENIPC=y
+BR2_PACKAGE_LIBCURL_OPENIPC_CURL=y
+# BR2_PACKAGE_LIBCURL_OPENIPC_PROXY_SUPPORT is not set
+# BR2_PACKAGE_LIBCURL_OPENIPC_COOKIES_SUPPORT is not set
+# BR2_PACKAGE_LIBCURL_OPENIPC_EXTRA_PROTOCOLS_FEATURES is not set
+BR2_PACKAGE_LIBEVENT_OPENIPC=y
+BR2_PACKAGE_MBEDTLS_OPENIPC=y
+BR2_PACKAGE_VTUND_OPENIPC=y
+BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC=y
+# BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC_CLI is not set
+BR2_PACKAGE_USB_MODESWITCH_DATA=y
+BR2_PACKAGE_YAML_CLI=y
+
+# Media: OpenIPC/opennovatek's open modules for AArch64, load_novatek, and libhdal
+BR2_PACKAGE_OPENNOVATEK=y
+
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"
+# OpenIPC's U-Boot for this board (nt98332-a64) reads the kernel for the size
+# its layout scan finds, past 2 MiB too; no other bootloader boots this image.
+BR2_OPENIPC_NOR_KERNEL_READ_SIZE=0x300000
