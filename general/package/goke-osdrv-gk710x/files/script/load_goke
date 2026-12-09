@@ -2,8 +2,12 @@
 
 
 
+# LOAD_GOKE_MODULES, LOAD_GOKE_SENSORS and LOAD_GOKE_TMP are test seams
+# (.github/scripts/test_load_goke_gk710x.sh); a camera never sets them.
 kernel_ver=$(uname -r)
-cd /lib/modules/$kernel_ver/goke
+cd "${LOAD_GOKE_MODULES:-/lib/modules/$kernel_ver/goke}" || exit 1
+sensors=${LOAD_GOKE_SENSORS:-/etc/sensors}
+tmp=${LOAD_GOKE_TMP:-/tmp}
 
 if [ "$1" = "-i" ]; then
     sensor=$(fw_printenv -n sensor 2>/dev/null)
@@ -11,11 +15,9 @@ if [ "$1" = "-i" ]; then
     # actually installed: load_goke exits on a missing <name>_hw.bin,
     # which would leave sensors like sc1135 (shipped without a _hw
     # table) unbound. When the check fails, -i is left as-is and the
-    # named path reports the missing file. Boards without the env
-    # variable are out of scope here: sensor detection belongs to the
-    # image (ipctool); the vendor sensordetect blob is not shipped
-    # (see #3130).
-    if [ -n "$sensor" ] && [ -e "/etc/sensors/${sensor}_hw.bin" ]; then
+    # sensor is detected with ipctool after sensor.ko is in (below); the
+    # vendor sensordetect blob is not shipped (see #3130).
+    if [ -n "$sensor" ] && [ -e "$sensors/${sensor}_hw.bin" ]; then
         set -- "$sensor"
     fi
 fi
@@ -55,30 +57,39 @@ if [ $USE_OLD_SENSOR_DRIVER = "YES" ]; then
 else
     insmod sensor.ko
     # Use sensor.ko
-    rm /tmp/sensor_hw.bin -f
-    rm /tmp/sensor_ex.ko -f
+    rm -f "$tmp/sensor_hw.bin" "$tmp/sensor_ex.ko"
+    if [ "$1" = "-i" ]; then
+        # No sensor in the U-Boot env, or one whose tables are not installed:
+        # ask ipctool, which probes the sensor bus, and bind what it finds.
+        # Never a family default -- a wrong table drives the wrong part.
+        detected=$(ipcinfo --short-sensor 2>/dev/null)
+        if [ -n "$detected" ] && [ -e "$sensors/${detected}_hw.bin" ]; then
+            set -- "$detected"
+        else
+            echo "load_goke: no sensor bound (detected: ${detected:-none})." \
+                "Set it with: fw_setenv sensor <name>, one of:" \
+                $(cd "$sensors" && ls *_hw.bin 2>/dev/null | sed 's/_hw\.bin$//') >&2
+            exit 1
+        fi
+    fi
     if [ $# -ne 1 ] ;then
         sensordetect
     else
-        if [ -e /etc/sensors/$1"_hw.bin" ];then
-            if [ -e /tmp/sensor_hw.bin ]; then
-                rm /tmp/sensor_hw.bin -f
-            fi
-            ln -s /etc/sensors/$1"_hw.bin" /tmp/sensor_hw.bin
+        if [ -e "$sensors/${1}_hw.bin" ];then
+            ln -s "$sensors/${1}_hw.bin" "$tmp/sensor_hw.bin"
         else
-            echo "\"/etc/sensors/${1}_hw.bin\" is no exist."
+            echo "\"$sensors/${1}_hw.bin\" is no exist."
             exit 0
         fi
-        if [ -e $1"_ex.ko" ];then
-            if [ -e /tmp/sensor_ex.ko ]; then
-                rm /tmp/sensor_ex.ko -f
-            fi
-            ln -s $1"_ex.ko" /tmp/sensor_ex.ko
+        # An absolute target: a bare name would resolve inside $tmp, where
+        # the module is not, and the insmod below would never run.
+        if [ -e "${1}_ex.ko" ];then
+            ln -s "$PWD/${1}_ex.ko" "$tmp/sensor_ex.ko"
         else
             echo "\"${1}_ex.ko\" is no exist."
         fi
     fi
-    if [ -e /tmp/sensor_ex.ko ];then
-        insmod /tmp/sensor_ex.ko 
+    if [ -e "$tmp/sensor_ex.ko" ];then
+        insmod "$tmp/sensor_ex.ko"
     fi
 fi

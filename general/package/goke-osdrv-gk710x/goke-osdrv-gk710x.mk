@@ -21,7 +21,8 @@ endif
 # libadi loads one DSP firmware, /lib/firmware/gk_fw.bin, and refuses one
 # made for another die. The modules need the kernel to export
 # gk_set_sensor_gpio and get_logo_{virt,pitch,size}. jxf37.bin and
-# jxf37_hw.bin in files/sensor/config are already v2.1.0 files.
+# jxf37_hw.bin in files/sensor/config are already v2.1.0 files. The source
+# and the sha256 of every file are in files/sdk-v2.1.0/README.md.
 GOKE_OSDRV_GK710X_SDK21 = $(GOKE_OSDRV_GK710X_PKGDIR)/files/sdk-v2.1.0
 
 define GOKE_OSDRV_GK710X_INSTALL_TARGET_CMDS
