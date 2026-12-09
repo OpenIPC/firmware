@@ -46,7 +46,7 @@ endef
 # Where load_novatek looks. --strip-unneeded: with --strip-debug the
 # NA51103 set alone is about 4 MiB. The load script is the board's
 # (files/<model>), or the family's (files/<family>) where its boards load
-# the same.
+# the same, and the build fails if a module it loads was not built.
 OPENNOVATEK_KMOD_DST = $(TARGET_DIR)/lib/modules/$(LINUX_VERSION_PROBED)/novatek
 OPENNOVATEK_LOAD_SCRIPT = $(firstword $(wildcard \
 	$(OPENNOVATEK_PKGDIR)/files/$(OPENIPC_SOC_MODEL)/load_novatek \
@@ -61,6 +61,12 @@ define OPENNOVATEK_INSTALL_TARGET_CMDS
 	done
 	test -n "$(OPENNOVATEK_LOAD_SCRIPT)"
 	$(INSTALL) -m 755 -D $(OPENNOVATEK_LOAD_SCRIPT) $(TARGET_DIR)/usr/bin/load_novatek
+	for m in $$(sed -n '/^MODULES="/,/^"/p' $(OPENNOVATEK_LOAD_SCRIPT) | \
+			sed '1d;$$d' | awk 'NF { sub(/^[?]/, "", $$1); print $$1 }'); do \
+		test -f $(OPENNOVATEK_KMOD_DST)/open_$$m.ko || { \
+			echo "opennovatek: load_novatek loads open_$$m.ko, which was not built" >&2; \
+			exit 1; }; \
+	done
 	$(INSTALL) -m 755 -D $(OPENNOVATEK_LIBHDAL_DIR)/build/libhdal.so \
 		$(TARGET_DIR)/usr/lib/libhdal.so.0
 	ln -sf libhdal.so.0 $(TARGET_DIR)/usr/lib/libhdal.so
