@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.92
+scr_version=1.0.93
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -3013,6 +3013,7 @@ free_resources() {
 #
 # Started low-number-first, the reverse of the order they were stopped in.
 restore_resources() {
+	oom_shield off
 	release_vm_for_flash
 	# Best effort: a /tmp still holding more than the old cap keeps the new one.
 	[ -n "$tmp_cap_kb" ] && mount -o remount,size=${tmp_cap_kb}k /tmp 2>&3
@@ -4071,6 +4072,36 @@ create_lock() {
 	[ "$rc" -eq 0 ] || exit 1
 	# Ownership, so die() can tell "my lock" from "somebody else's".
 	lock_owned=1
+	oom_shield on
+}
+
+# Keep this run out of the OOM killer's reach from the lock on, and let it
+# back in before it starts anything again.
+#
+# Whatever this run leaves in RAM -- the unpacked image in /tmp, /ram, the
+# lock, the U-Boot environment rewritten for the split layout -- only die()
+# takes back, and a SIGKILL never gets there. The OOM killer sends one: on a
+# 32 MB gk7205v200 upgraded through the WebUI it chose majestic, and then,
+# since 4.9 kills a parent's busiest child in its place ("Kill process
+# (majestic) ... or sacrifice child"), killed sysupgrade, majestic's child
+# there. Nothing was written, but 7.3 MB of image stayed pinned in /tmp,
+# majestic restarted its video on top of it, and the camera thrashed until
+# it was power-cycled (#3116, reproduced on a qemu-bench twin of that build).
+# Only -1000 helps: any other value still scores a child at least 1, and
+# the sacrifice takes the highest. The killer then takes majestic itself,
+# whose locked memory is what was short. This run goes on -- with --web its
+# output is a file majestic tails, so the page loses the rest of the log,
+# not the upgrade: on the same twin, an OOM right after the unpack and one
+# while /ram was staged both took majestic, and both runs flashed and
+# rebooted into the new build.
+#
+# Lifted before restore_resources: a service started from here, majestic
+# among them, would inherit -1000 and be the one process the killer could
+# never take.
+oom_shield() {
+	local v=0
+	[ "on" = "$1" ] && v=-1000
+	{ echo "$v" > /proc/$$/oom_score_adj; } 2>&3
 }
 
 create_lock_held() {
