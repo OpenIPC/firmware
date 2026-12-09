@@ -6,7 +6,8 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  word and enables pstore/ramoops (currently Goke gk7205v200 and
 	  gk7205v300, and Anyka ak3918ev200), or whose U-Boot names the
 	  word on the kernel command line as bootcount=0x<addr> (SigmaStar
-	  infinity6 and later, and infinity2m; no pstore there yet).
+	  infinity6 and later, and infinity2m; Fullhan, whose FH8626V100
+	  reserves it in its DTS instead; no pstore there yet).
 
 	  Ships five pieces, none of which touch flash:
 
