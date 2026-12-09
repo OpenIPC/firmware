@@ -257,6 +257,8 @@ NO_BUILD_SCRIPTS = {
     "test_strip_shell_comments.sh", "test_sysupgrade.sh", "test_crashlog.sh", "test_failsafe_log.sh", "test_majestic_supervise.sh",
     "test_bootcount_clear.sh",
     "test_vigil_supervise.sh",
+    # status-led against a fake LED tree, off-device in shell-tests.yml.
+    "test_status_led.sh",
     "test_init_overlay.sh",
     # build-one.yml's request parser and its test: dispatch and shell-tests
     # only, never part of a board build.

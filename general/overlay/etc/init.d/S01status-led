@@ -1,0 +1,15 @@
+#!/bin/sh
+#
+# The first state on the status LEDs: booting. The network scripts take it
+# from there (connecting, online, offline), QR onboarding shows
+# provisioning, the reset button its cues. Boards without
+# /etc/default/status-led are untouched.
+
+STATUS_LED=${STATUS_LED:-/usr/sbin/status-led}
+
+case "$1" in
+	start)
+		[ -x "$STATUS_LED" ] && "$STATUS_LED" booting
+		;;
+esac
+exit 0
