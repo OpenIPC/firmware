@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.92
+scr_version=1.0.94
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -146,6 +146,34 @@ echo_c() {
 	# 31 red, 32 green, 33 yellow, 34 blue, 35 magenta, 36 cyan, 37 white, 38 grey
 	[ -z "$HASERLVER" ] && t="\e[1;$1m$2\e[0m" || t="$2"
 	echo -e "$t"
+	trail "$2"
+}
+
+# The run's own record, where the next boot can read it. free_resources stops
+# syslogd, and with it the only copy S03pmsglog makes into the pstore pmsg
+# ring, so a run that wedged the camera or reset it -- the OOM kill of #3116,
+# a flash that hung -- left the failed boot's log ending where the upgrade
+# began. From then on every echo_c line, die()'s reason among them, is also
+# written there; on the next boot it is /sys/fs/pstore/pmsg-ramoops-0, which
+# failsafe-rescue and S98crashlog keep. Only where the kernel has the ring,
+# never instead of the output, and the uptime is read with the shell's own
+# read: no process per line, on a camera this run is keeping out of the OOM
+# killer.
+trail() {
+	[ "1" = "$pmsg_trail" ] || return 0
+	# Only into the ring itself: after a pivot that could not put /dev back,
+	# an append here would create a plain file in the overlay instead.
+	[ -c /dev/pmsg0 ] || return 0
+	local up rest m=${1#\\n}
+	[ -n "$m" ] || return 0
+	# A crash bundle can leave the camera: a URL keeps its host and path,
+	# not the user, password or signed query a private mirror may carry.
+	case "$m" in *://*)
+		m=$(echo "$m" | sed -E 's#(://)[^/@[:space:]]*@#\1#g; s#\?[^[:space:]]*##g') ;;
+	esac
+	read -r up rest < /proc/uptime 2>&3
+	{ echo -e "sysupgrade[${up:-?}]: $m" >> /dev/pmsg0; } 2>&3
+	return 0
 }
 
 die() {
@@ -878,7 +906,7 @@ verify_rootfs() {
 	if [ "1" != "$rootfs_unmountable" ] && mkdir -p "$y" && loop=$(losetup -f) &&
 		err=$(losetup "$loop" "$x" 2>&1) && err=$(mount_rootfs "$loop" "$y"); then
 		rootfs_version=$(get_system_version "$y")
-		check_soc "$(head -1 $y/etc/hostname | cut -d- -f2)"
+		check_soc "$(rootfs_soc "$y")"
 		if ! verdict=$(check_platform "$y"); then
 			umount "$y"
 			losetup -d "$loop" 2>/dev/null
@@ -998,9 +1026,44 @@ nor_split_blocks() {
 
 # The SoC a uImage was built for: the last word of its name field,
 # "Linux-<version>-<soc>", or "Linux-3.4.43-Goke-gk7102" as the gk710x kernel
-# names itself -- whose third word, "Goke", no camera is.
+# names itself -- whose third word, "Goke", no camera is. A SoC model with a
+# hyphen of its own (nt98332-a64) is more than the last word: a name that
+# ends in "-<model>", this camera's or its platform's, is that model.
 nor_split_soc() {
-	od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ' | sed 's/.*-//'
+	local n m
+	n=$(od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ')
+	for m in "$model" "$platform_soc"; do
+		case "$m" in *-*) ;; *) continue ;; esac
+		case "$n" in *-"$m") echo "$m"; return 0 ;; esac
+	done
+	echo "$n" | sed 's/.*-//'
+}
+
+# The SoC a rootfs under $1 was built for. Its /etc/hostname, "openipc-<soc>",
+# and its own BUILD_PLATFORM (<soc>_<variant>[_<device>]) say:
+# - the two agree: that SoC, whole -- a hyphenated one (nt98332-a64) too;
+# - they disagree, and either names a hyphenated model: BUILD_PLATFORM's, so
+#   that a 64-bit image is never read as its 32-bit sibling, nor the reverse;
+# - no BUILD_PLATFORM: a hyphenated model whole when the hostname is exactly
+#   that of this camera's model or its platform's;
+# - otherwise, as always: the hostname's second word.
+rootfs_soc() {
+	local h m p
+	h=$(head -1 "$1/etc/hostname" 2>&3)
+	p=$(get_system_platform "$1")
+	p=${p%%_*}
+	if [ -n "$p" ]; then
+		[ "$h" = "openipc-$p" ] && echo "$p" && return 0
+		case "$p ${h#openipc-}" in
+		*-*) echo "$p"; return 0 ;;
+		esac
+	else
+		for m in "$model" "$platform_soc"; do
+			case "$m" in *-*) ;; *) continue ;; esac
+			[ "$h" = "openipc-$m" ] && echo "$m" && return 0
+		done
+	fi
+	echo "$h" | cut -d- -f2
 }
 
 # "mtdN offset size name" for every partition, in device order. Kernels from
@@ -2292,11 +2355,13 @@ check_flash_ram() {
 	usable_ram || return 0
 	avail=$ram_kb
 	echo "RAM left to flash from: $avail KB${ram_cma_kb:+ (free CMA not counted: $ram_cma_kb KB)}"
+	trail "RAM left to flash from: $avail KB"
 	[ "$avail" -ge "$FLASH_RAM_FLOOR_KB" ] && return 0
 	if stop_majestic_for_memory "$((FLASH_RAM_FLOOR_KB - avail))"; then
 		usable_ram || return 0
 		avail=$ram_kb
 		echo "RAM left to flash from: $avail KB with majestic stopped"
+		trail "RAM left to flash from: $avail KB with majestic stopped"
 		[ "$avail" -ge "$FLASH_RAM_FLOOR_KB" ] && return 0
 	fi
 	flash_ram_refusal="Not enough memory left to flash safely: $avail KB once the flash phase
@@ -2680,10 +2745,11 @@ pick_image_soc() {
 	echo_c 33 "Forced: images named for $other, this camera is $model"
 }
 
-# The SoC suffixes of the images this run unpacked, one per line.
+# The SoC suffixes of the images this run unpacked, one per line. A model
+# may carry a hyphen of its own (nt98332-a64).
 image_socs_unpacked() {
 	awk '{ n = $0; while (sub(/^[.]\//, "", n)) ;
-		if (match(n, /^(uImage|fitImage|firmware[.]bin|rootfs[.]squashfs|rootfs[.]ubifs)[.][a-z0-9]+$/)) {
+		if (match(n, /^(uImage|fitImage|firmware[.]bin|rootfs[.]squashfs|rootfs[.]ubifs)[.][a-z0-9]+(-[a-z0-9]+)*$/)) {
 			sub(/^.*[.]/, "", n); print n } }' "$unpacked_list" 2>&3 | sort -u
 }
 
@@ -2974,6 +3040,8 @@ free_resources() {
 	}
 	/etc/init.d/S01syslogd stop
 	services_stopped=1
+	[ -c /dev/pmsg0 ] && [ -w /dev/pmsg0 ] && pmsg_trail=1 &&
+		trail "sysupgrade $scr_version on $(get_build_id): syslogd stopped for the upgrade; this run's log continues here"
 	sleep 1
 
 	sync
@@ -2982,6 +3050,8 @@ free_resources() {
 	uptime
 	echo_c 34 "\nMemory:"
 	free -h
+	[ "1" = "$pmsg_trail" ] &&
+		trail "$(awk '/^(MemTotal|MemAvailable|Shmem):/ { printf "%s %s kB  ", $1, $2 }' /proc/meminfo 2>&3)"
 	echo_c 34 "\nProcesses:"
 	ps | grep -v '\['
 	# Said out loud either way: a camera that comes back from a flash with a
@@ -2991,13 +3061,16 @@ free_resources() {
 	# early majestic stop above keeps the keeper armed.
 	wdog_owner_pid=$(watchdog_owner) && wdog_userspace_owned=1
 	echo_c 34 "\nWatchdog:"
+	local w=none
 	if [ "1" = "$wdog_userspace_owned" ] && [ -n "$wdog_owner_pid" ]; then
-		echo "$WDOG: pid $wdog_owner_pid feeds it; taken over if that dies"
+		w="$WDOG: pid $wdog_owner_pid feeds it; taken over if that dies"
 	elif [ "1" = "$wdog_userspace_owned" ]; then
-		echo "$WDOG: majestic fed it and was stopped for memory; taken over at the flash"
-	else
-		[ -c "$WDOG" ] && echo "$WDOG: nobody feeds it; left alone" || echo "none"
+		w="$WDOG: majestic fed it and was stopped for memory; taken over at the flash"
+	elif [ -c "$WDOG" ]; then
+		w="$WDOG: nobody feeds it; left alone"
 	fi
+	echo "$w"
+	trail "$w"
 }
 
 # Undo free_resources for a run that ends without rebooting.
@@ -3013,6 +3086,10 @@ free_resources() {
 #
 # Started low-number-first, the reverse of the order they were stopped in.
 restore_resources() {
+	oom_shield off
+	# syslogd comes back below, and S03pmsglog copies it again from there.
+	trail "restarting the services stopped for the upgrade"
+	pmsg_trail=
 	release_vm_for_flash
 	# Best effort: a /tmp still holding more than the old cap keeps the new one.
 	[ -n "$tmp_cap_kb" ] && mount -o remount,size=${tmp_cap_kb}k /tmp 2>&3
@@ -3733,7 +3810,7 @@ enter_ramfs() {
 	# false-success this script was fixed to stop doing.
 	export model kernel_file rootfs_file kernel_device fw_dev flash_type vendor
 	export update_kernel update_rootfs clear_overlay image_combined exit_update
-	export skip_soc skip_ver skip_reboot skip_md5 web_update vigil_update silent_update
+	export skip_soc skip_ver skip_reboot skip_md5 web_update vigil_update silent_update pmsg_trail
 	export live_flash_dirty root_on_flash flash_touched services_stopped
 	# remote_update: verify_rootfs branches on it for an unmountable rootfs.
 	# lock_owned: die() needs it to know the lock is ours to remove.
@@ -4071,6 +4148,38 @@ create_lock() {
 	[ "$rc" -eq 0 ] || exit 1
 	# Ownership, so die() can tell "my lock" from "somebody else's".
 	lock_owned=1
+	oom_shield on
+}
+
+# Keep this run out of the OOM killer's reach from the lock on, and let it
+# back in before it starts anything again.
+#
+# Whatever this run leaves in RAM -- the unpacked image in /tmp, /ram, the
+# lock, the U-Boot environment rewritten for the split layout -- only die()
+# takes back, and a SIGKILL never gets there. The OOM killer sends one: on a
+# 32 MB gk7205v200 upgraded through the WebUI it chose majestic, and then,
+# since 4.9 kills a parent's busiest child in its place ("Kill process
+# (majestic) ... or sacrifice child"), killed sysupgrade, majestic's child
+# there. Nothing was written, but 7.3 MB of image stayed pinned in /tmp,
+# majestic restarted its video on top of it, and the camera thrashed until
+# it was power-cycled (#3116, reproduced on a qemu-bench twin of that build).
+# Only -1000 helps: any other value still scores a child at least 1, and
+# the sacrifice takes the highest. The killer then takes majestic itself,
+# whose locked memory is what was short. This run goes on -- with --web its
+# output is a file majestic tails, so the page loses the rest of the log,
+# not the upgrade: on the same twin, an OOM right after the unpack and one
+# while /ram was staged both took majestic, and both runs flashed and
+# rebooted into the new build.
+#
+# Lifted before restore_resources: a service started from here, majestic
+# among them, would inherit -1000 and be the one process the killer could
+# never take.
+oom_shield() {
+	local v=0
+	[ "on" = "$1" ] && v=-1000
+	{ echo "$v" > /proc/$$/oom_score_adj; } 2>&3 && return 0
+	[ "on" = "$1" ] && echo_c 33 "Could not take this run out of the OOM killer's reach; carrying on without it."
+	return 0
 }
 
 create_lock_held() {
@@ -4641,7 +4750,7 @@ read_candidate_build() {
 		# split path looked at it, so it is judged here like any rootfs's
 		# (#2689 review): a profile camera must not take another profile's
 		# firmware.bin.
-		[ "1" != "$image_combined" ] && soc=$(head -1 "$y/etc/hostname" 2>&3 | cut -d- -f2)
+		[ "1" != "$image_combined" ] && soc=$(rootfs_soc "$y")
 		verdict=$(check_platform "$y") || refusal=$verdict
 		if [ -z "$refusal" ]; then
 			verdict=$(check_wifi_driver "$y") || refusal=$verdict
@@ -5156,6 +5265,10 @@ done
 if [ "1" = "$_ramfs_phase" ]; then
 	[ "1" = "$_handoff" ] && follow_start
 	echo_c 34 "Flashing from RAM (pid $$)"
+	# Again: handed off, this is PID 1, started afresh by init at 0, and the
+	# writers below are its children -- a flashcp killed mid-write is worse
+	# than any sacrifice before it.
+	oom_shield on
 	# pivot_root detached the tmpfs from the old root's $RAM_ROOT and parked that
 	# root at /mnt, so what is left there is the bare mount point enter_ramfs
 	# created — an empty directory in the overlay's upper layer that nothing will

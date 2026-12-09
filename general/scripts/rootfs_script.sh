@@ -301,7 +301,7 @@ if [ -f "${STRIPPER}" ]; then
 fi
 
 # eMMC images carry a small ext4 rootfs inside a much larger partition: the
-# rv1109_emmc_lite target builds 32 MiB, while system_a is 736 MiB. Grow the
+# rv1109_emmc_lite target builds 48 MiB, while system_a is 736 MiB. Grow the
 # filesystem to the partition on the first boot (resize2fs is online-safe and
 # a no-op once the filesystem already spans it), so the vendor media
 # libraries and a full majestic fit. Only images that ship resize2fs and an
