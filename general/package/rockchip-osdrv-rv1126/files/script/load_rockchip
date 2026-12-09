@@ -11,9 +11,10 @@ fi
 
 # The NPU boots at 396 MHz under devfreq's userspace governor, and nothing
 # raises it: Rockchip leaves the clock to the integrator. Its table goes to
-# 600 MHz on the RV1109 and 934 MHz on the RV1126; at 600 the RV1109 runs
-# majestic's detector in 36 ms against 44, its plate networks in 17 against
-# 20. The highest the board's table lists is asked for. Thermal cooling still
+# 600 MHz on the RV1109 and 934 MHz on the RV1126. The same models on the
+# RV1109, timed by the runtime alone: the detector 36 ms at 600 against 44
+# at 396, the plate networks 17 against 20. The highest the board's table
+# lists is asked for. Thermal cooling still
 # rules: it lowers max_freq, which the request is held under, and the clock
 # comes back up as the chip cools.
 npu=/sys/class/devfreq/ffbc0000.npu
