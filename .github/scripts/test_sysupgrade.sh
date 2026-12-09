@@ -4570,6 +4570,38 @@ else
     bad "a vendor word in the uImage name must not hide the SoC, rc=$RC out='$OUT'"
 fi
 
+# A SoC model with a hyphen of its own, nt98332-a64 (the AArch64 NA51103
+# board; the AArch32 ones are nt98332): its uImage, "Linux-<version>-nt98332-a64",
+# and its hostname, "openipc-nt98332-a64", name it whole. Taken on its own
+# camera; refused on the AArch32 nt98332 and the other way round, nothing
+# written.
+hyphen_env() {
+    split_env split
+    set_platform "$1_lite"; STUB_SOC=$1; STUB_IMG_SOC=$2; STUB_VENDOR=novatek
+    rm -f "$SB/tmp/firmware.bin.gk7205v200"
+    make_split_fw "$SB/tmp/firmware.bin.$1" "$2" 30 $((40 * 65536 - 4000))
+    make_archive "$SB/tmp/firmware.bin.$1"
+}
+hyphen_env nt98332-a64 nt98332-a64
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 4)" = 27051956 ] && rebooted; then
+    ok "split layout: a hyphenated SoC model (nt98332-a64) takes its own image"
+else
+    bad "a hyphenated SoC model must take its own image, rc=$RC out='$OUT'"
+fi
+for pair in "nt98332 nt98332-a64" "nt98332-a64 nt98332"; do
+    set -- $pair
+    hyphen_env "$1" "$2"
+    run -z --archive="$SB/tmp/fw.tgz"
+    if [ "$RC" -ne 0 ] && [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ] && nothing_wrote &&
+        ! rebooted; then
+        ok "split layout: an $1 camera refuses the $2 image, nothing written"
+    else
+        bad "split layout: an $1 camera must refuse the $2 image, rc=$RC out='$OUT'"
+    fi
+done
+unset -f hyphen_env
+
 # Another SoC's image: refused before anything is written.
 split_env split
 make_split_fw "$SB/tmp/firmware.bin.gk7205v200" gk7205v300 30 $((40 * 65536 - 4000))

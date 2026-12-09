@@ -878,7 +878,7 @@ verify_rootfs() {
 	if [ "1" != "$rootfs_unmountable" ] && mkdir -p "$y" && loop=$(losetup -f) &&
 		err=$(losetup "$loop" "$x" 2>&1) && err=$(mount_rootfs "$loop" "$y"); then
 		rootfs_version=$(get_system_version "$y")
-		check_soc "$(head -1 $y/etc/hostname | cut -d- -f2)"
+		check_soc "$(rootfs_soc "$y")"
 		if ! verdict=$(check_platform "$y"); then
 			umount "$y"
 			losetup -d "$loop" 2>/dev/null
@@ -998,9 +998,30 @@ nor_split_blocks() {
 
 # The SoC a uImage was built for: the last word of its name field,
 # "Linux-<version>-<soc>", or "Linux-3.4.43-Goke-gk7102" as the gk710x kernel
-# names itself -- whose third word, "Goke", no camera is.
+# names itself -- whose third word, "Goke", no camera is. A SoC model with a
+# hyphen of its own (nt98332-a64) is more than the last word: a name that
+# ends in "-<model>", this camera's or its platform's, is that model.
 nor_split_soc() {
-	od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ' | sed 's/.*-//'
+	local n m
+	n=$(od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ')
+	for m in "$model" "$platform_soc"; do
+		case "$m" in *-*) ;; *) continue ;; esac
+		case "$n" in *-"$m") echo "$m"; return 0 ;; esac
+	done
+	echo "$n" | sed 's/.*-//'
+}
+
+# The SoC a rootfs under $1 was built for: its /etc/hostname,
+# "openipc-<soc>", says. The second word, or a hyphenated model whole when
+# the hostname is exactly that of this camera's model or its platform's.
+rootfs_soc() {
+	local h m
+	h=$(head -1 "$1/etc/hostname" 2>&3)
+	for m in "$model" "$platform_soc"; do
+		case "$m" in *-*) ;; *) continue ;; esac
+		[ "$h" = "openipc-$m" ] && echo "$m" && return 0
+	done
+	echo "$h" | cut -d- -f2
 }
 
 # "mtdN offset size name" for every partition, in device order. Kernels from
@@ -4641,7 +4662,7 @@ read_candidate_build() {
 		# split path looked at it, so it is judged here like any rootfs's
 		# (#2689 review): a profile camera must not take another profile's
 		# firmware.bin.
-		[ "1" != "$image_combined" ] && soc=$(head -1 "$y/etc/hostname" 2>&3 | cut -d- -f2)
+		[ "1" != "$image_combined" ] && soc=$(rootfs_soc "$y")
 		verdict=$(check_platform "$y") || refusal=$verdict
 		if [ -z "$refusal" ]; then
 			verdict=$(check_wifi_driver "$y") || refusal=$verdict
