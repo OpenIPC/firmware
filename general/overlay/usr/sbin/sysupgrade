@@ -161,8 +161,16 @@ echo_c() {
 # killer.
 trail() {
 	[ "1" = "$pmsg_trail" ] || return 0
+	# Only into the ring itself: after a pivot that could not put /dev back,
+	# an append here would create a plain file in the overlay instead.
+	[ -c /dev/pmsg0 ] || return 0
 	local up rest m=${1#\\n}
 	[ -n "$m" ] || return 0
+	# A crash bundle can leave the camera: a URL keeps its host and path,
+	# not the user, password or signed query a private mirror may carry.
+	case "$m" in *://*)
+		m=$(echo "$m" | sed -E 's#(://)[^/@[:space:]]*@#\1#g; s#\?[^[:space:]]*##g') ;;
+	esac
 	read -r up rest < /proc/uptime 2>&3
 	{ echo -e "sysupgrade[${up:-?}]: $m" >> /dev/pmsg0; } 2>&3
 	return 0
@@ -3042,6 +3050,8 @@ free_resources() {
 	uptime
 	echo_c 34 "\nMemory:"
 	free -h
+	[ "1" = "$pmsg_trail" ] &&
+		trail "$(awk '/^(MemTotal|MemAvailable|Shmem):/ { printf "%s %s kB  ", $1, $2 }' /proc/meminfo 2>&3)"
 	echo_c 34 "\nProcesses:"
 	ps | grep -v '\['
 	# Said out loud either way: a camera that comes back from a flash with a
@@ -3051,13 +3061,16 @@ free_resources() {
 	# early majestic stop above keeps the keeper armed.
 	wdog_owner_pid=$(watchdog_owner) && wdog_userspace_owned=1
 	echo_c 34 "\nWatchdog:"
+	local w=none
 	if [ "1" = "$wdog_userspace_owned" ] && [ -n "$wdog_owner_pid" ]; then
-		echo "$WDOG: pid $wdog_owner_pid feeds it; taken over if that dies"
+		w="$WDOG: pid $wdog_owner_pid feeds it; taken over if that dies"
 	elif [ "1" = "$wdog_userspace_owned" ]; then
-		echo "$WDOG: majestic fed it and was stopped for memory; taken over at the flash"
-	else
-		[ -c "$WDOG" ] && echo "$WDOG: nobody feeds it; left alone" || echo "none"
+		w="$WDOG: majestic fed it and was stopped for memory; taken over at the flash"
+	elif [ -c "$WDOG" ]; then
+		w="$WDOG: nobody feeds it; left alone"
 	fi
+	echo "$w"
+	trail "$w"
 }
 
 # Undo free_resources for a run that ends without rebooting.
