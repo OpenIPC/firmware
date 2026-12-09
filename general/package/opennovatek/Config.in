@@ -1,0 +1,32 @@
+config BR2_PACKAGE_OPENNOVATEK
+	bool "opennovatek"
+	depends on BR2_LINUX_KERNEL
+	depends on BR2_TOOLCHAIN_HAS_THREADS # libhdal
+	depends on BR2_OPENIPC_SOC_FAMILY = "na51103" || \
+		BR2_OPENIPC_SOC_FAMILY = "nt9832x"
+	# both install load_novatek
+	depends on !BR2_PACKAGE_NOVATEK_OSDRV_NT9832X
+	help
+	  OpenIPC/opennovatek's open media stack for Novatek's DVR/NVR
+	  dies, NA51103 (NT98331, NT98332; AArch32 or AArch64) and
+	  NA51068 (NT98321, NT98323), built from source against this
+	  image's kernel:
+
+	  - the open_*.ko kernel modules that replace the vendor's HDAL,
+	    VOS and Xiongmai board modules: display (HDMI, VGA, CVBS),
+	    capture, video processing, H.264/H.265 and JPEG encode and
+	    decode, OSD, 2D, audio, IR and the board chips, in
+	    /lib/modules/<kernel>/novatek;
+	  - load_novatek, which S70vendor runs at boot to load them in
+	    the order and with the parameters of the board's stock
+	    loader;
+	  - libhdal, an open, API-compatible HDAL 2.0 user library
+	    (LGPL-2.1-or-later): libhdal.so on the target, its headers
+	    in the staging tree under usr/include/hdal.
+
+	  https://github.com/OpenIPC/opennovatek
+
+comment "opennovatek needs a Linux kernel and a toolchain with threads"
+	depends on BR2_OPENIPC_SOC_FAMILY = "na51103" || \
+		BR2_OPENIPC_SOC_FAMILY = "nt9832x"
+	depends on !BR2_LINUX_KERNEL || !BR2_TOOLCHAIN_HAS_THREADS

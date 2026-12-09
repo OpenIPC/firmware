@@ -394,6 +394,10 @@ UNBUILT_FAMILIES = {
 # HM202 (SSC325); builder's per-device resetd scripts (t23 Jooan and LSC,
 # Lenovo Snowman) do the same job, each from a copy of its own. A mainline
 # board with a button in a gpio.conf would take it off this list.
+#
+# novatek-osdrv-nt9832x is the NT9832x SDK's prebuilt HDAL modules, which
+# nt98321_lite and nt98323_lite loaded until opennovatek's open ones took
+# their place; kept, unbuilt, to compare the two on a board.
 NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
@@ -402,7 +406,8 @@ NOT_BUILT = {
     "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
-    "netblink", "node-exporter", "ntfy", "onvif-simple-server", "openipc-nfs-root",
+    "netblink", "node-exporter", "novatek-osdrv-nt9832x", "ntfy", "onvif-simple-server",
+    "openipc-nfs-root",
     "osd-openipc", "reset-button", "rtl8188eus-openipc", "rtl8192eu-openipc",
     # rtl8733bu: ssc338q ultimate dropped it to fit the NPU models in 16M of
     # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi

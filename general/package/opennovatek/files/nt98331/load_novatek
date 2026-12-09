@@ -1,0 +1,107 @@
+#!/bin/sh
+#
+# NT98331 (NA51103 in AArch32), the General AHB80N04R-MH-V3 DVR (256 MiB,
+# four AHD inputs): opennovatek's open modules in the order and with the
+# parameters of the board's stock loaders, /etc/loadpublic (the board
+# chips, the AHD decoders' XmVideo among them) and Load_NT98331 (HDAL,
+# with the capture and the deinterlacer). Left out: the stock App's own
+# files (/var/ProductMemInfo), and mtprealloc, which only serves the
+# vendor's MT7601U driver (this image has the kernel's mt7601u).
+# kdrv_venc gets h26xe_clk twice and kflow_osg max_pattern_width twice, as
+# the stock loader passes them (the last wins).
+#
+#   load_novatek -i   insert the modules
+#   load_novatek -r   remove them
+
+KO=/lib/modules/$(uname -r)/novatek
+
+MODULES="
+XmCommon
+XmDemux
+XmGpio
+XmIr
+XmGpioI2c
+XmE2prom g_aSCL=2,20 g_aSDA=2,21
+XmVideo g_aResetGpio=2,26 g_I2C=1
+kwrap
+kdrv_hwcopy
+nvt_dmasys
+nvt_drv_sys
+log log_ksize=64
+ms max_channels=4
+em max_channels=4
+lcd_codec
+nvt_tve100 vga_dac_skip_ctrl=1 hotplug_enable=0
+nvt_hdmi20
+flcd300-common vga_dac_bootlogo=1
+flcd300-drv
+flcd300-pip gui_ddr=0 suspend_state=1
+flcd200-common
+flcd200-drv
+flcd200-pip gui_ddr=0 suspend_state=1
+vcap316_common vi_dup=0
+vcap316_host0 sync_time_div=90 ts_sync_time=300
+kdrv_vpe
+kflow_vpe mod_init=1 max_chip_num=1 max_eng_num=1 max_minor_num=255 max_total_cam_ch=18 sw_bal_mode=1
+nvt_audio
+kflow_audio
+kdrv_dei sw_bal_mode=1
+kflow_dei max_chip_num=1 max_eng_num=1 max_minor_num=255 max_total_cam_ch=2
+kdrv_jpg jpeg_enc_max_chn=18 jpeg_dec_max_chn=8
+kdrv_jpgdec
+kdrv_venc h26x_enc_max_width=1920 h26x_enc_max_height=1920 max_total_cam_ch=10 h26x_enc_set_info_pool=0 h26xe_clk=285000000 h26xe_clk=380000000
+nvt_vencrc
+kflow_videoenc
+h26xdec h26xd_max_width=1920 h26xd_max_height=1920 max_total_cam_ch=4 h264_max_support_sps=2 h265_fifo_mode=1 h264d_clk=500000000 h265d_clk=350000000
+kflow_videodec
+kdrv_osg
+kflow_osg max_pattern_width=1280 max_pattern_width=48 max_win=4
+kdrv_ssca
+kdrv_age
+kflow_gfx
+gs max_channels=4 preset_frame_width=0 preset_frame_height=0
+usr_proc
+vpd quiet=1 max_channels=4
+ddr_arb
+kdrv_ai
+kflow_ai
+"
+
+# The modules' names in /proc/modules: kbuild turns - into _.
+loaded() {
+	grep -q "^open_$(echo "$1" | tr - _) " /proc/modules
+}
+
+insert_ko() {
+	echo "$MODULES" | while read -r mod args; do
+		[ -n "$mod" ] || continue
+		loaded "$mod" && continue
+		# shellcheck disable=SC2086
+		insmod "$KO/open_$mod.ko" $args ||
+			logger -s -p daemon.err -t novatek "insmod open_$mod failed"
+		# where the HDAL writes its logs when asked to dump them
+		[ "$mod" = log ] && echo /var > /proc/videograph/dumplog 2>/dev/null
+	done
+}
+
+remove_ko() {
+	echo "$MODULES" | sed '1!G;h;$!d' | while read -r mod args; do
+		[ -n "$mod" ] || continue
+		loaded "$mod" || continue
+		rmmod "open_$mod" ||
+			logger -s -p daemon.err -t novatek "rmmod open_$mod failed"
+	done
+}
+
+case "$1" in
+-i)
+	insert_ko
+	;;
+-r)
+	remove_ko
+	;;
+*)
+	echo "Usage: $0 -i|-r"
+	exit 1
+	;;
+esac
