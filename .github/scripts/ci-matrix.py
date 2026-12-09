@@ -96,7 +96,7 @@ ALL_BOARDS = [
     # Hisilicon [HI3521DV100]
     "hi3520dv400_lite", "hi3521dv100_lite",
     # Goke [GK710X]
-    "gk7102_lite", "gk7102s_lite",
+    "gk7102_lite", "gk7102s_lite", "gk7102ca_lite",
     # Goke [GK7205V200]
     # gk7205v210 is firmware-identical to gk7205v200 --- built once and served
     # via gk7205v200's BR2_OPENIPC_SOC_ALIASES (manifest @alias).
@@ -253,7 +253,7 @@ NO_BUILD_SCRIPTS = {
     "test_ca_bundle_lite.sh", "test_network_failover.sh",
     "lint-workflow-shell.py", "push_build.py", "soc_aliases.py",
     "test_automount.sh", "test_check_mac.sh", "test_excludes_report.sh",
-    "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_novatek.sh", "test_load_opennovatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_fullhan_fh865x.sh", "test_load_hisilicon_layout.sh", "test_push_build.py", "test_shell_parse.sh",
+    "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_goke_gk710x.sh", "test_load_novatek.sh", "test_load_opennovatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_fullhan_fh865x.sh", "test_load_hisilicon_layout.sh", "test_push_build.py", "test_shell_parse.sh",
     "test_strip_shell_comments.sh", "test_sysupgrade.sh", "test_crashlog.sh", "test_failsafe_log.sh", "test_majestic_supervise.sh",
     "test_bootcount_clear.sh",
     "test_vigil_supervise.sh",
@@ -1110,7 +1110,7 @@ def self_test():
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
          25, "reached via Config.in select"),
         # Shared packages narrow too, just barely.
-        (["general/package/majestic/majestic.mk"], 121, "majestic is nearly everywhere"),
+        (["general/package/majestic/majestic.mk"], 122, "majestic is nearly everywhere"),
         # Board configs and kernel configs.
         (["br-ext-chip-goke/configs/gk7205v200_lite_defconfig"], 1, "one defconfig"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/hi3516ev300.generic.config"],
@@ -1217,7 +1217,7 @@ def self_test():
         (["LICENSES/vendor.txt"], full, "LICENSES/ is not the licence file"),
         (["READMEgenerator.c"], full, "README prefix is not a readme"),
         (["general/package/majestic/README.md"],
-         121, "markdown inside a package is that package"),
+         122, "markdown inside a package is that package"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/NOTES.md"],
          8, "markdown inside a board dir is that family"),
         (["general/scripts/pr_compliance_checklist.yaml"],
