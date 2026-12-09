@@ -809,6 +809,30 @@ else
     bad "wrong SoC -> expected refusal with no write, rc=$RC log='$(cat "$SB/tmp/flash.log")'"
 fi
 
+# A SoC model with a hyphen of its own: nt98332-a64 (AArch64) beside the
+# AArch32 nt98332. A rootfs is read by its BUILD_PLATFORM and hostname
+# together, so a 64-bit one is "nt98332-a64" on either camera: each takes
+# its own and refuses the other's, nothing written. One whose hostname and
+# BUILD_PLATFORM disagree is not taken for the camera's model, either way.
+for case in "nt98332-a64 nt98332-a64 nt98332-a64 0" "nt98332 nt98332-a64 nt98332-a64 1" \
+    "nt98332-a64 nt98332 nt98332 1" "nt98332-a64 nt98332-a64 nt98332 1" \
+    "nt98332 nt98332 nt98332-a64 1"; do
+    set -- $case
+    reset_env
+    set_platform "$1_lite"
+    STUB_SOC=$1; STUB_VENDOR=novatek
+    STUB_IMG_SOC=$2; STUB_IMG_PLATFORM="$3_lite"
+    run -z --rootfs="$R"
+    if [ "$4" = 0 ] && [ "$RC" -eq 0 ] && flashed /dev/mtd3; then
+        ok "rootfs-only: an $1 camera takes the $2 rootfs ($3_lite)"
+    elif [ "$4" = 1 ] && [ "$RC" -ne 0 ] && nothing_wrote &&
+        printf '%s' "$OUT" | grep -qF "Wrong SoC!"; then
+        ok "rootfs-only: an $1 camera refuses the $2 rootfs ($3_lite), nothing written"
+    else
+        bad "rootfs-only, $1 camera, $2 rootfs ($3_lite): rc=$RC log='$(cat "$SB/tmp/flash.log")'"
+    fi
+done
+
 # --- unmountable rootfs ----------------------------------------------------
 # Not a defect in the image: the RUNNING kernel lacks the decompressor the NEW
 # image uses. flashcp never needs the mount, so this must not reject the flash.
@@ -4570,6 +4594,38 @@ else
     bad "a vendor word in the uImage name must not hide the SoC, rc=$RC out='$OUT'"
 fi
 
+# A SoC model with a hyphen of its own, nt98332-a64 (the AArch64 NA51103
+# board; the AArch32 ones are nt98332): its uImage, "Linux-<version>-nt98332-a64",
+# and its hostname, "openipc-nt98332-a64", name it whole. Taken on its own
+# camera; refused on the AArch32 nt98332 and the other way round, nothing
+# written.
+hyphen_env() {
+    split_env split
+    set_platform "$1_lite"; STUB_SOC=$1; STUB_IMG_SOC=$2; STUB_VENDOR=novatek
+    rm -f "$SB/tmp/firmware.bin.gk7205v200"
+    make_split_fw "$SB/tmp/firmware.bin.$1" "$2" 30 $((40 * 65536 - 4000))
+    make_archive "$SB/tmp/firmware.bin.$1"
+}
+hyphen_env nt98332-a64 nt98332-a64
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 4)" = 27051956 ] && rebooted; then
+    ok "split layout: a hyphenated SoC model (nt98332-a64) takes its own image"
+else
+    bad "a hyphenated SoC model must take its own image, rc=$RC out='$OUT'"
+fi
+for pair in "nt98332 nt98332-a64" "nt98332-a64 nt98332"; do
+    set -- $pair
+    hyphen_env "$1" "$2"
+    run -z --archive="$SB/tmp/fw.tgz"
+    if [ "$RC" -ne 0 ] && [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ] && nothing_wrote &&
+        ! rebooted; then
+        ok "split layout: an $1 camera refuses the $2 image, nothing written"
+    else
+        bad "split layout: an $1 camera must refuse the $2 image, rc=$RC out='$OUT'"
+    fi
+done
+unset -f hyphen_env
+
 # Another SoC's image: refused before anything is written.
 split_env split
 make_split_fw "$SB/tmp/firmware.bin.gk7205v200" gk7205v300 30 $((40 * 65536 - 4000))
@@ -4611,6 +4667,20 @@ else
     bad "split layout, foreign-named archive with -f: rc=$RC out='$OUT'"
 fi
 rm -f "$SB"/tmp/firmware.bin.gk7205v300*
+# The same with a hyphenated model in the names (nt98332-a64): -f finds it.
+split_env split
+rm -f "$SB/tmp/firmware.bin.gk7205v200"
+make_split_fw "$SB/tmp/firmware.bin.nt98332-a64" nt98332-a64 30 $((40 * 65536 - 4000))
+make_archive "$SB/tmp/firmware.bin.nt98332-a64"
+rm -f "$SB/tmp/firmware.bin.nt98332-a64"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
+    printf '%s' "$OUT" | grep -qF "Forced: images named for nt98332-a64, this camera is gk7205v200"; then
+    ok "split layout: -f takes an archive named for a hyphenated model and writes it"
+else
+    bad "split layout, hyphenated foreign-named archive with -f: rc=$RC out='$OUT'"
+fi
+rm -f "$SB"/tmp/firmware.bin.nt98332-a64*
 # Bytes past the squashfs: not what post-image.sh packs, and they would run
 # into the settings. Refused before anything moves.
 split_env split

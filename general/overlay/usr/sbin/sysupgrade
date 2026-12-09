@@ -878,7 +878,7 @@ verify_rootfs() {
 	if [ "1" != "$rootfs_unmountable" ] && mkdir -p "$y" && loop=$(losetup -f) &&
 		err=$(losetup "$loop" "$x" 2>&1) && err=$(mount_rootfs "$loop" "$y"); then
 		rootfs_version=$(get_system_version "$y")
-		check_soc "$(head -1 $y/etc/hostname | cut -d- -f2)"
+		check_soc "$(rootfs_soc "$y")"
 		if ! verdict=$(check_platform "$y"); then
 			umount "$y"
 			losetup -d "$loop" 2>/dev/null
@@ -998,9 +998,44 @@ nor_split_blocks() {
 
 # The SoC a uImage was built for: the last word of its name field,
 # "Linux-<version>-<soc>", or "Linux-3.4.43-Goke-gk7102" as the gk710x kernel
-# names itself -- whose third word, "Goke", no camera is.
+# names itself -- whose third word, "Goke", no camera is. A SoC model with a
+# hyphen of its own (nt98332-a64) is more than the last word: a name that
+# ends in "-<model>", this camera's or its platform's, is that model.
 nor_split_soc() {
-	od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ' | sed 's/.*-//'
+	local n m
+	n=$(od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ')
+	for m in "$model" "$platform_soc"; do
+		case "$m" in *-*) ;; *) continue ;; esac
+		case "$n" in *-"$m") echo "$m"; return 0 ;; esac
+	done
+	echo "$n" | sed 's/.*-//'
+}
+
+# The SoC a rootfs under $1 was built for. Its /etc/hostname, "openipc-<soc>",
+# and its own BUILD_PLATFORM (<soc>_<variant>[_<device>]) say:
+# - the two agree: that SoC, whole -- a hyphenated one (nt98332-a64) too;
+# - they disagree, and either names a hyphenated model: BUILD_PLATFORM's, so
+#   that a 64-bit image is never read as its 32-bit sibling, nor the reverse;
+# - no BUILD_PLATFORM: a hyphenated model whole when the hostname is exactly
+#   that of this camera's model or its platform's;
+# - otherwise, as always: the hostname's second word.
+rootfs_soc() {
+	local h m p
+	h=$(head -1 "$1/etc/hostname" 2>&3)
+	p=$(get_system_platform "$1")
+	p=${p%%_*}
+	if [ -n "$p" ]; then
+		[ "$h" = "openipc-$p" ] && echo "$p" && return 0
+		case "$p ${h#openipc-}" in
+		*-*) echo "$p"; return 0 ;;
+		esac
+	else
+		for m in "$model" "$platform_soc"; do
+			case "$m" in *-*) ;; *) continue ;; esac
+			[ "$h" = "openipc-$m" ] && echo "$m" && return 0
+		done
+	fi
+	echo "$h" | cut -d- -f2
 }
 
 # "mtdN offset size name" for every partition, in device order. Kernels from
@@ -2680,10 +2715,11 @@ pick_image_soc() {
 	echo_c 33 "Forced: images named for $other, this camera is $model"
 }
 
-# The SoC suffixes of the images this run unpacked, one per line.
+# The SoC suffixes of the images this run unpacked, one per line. A model
+# may carry a hyphen of its own (nt98332-a64).
 image_socs_unpacked() {
 	awk '{ n = $0; while (sub(/^[.]\//, "", n)) ;
-		if (match(n, /^(uImage|fitImage|firmware[.]bin|rootfs[.]squashfs|rootfs[.]ubifs)[.][a-z0-9]+$/)) {
+		if (match(n, /^(uImage|fitImage|firmware[.]bin|rootfs[.]squashfs|rootfs[.]ubifs)[.][a-z0-9]+(-[a-z0-9]+)*$/)) {
 			sub(/^.*[.]/, "", n); print n } }' "$unpacked_list" 2>&3 | sort -u
 }
 
@@ -4674,7 +4710,7 @@ read_candidate_build() {
 		# split path looked at it, so it is judged here like any rootfs's
 		# (#2689 review): a profile camera must not take another profile's
 		# firmware.bin.
-		[ "1" != "$image_combined" ] && soc=$(head -1 "$y/etc/hostname" 2>&3 | cut -d- -f2)
+		[ "1" != "$image_combined" ] && soc=$(rootfs_soc "$y")
 		verdict=$(check_platform "$y") || refusal=$verdict
 		if [ -z "$refusal" ]; then
 			verdict=$(check_wifi_driver "$y") || refusal=$verdict

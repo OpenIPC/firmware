@@ -56,6 +56,15 @@ config BR2_OPENIPC_ARM64_UIMAGE_COMP
 	  U-Boot bootm can unpack (the Axera AX620E Xiongmai U-Boot has no
 	  gunzip).
 
+config BR2_OPENIPC_ARM64_UIMAGE_DTB
+	bool "The arm64 uImage carries the kernel's device tree"
+	default y
+	help
+	  The arm64 uImage is a multi-file one: the compressed Image, an
+	  empty ramdisk and the board's DTB. Unset, it is the compressed
+	  Image alone, for a bootloader that hands the kernel a device
+	  tree of its own (the NA51103 loaders': nt98332-a64_lite).
+
 config BR2_OPENIPC_MAJESTIC
 	string "OpenIPC Majestic"
 	default "lite"

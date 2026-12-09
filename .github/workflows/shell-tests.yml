@@ -39,6 +39,15 @@ jobs:
           sudo apt-get install -y -qq busybox-static
       - run: bash .github/scripts/test_load_goke.sh
       - run: bash .github/scripts/test_load_novatek.sh
+      - run: bash .github/scripts/test_load_opennovatek.sh
+      - name: Re-run the opennovatek load_novatek suite against the stripped forms that ship
+        run: |
+          for f in general/package/opennovatek/files/*/load_novatek; do
+            d=/tmp/opennovatek/$(basename "$(dirname "$f")")
+            mkdir -p "$d"
+            awk -f general/scripts/strip-shell-comments.awk "$f" > "$d/load_novatek"
+          done
+          SCRIPT_DIR=/tmp/opennovatek bash .github/scripts/test_load_opennovatek.sh
       - run: bash .github/scripts/test_load_fullhan.sh
       - run: bash .github/scripts/test_load_fullhan_v100.sh
       - run: bash .github/scripts/test_load_fullhan_fh865x.sh

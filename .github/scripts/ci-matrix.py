@@ -139,7 +139,7 @@ ALL_BOARDS = [
     "gm8135_lite", "gm8136_lite",
     # Novatek
     "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
-    "nt98331_lite", "nt98332_lite",
+    "nt98331_lite", "nt98332_lite", "nt98332-a64_lite",
     # Rockchip
     "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1109_emmc_lite", "rv1126_lite",
     # rk3588_lite and rk3568_lite (Orange Pi 5 Plus, NanoPi R5C) are in
@@ -253,7 +253,7 @@ NO_BUILD_SCRIPTS = {
     "test_ca_bundle_lite.sh", "test_network_failover.sh",
     "lint-workflow-shell.py", "push_build.py", "soc_aliases.py",
     "test_automount.sh", "test_check_mac.sh", "test_excludes_report.sh",
-    "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_novatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_fullhan_fh865x.sh", "test_load_hisilicon_layout.sh", "test_push_build.py", "test_shell_parse.sh",
+    "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_novatek.sh", "test_load_opennovatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_fullhan_fh865x.sh", "test_load_hisilicon_layout.sh", "test_push_build.py", "test_shell_parse.sh",
     "test_strip_shell_comments.sh", "test_sysupgrade.sh", "test_crashlog.sh", "test_failsafe_log.sh", "test_majestic_supervise.sh",
     "test_bootcount_clear.sh",
     "test_vigil_supervise.sh",
@@ -394,6 +394,10 @@ UNBUILT_FAMILIES = {
 # HM202 (SSC325); builder's per-device resetd scripts (t23 Jooan and LSC,
 # Lenovo Snowman) do the same job, each from a copy of its own. A mainline
 # board with a button in a gpio.conf would take it off this list.
+#
+# novatek-osdrv-nt9832x is the NT9832x SDK's prebuilt HDAL modules, which
+# nt98321_lite and nt98323_lite loaded until opennovatek's open ones took
+# their place; kept, unbuilt, to compare the two on a board.
 NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
@@ -402,7 +406,8 @@ NOT_BUILT = {
     "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
-    "netblink", "node-exporter", "ntfy", "onvif-simple-server", "openipc-nfs-root",
+    "netblink", "node-exporter", "novatek-osdrv-nt9832x", "ntfy", "onvif-simple-server",
+    "openipc-nfs-root",
     "osd-openipc", "reset-button", "rtl8188eus-openipc", "rtl8192eu-openipc",
     # rtl8733bu: ssc338q ultimate dropped it to fit the NPU models in 16M of
     # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi
