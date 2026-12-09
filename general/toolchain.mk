@@ -21,6 +21,9 @@ ifeq ($(BR2_TOOLCHAIN_EXTERNAL_OPENMP),y)
 	@echo "BR2_GCC_ENABLE_OPENMP=y" >> $(BR_CONF)
 endif
 ifeq ($(BR2_TOOLCHAIN_EXTERNAL_HEADERS_5_15),y)
+	# Buildroot's own 5.15 headers, as ax620e_toolchain_defconfig selects:
+	# nt98332-a64_lite borrows that toolchain for a 5.10 kernel
+	@echo "BR2_KERNEL_HEADERS_5_15=y" >> $(BR_CONF)
 	@echo "BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_5_15=y" >> $(BR_CONF)
 else ifeq ($(BR2_TOOLCHAIN_EXTERNAL_HEADERS_5_10),y)
 	@echo "BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_5_10=y" >> $(BR_CONF)
