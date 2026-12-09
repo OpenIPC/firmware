@@ -256,7 +256,13 @@ else ifneq ($(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/
 # about 29.5M. Its parts have 128M of DDR, so the image still clears U-Boot,
 # but a fresh install has to stage at least 0x1E00000 for it -- the 0x1800000
 # above would truncate it. sysupgrade writes rootfs.ubifs and is unaffected.
-ifeq ($(BR2_OPENIPC_SOC_FAMILY),"gk7205v500")
+#
+# rv1126 (RV1126, RV1109) is held to 32M for the same reason: rockchip-rknpu's
+# NPU runtime and driver (6 MB) and rknpu-models' detector (2.7 MB) take
+# rootfs.ubi to about 26.5M. Its U-Boot stages a fresh install at 0x01000000
+# of at least 256M of DDR (512M on the boards OpenIPC builds for), so 32M
+# there ends at 48M, far below U-Boot at the top.
+ifneq ($(filter "gk7205v500" "rv1126",$(BR2_OPENIPC_SOC_FAMILY)),)
 	@$(call CHECK_SIZE,rootfs.ubi,32768)
 else
 	@$(call CHECK_SIZE,rootfs.ubi,24576)

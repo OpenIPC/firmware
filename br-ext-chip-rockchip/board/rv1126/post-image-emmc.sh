@@ -3,7 +3,7 @@
 #   zboot.img  - the existing rv1109-38x38-v10-emmc.img kernel target output:
 #                an Android boot image with zImage + Rockchip resource.img
 #                (the stock boot.img's second stage is "RSCE", not a raw DTB)
-#   rootfs.ext2 - writable ext4 rootfs (32 MiB)
+#   rootfs.ext2 - writable ext4 rootfs (BR2_TARGET_ROOTFS_EXT2_SIZE)
 #   flash.fls  - vendor FLS (boot + system) accepted by the stock web UI
 set -euo pipefail
 
