@@ -72,9 +72,9 @@ BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC=y
 BR2_PACKAGE_USB_MODESWITCH_DATA=y
 BR2_PACKAGE_YAML_CLI=y
 
-# Media: no vendor modules -- the boards' HDAL .ko are 4.19.148 builds and
-# do not load on 5.10. Open drivers for NA51103 are to come from
-# OpenIPC/opennovatek (novatek-opensdk), once it has them.
+# Media: OpenIPC/opennovatek's open modules (the boards' vendor HDAL .ko
+# are 4.19.148 builds and do not load on 5.10), load_novatek, and libhdal
+BR2_PACKAGE_OPENNOVATEK=y
 
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"
 # OpenIPC's U-Boot for these boards (nt98331 / nt98332) reads the kernel for

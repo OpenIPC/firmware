@@ -15,8 +15,8 @@ IPCTOOL_CONF_OPTS += -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release -DSKIP_VE
 IPCTOOL_MAKE_OPTS += VERBOSE=1
 
 # ipcinfo links libipchw, which knows every SoC vendor and every HiSilicon
-# generation ipctool has ever learned: a detection table for eleven vendor
-# HALs, and a chip-ID table, a sensor-bus back-end, a temperature formula and
+# generation ipctool has ever learned: a detection table for every vendor
+# HAL, and a chip-ID table, a sensor-bus back-end, a temperature formula and
 # a die-ID reader for each of ten HiSilicon generations. A camera is one SoC.
 # The rest is code that cannot execute on it, and it ships on all but three of
 # this tree's board configs, onto boards whose rootfs cap leaves tens of KB
@@ -37,14 +37,20 @@ IPCTOOL_MAKE_OPTS += VERBOSE=1
 # a new SoC is never silently trimmed to the wrong thing -- it just does not
 # benefit until someone maps it.
 
-# Which vendor HAL a board can reach. HiSilicon's is not optional upstream and
-# Goke is a HiSilicon derivative detected through the same path, so both ask
-# for none of the eleven.
+# Which vendor HAL a board can reach. HiSilicon's is not optional upstream,
+# so it asks for none of the optional HALs. Goke's 7205 family is reached
+# through the HiSilicon path; the 710x one (GK7101/GK7102) has no UART0 in
+# /proc/iomem and only exists as its own generic-path HAL, so only the 710x
+# families ask for it.
+ifneq ($(filter gk710%,$(OPENIPC_SOC_FAMILY)),)
+IPCTOOL_VENDORS_goke       = goke
+else
+IPCTOOL_VENDORS_goke       = none
+endif
 IPCTOOL_VENDORS_allwinner  = allwinner
 IPCTOOL_VENDORS_anyka      = anyka
 IPCTOOL_VENDORS_axera      = axera
 IPCTOOL_VENDORS_fullhan    = fh
-IPCTOOL_VENDORS_goke       = none
 IPCTOOL_VENDORS_grainmedia = gm
 IPCTOOL_VENDORS_hisilicon  = none
 IPCTOOL_VENDORS_ingenic    = ingenic
@@ -55,9 +61,13 @@ IPCTOOL_VENDORS_xiongmai   = xm
 
 # Which HiSilicon generation, by family. These names are not a coincidence:
 # ipctool's getchipfamily() returns the same strings, so `ipcinfo -f` on a
-# board prints the key this table is indexed by.
+# board prints the key this table is indexed by. A value is ipctool's
+# IPCHW_HISI vocabulary: 'all', 'none', or one generation -- the chip-ID
+# table and the sensor-bus back-end the build keeps.
+IPCTOOL_HISI_gk710x      = none
 IPCTOOL_HISI_gk7205v200  = v4
 IPCTOOL_HISI_gk7205v500  = v4
+IPCTOOL_HISI_gk7206v100  = goke7206
 IPCTOOL_HISI_hi3516av100 = v2a
 IPCTOOL_HISI_hi3516cv100 = v1
 IPCTOOL_HISI_hi3516cv200 = v2
@@ -74,13 +84,17 @@ IPCTOOL_HISI_hi3536dv100 = 3536d
 # route is a HiSilicon UART0 base in chipid.c's dispatch. Dropping it takes
 # hal_hisi.c and ispreg.c out of the library altogether.
 #
-# hi3520dv200, hi3521dv100, hi3521a, hi3521v100, hi3535 and gk710x are
-# deliberately absent from the table above. The 3520DV200 and 3521V100 IDs,
-# the 0xBDA9D100 one that names 3521DV100 and 3520DV400, the 0x3521A100 one
-# of the Hi3521A/Hi3520DV300 and the 0x35350100 one of the Hi3535 set no
-# chip_generation at all, and no ID in ipctool's table matches a
-# GK7101/GK7102, so none has a generation to name -- they keep every one
-# rather than be trimmed on a guess.
+# gk710x asks for none: no ID in ipctool's HiSilicon tables matches a
+# GK7101/GK7102, so it has no generation to name -- its report comes from
+# the goke vendor HAL above, and none drops hal_hisi.c and ispreg.c from
+# the library (~8 KB) instead of leaving the build to derive a default.
+#
+# hi3520dv200, hi3521dv100, hi3521a, hi3521v100 and hi3535 are deliberately
+# absent from the table. The 3520DV200 and 3521V100 IDs, the 0xBDA9D100 one
+# that names 3521DV100 and 3520DV400, the 0x3521A100 one of the
+# Hi3521A/Hi3520DV300 and the 0x35350100 one of the Hi3535 set no
+# chip_generation at all, so none of them has a generation to name -- they
+# keep every one rather than be trimmed on a guess.
 IPCTOOL_HISI_VENDOR_allwinner  = none
 IPCTOOL_HISI_VENDOR_anyka      = none
 IPCTOOL_HISI_VENDOR_axera      = none

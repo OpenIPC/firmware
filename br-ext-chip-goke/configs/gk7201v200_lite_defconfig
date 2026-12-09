@@ -72,4 +72,5 @@ BR2_PACKAGE_VTUND_OPENIPC=y
 # (#2668); the fixed-slot package outgrows its 5 MiB rootfs and is skipped.
 BR2_PACKAGE_ATBM603X_COMB_OPENIPC=y
 BR2_PACKAGE_YAML_CLI=y
+BR2_PACKAGE_OPENIPC_FAILSAFE=y
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"

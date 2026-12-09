@@ -157,8 +157,11 @@ def kernel_caps(flash_mb: str, vendor: str, has_ubi: bool,
     vendor = vendor.strip('"')
     if has_ubi:
         # The whole UBI image a fresh install stages, as the Makefile holds
-        # SigmaStar and rv1126 to it.
-        if vendor == "sigmastar" or family.strip('"') == "rv1126":
+        # SigmaStar and rv1126 to it: 24M, and 32M for rv1126, whose images
+        # carry the NPU's runtime and models.
+        if family.strip('"') == "rv1126":
+            return {"kernel_kb": 0, "rootfs_kb": 32768}
+        if vendor == "sigmastar":
             return {"kernel_kb": 0, "rootfs_kb": 24576}
         if vendor == "rockchip":
             return {"kernel_kb": 0, "rootfs_kb": 16384}

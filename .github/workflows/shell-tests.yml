@@ -38,9 +38,20 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq busybox-static
       - run: bash .github/scripts/test_load_goke.sh
+      - run: bash .github/scripts/test_load_goke_gk710x.sh
       - run: bash .github/scripts/test_load_novatek.sh
+      - run: bash .github/scripts/test_load_opennovatek.sh
+      - name: Re-run the opennovatek load_novatek suite against the stripped forms that ship
+        run: |
+          for f in general/package/opennovatek/files/*/load_novatek; do
+            d=/tmp/opennovatek/$(basename "$(dirname "$f")")
+            mkdir -p "$d"
+            awk -f general/scripts/strip-shell-comments.awk "$f" > "$d/load_novatek"
+          done
+          SCRIPT_DIR=/tmp/opennovatek bash .github/scripts/test_load_opennovatek.sh
       - run: bash .github/scripts/test_load_fullhan.sh
       - run: bash .github/scripts/test_load_fullhan_v100.sh
+      - run: bash .github/scripts/test_load_fullhan_fh865x.sh
       # The build strips whole-line comments from shipped scripts; run the
       # suite against that form too, since it is the one cameras execute.
       - name: Re-run the V100 load_fullhan suite against the stripped form that ships
@@ -53,6 +64,11 @@ jobs:
           awk -f general/scripts/strip-shell-comments.awk \
             general/package/fullhan-osdrv-fh8852v200/files/script/load_fullhan > /tmp/load_fullhan.stripped
           SCRIPT_UNDER_TEST=/tmp/load_fullhan.stripped bash .github/scripts/test_load_fullhan.sh
+      - name: Re-run the FH865x load_fullhan suite against the stripped form that ships
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/package/fullhan-osdrv-fh865x/files/script/load_fullhan > /tmp/load_fullhan_fh865x.stripped
+          SCRIPT_UNDER_TEST=/tmp/load_fullhan_fh865x.stripped bash .github/scripts/test_load_fullhan_fh865x.sh
       - run: bash .github/scripts/test_load_hisilicon_layout.sh
 
   sysupgrade-verify:
