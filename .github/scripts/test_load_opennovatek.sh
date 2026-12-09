@@ -4,7 +4,8 @@
 #
 # Runs each real script under busybox sh, as S70vendor does on the camera,
 # from a wrapper that defines insmod, rmmod and logger as shell functions and
-# points PROC_MODULES at a file standing in for /proc/modules. insmod fails
+# points PROC_MODULES and DUMPLOG at files standing in for /proc/modules and
+# /proc/videograph/dumplog. insmod fails
 # for the modules named in FAIL (ENODEV) and in BAD (a bad parameter), and
 # rmmod for those in BUSY.
 # SCRIPT_DIR runs the suite against other copies of the scripts (the
@@ -53,7 +54,8 @@ EOF
 run() {
 	s=$1; shift
 	set +e
-	SCRIPT=$s CALLS=$CALLS PROC_MODULES=$PROC_MODULES busybox sh "$work/wrapper" "$@" >/dev/null 2>&1
+	SCRIPT=$s CALLS=$CALLS PROC_MODULES=$PROC_MODULES DUMPLOG=$work/dumplog \
+		busybox sh "$work/wrapper" "$@" >/dev/null 2>&1
 	rc=$?
 	set -e
 }
@@ -67,11 +69,12 @@ for f in "$dir"/*/load_novatek; do
 	CALLS=$work/calls PROC_MODULES=$work/modules
 	export FAIL= BAD= BUSY=
 
-	: >"$CALLS"; : >"$PROC_MODULES"
+	: >"$CALLS"; : >"$PROC_MODULES"; rm -f "$work/dumplog"
 	run "$f" -i
 	got=$(sed -n 's/^insmod open_//p' "$CALLS" | tr '\n' ' ')
-	if [ $rc -eq 0 ] && [ "$got" = "$want" ] && [ "$(wc -l <"$PROC_MODULES")" -eq "$(echo "$list" | wc -l)" ]; then
-		ok "$board: -i loads every module in the list's order, status 0"
+	if [ $rc -eq 0 ] && [ "$got" = "$want" ] && [ "$(wc -l <"$PROC_MODULES")" -eq "$(echo "$list" | wc -l)" ] &&
+		[ "$(cat "$work/dumplog" 2>/dev/null)" = /var ]; then
+		ok "$board: -i loads every module in the list's order, sets the HDAL log to /var, status 0"
 	else
 		bad "$board: -i rc=$rc, loaded '$got', wanted '$want'"
 	fi

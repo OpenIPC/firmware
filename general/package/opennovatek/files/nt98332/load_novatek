@@ -14,8 +14,10 @@
 #   load_novatek -r   remove them
 
 KO=/lib/modules/$(uname -r)/novatek
-# what is loaded (a file of the same form stands in for it in the tests)
+# what is loaded, and where the HDAL is told to write its logs (files stand
+# in for them in the tests)
 PROC_MODULES=${PROC_MODULES:-/proc/modules}
+DUMPLOG=${DUMPLOG:-/proc/videograph/dumplog}
 
 MODULES="
 XmCommon
@@ -97,7 +99,7 @@ insert_ko() {
 			fi
 			# where the HDAL writes its logs when asked to dump them
 			if [ "$mod" = log ] && loaded log; then
-				echo /var > /proc/videograph/dumplog 2>/dev/null
+				echo /var > "$DUMPLOG" 2>/dev/null
 			fi
 		done
 		exit $rc
