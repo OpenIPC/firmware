@@ -8,3 +8,20 @@ if grep -q '/galcore.ko:' "/lib/modules/$(uname -r)/modules.dep" 2>/dev/null &&
 	[ ! -e /dev/galcore ] && ! modprobe galcore; then
 	logger -s -t load_rockchip "galcore did not load: no object detection on the NPU"
 fi
+
+# The NPU boots at 396 MHz under devfreq's userspace governor, and nothing
+# raises it: Rockchip leaves the clock to the integrator. Its table goes to
+# 600 MHz on the RV1109 and 934 MHz on the RV1126. The same models on the
+# RV1109, timed by the runtime alone: the detector 36 ms at 600 against 44
+# at 396, the plate networks 17 against 20. The highest the board's table
+# lists is asked for. Thermal cooling still
+# rules: it lowers max_freq, which the request is held under, and the clock
+# comes back up as the chip cools.
+npu=/sys/class/devfreq/ffbc0000.npu
+if [ -e /dev/galcore ] && [ -w "$npu/userspace/set_freq" ]; then
+	top=$(tr ' ' '\n' <"$npu/available_frequencies" | sort -n | tail -n 1)
+	if [ -n "$top" ] && [ "$(cat "$npu/governor")" = userspace ]; then
+		echo "$top" >"$npu/userspace/set_freq" ||
+			logger -s -t load_rockchip "NPU: cannot ask for $top Hz"
+	fi
+fi
