@@ -13,6 +13,8 @@
 #   load_novatek -r   remove them
 
 KO=/lib/modules/$(uname -r)/novatek
+# what is loaded (a file of the same form stands in for it in the tests)
+PROC_MODULES=${PROC_MODULES:-/proc/modules}
 
 MODULES="
 kwrap
@@ -50,28 +52,54 @@ kdrv_irdet
 
 # The modules' names in /proc/modules: kbuild turns - into _.
 loaded() {
-	grep -q "^open_$(echo "$1" | tr - _) " /proc/modules
+	grep -q "^open_$(echo "$1" | tr - _) " "$PROC_MODULES"
 }
 
+# Every module is tried, in order; the status is 1 if one that must load
+# did not. A name with a ? before it is a chip a board may not fit: its
+# module refusing to load (ENODEV) is noted, not an error.
 insert_ko() {
-	echo "$MODULES" | while read -r mod args; do
-		[ -n "$mod" ] || continue
-		loaded "$mod" && continue
-		# shellcheck disable=SC2086
-		insmod "$KO/open_$mod.ko" $args ||
-			logger -s -p daemon.err -t novatek "insmod open_$mod failed"
-		# where the HDAL writes its logs when asked to dump them
-		[ "$mod" = log ] && echo /var > /proc/videograph/dumplog 2>/dev/null
-	done
+	echo "$MODULES" | {
+		rc=0
+		while read -r mod args; do
+			[ -n "$mod" ] || continue
+			opt=
+			case "$mod" in
+			\?*) opt=1; mod=${mod#\?} ;;
+			esac
+			loaded "$mod" && continue
+			# shellcheck disable=SC2086
+			if [ -n "$opt" ]; then
+				insmod "$KO/open_$mod.ko" $args 2>/dev/null ||
+					logger -p daemon.info -t novatek "open_$mod not loaded: no such chip on this board"
+			elif ! insmod "$KO/open_$mod.ko" $args; then
+				logger -s -p daemon.err -t novatek "insmod open_$mod failed"
+				rc=1
+			fi
+			# where the HDAL writes its logs when asked to dump them
+			if [ "$mod" = log ] && loaded log; then
+				echo /var > /proc/videograph/dumplog 2>/dev/null
+			fi
+		done
+		exit $rc
+	}
 }
 
+# In the reverse order; the status is 1 if a module stays loaded.
 remove_ko() {
-	echo "$MODULES" | sed '1!G;h;$!d' | while read -r mod args; do
-		[ -n "$mod" ] || continue
-		loaded "$mod" || continue
-		rmmod "open_$mod" ||
-			logger -s -p daemon.err -t novatek "rmmod open_$mod failed"
-	done
+	echo "$MODULES" | sed '1!G;h;$!d' | {
+		rc=0
+		while read -r mod args; do
+			[ -n "$mod" ] || continue
+			mod=${mod#\?}
+			loaded "$mod" || continue
+			if ! rmmod "open_$mod"; then
+				logger -s -p daemon.err -t novatek "rmmod open_$mod failed"
+				rc=1
+			fi
+		done
+		exit $rc
+	}
 }
 
 case "$1" in
