@@ -4664,6 +4664,20 @@ else
     bad "split layout, foreign-named archive with -f: rc=$RC out='$OUT'"
 fi
 rm -f "$SB"/tmp/firmware.bin.gk7205v300*
+# The same with a hyphenated model in the names (nt98332-a64): -f finds it.
+split_env split
+rm -f "$SB/tmp/firmware.bin.gk7205v200"
+make_split_fw "$SB/tmp/firmware.bin.nt98332-a64" nt98332-a64 30 $((40 * 65536 - 4000))
+make_archive "$SB/tmp/firmware.bin.nt98332-a64"
+rm -f "$SB/tmp/firmware.bin.nt98332-a64"
+run -z -f --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
+    printf '%s' "$OUT" | grep -qF "Forced: images named for nt98332-a64, this camera is gk7205v200"; then
+    ok "split layout: -f takes an archive named for a hyphenated model and writes it"
+else
+    bad "split layout, hyphenated foreign-named archive with -f: rc=$RC out='$OUT'"
+fi
+rm -f "$SB"/tmp/firmware.bin.nt98332-a64*
 # Bytes past the squashfs: not what post-image.sh packs, and they would run
 # into the settings. Refused before anything moves.
 split_env split

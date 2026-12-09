@@ -2707,10 +2707,11 @@ pick_image_soc() {
 	echo_c 33 "Forced: images named for $other, this camera is $model"
 }
 
-# The SoC suffixes of the images this run unpacked, one per line.
+# The SoC suffixes of the images this run unpacked, one per line. A model
+# may carry a hyphen of its own (nt98332-a64).
 image_socs_unpacked() {
 	awk '{ n = $0; while (sub(/^[.]\//, "", n)) ;
-		if (match(n, /^(uImage|fitImage|firmware[.]bin|rootfs[.]squashfs|rootfs[.]ubifs)[.][a-z0-9]+$/)) {
+		if (match(n, /^(uImage|fitImage|firmware[.]bin|rootfs[.]squashfs|rootfs[.]ubifs)[.][a-z0-9]+(-[a-z0-9]+)*$/)) {
 			sub(/^.*[.]/, "", n); print n } }' "$unpacked_list" 2>&3 | sort -u
 }
 
