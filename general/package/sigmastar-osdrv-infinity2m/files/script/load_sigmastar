@@ -19,7 +19,7 @@ MODULE=/lib/modules/4.9.84/sigmastar
 TOOL_DIR=/usr/lib/sigmastar
 FBDEV_INI=/usr/share/sigmastar/fbdev.ini
 # MI modules in the SDK's dependency order; each gets /dev/<name>
-MI="mi_sys mi_ao mi_gfx mi_divp mi_vdec mi_ai mi_disp mi_panel"
+MI="mi_sys mi_ao mi_gfx mi_divp mi_vdec mi_ai mi_disp mi_panel mi_venc"
 # Everything an NVR needs, in load order; -r unloads in reverse
 ALL="open_mhal open_mi_common $(for m in $MI; do printf 'open_%s ' $m; done)open_fbdev open_hdmitx open_hdmi"
 
