@@ -3,6 +3,16 @@
 destdir=/mnt
 sysblock=/sys/block
 meminfo=/proc/meminfo
+minfree=/proc/sys/vm/min_free_kbytes
+mountinfo=/proc/self/mountinfo
+filesystems=/proc/filesystems
+moddir=/lib/modules
+devdir=/dev
+logsock=/dev/log
+kmsg=/dev/kmsg
+# How long the read-only pass may take before the card is mounted unchecked.
+# The reporter's 128 GiB exFAT card took under a second (#3140).
+check_secs=60
 
 # Is this device what the camera is running from?
 #
@@ -130,11 +140,85 @@ text() {
 	dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null
 }
 
-# What a checker may use, in KB. MemAvailable arrived in 3.14; the 3.x
-# kernels in this tree have only the parts it is made of.
+# What a checker may use, in KB, or nothing when that cannot be told. 3.14
+# added MemAvailable; on the 3.x kernels in this tree it is estimated the way
+# sysupgrade's mem_available_estimate() does, with si_mem_available()'s
+# arithmetic. Free plus Cached would count tmpfs, which reclaim cannot have.
 avail_kb() {
-	awk '/^MemAvailable:/ { a = $2 } /^(MemFree|Buffers|Cached):/ { f += $2 }
-		END { print (a != "" ? a : f) + 0 }' "${meminfo}"
+	awk -v minfree="$(cat "${minfree}" 2>/dev/null)" '
+		/^MemAvailable:/ { a = $2 }
+		/^MemFree:/ { free = $2; n++ }
+		/^(Active|Inactive)\(file\):/ { pc += $2; n++ }
+		/^SReclaimable:/ { sl = $2; n++ }
+		END {
+			if (a != "") { print a; exit }
+			if (n < 4 || minfree == "") exit
+			wl = int(minfree * 5 / 4)
+			v = free - wl
+			h = int(pc / 2); v += pc - (h < wl ? h : wl)
+			h = int(sl / 2); v += sl - (h < wl ? h : wl)
+			print (v > 0 ? v : 0)
+		}' "${meminfo}" 2>/dev/null
+}
+
+# Whether the running kernel can mount filesystem $1, now or once its module
+# is loaded. Several DVR images ship exfatprogs without an exFAT driver; a card
+# they cannot mount is not theirs to repair.
+kernel_has() {
+	grep -qw "$1" "${filesystems}" 2>/dev/null && return 0
+	[ -n "$(find "${moddir}" -name "$1.ko*" 2>/dev/null | head -n 1)" ]
+}
+
+# Whether anything has block device $1 mounted, under any name. The add path
+# asks /proc/mounts only about /dev/$1, which misses /dev/root and any other
+# alias, and fsck.fat, unlike fsck.exfat, does not open the device O_EXCL.
+# mountinfo carries the device number. An unreadable number counts as in use.
+in_use() {
+	backs_root "$1" && return 0
+	majmin=
+	read -r majmin 2>/dev/null < "${sysblock%/block}/class/block/$1/dev"
+	[ -n "${majmin}" ] || return 0
+	awk -v d="${majmin}" '$3 == d { f = 1 } END { exit !f }' "${mountinfo}" 2>/dev/null
+}
+
+# A checker's last lines and then "rc=<status>". Only the tail is held, so a
+# repair reporting thousands of fixes costs no more memory than one reporting
+# none. The checker volunteers as the OOM killer's first choice: one that does
+# not fit is what dies, not majestic.
+run_checker() {
+	{
+		(
+			{ echo 1000 > /proc/self/oom_score_adj || echo 15 > /proc/self/oom_adj; } 2>/dev/null
+			exec "$@" 2>&1
+		)
+		echo "rc=$?"
+	} | awk '{ l[NR % 6] = $0 } END { for (i = NR - 5; i <= NR; i++) if (i > 0) print l[i % 6] }'
+}
+
+# What card_check says, to syslog or, before there is one, to the kernel's
+# ring. 70 of the board kernels here name /sbin/mdev as their hotplug helper,
+# so a card in the slot at power-on is checked and repaired from the kernel's
+# own event before S01syslogd has started, and logger has nowhere to send the
+# verdict. klogd carries what lands in the ring into syslog once it runs.
+note() {
+	if [ -S "${logsock}" ]; then
+		logger -s -p "daemon.$1" -t "$2" "$3"
+	else
+		case "$1" in
+			err) p=3 ;;
+			warn) p=4 ;;
+			notice) p=5 ;;
+			*) p=6 ;;
+		esac
+		{ echo "<${p}>$2: $3" > "${kmsg}"; } 2>/dev/null
+	fi
+}
+
+# The lines run_checker kept, under the checker's name.
+checker_says() {
+	printf '%s' "${out%rc=*}" | while IFS= read -r line; do
+		note info "$1" "${line}"
+	done
 }
 
 # A card that lost power while mounted is checked before it is mounted again.
@@ -148,18 +232,29 @@ avail_kb() {
 # which mounts the same unrepaired card. #3140.
 #
 # Only a dirty card is checked; a clean one costs one sector read. Only with a
-# checker the image already carries: dosfstools' fsck.fat or exfatprogs'
-# fsck.exfat. And only when it fits in RAM, because the OOM killer stopping a
-# repair halfway is worse than not starting one. fsck.fat holds about 8 bytes
-# per cluster plus about 100 per file: about 37 MB for a 128 GiB FAT32 card at
-# 32 KiB clusters holding a month of one-minute clips. fsck.exfat keeps three
+# checker the image already carries (dosfstools' fsck.fat, exfatprogs'
+# fsck.exfat), for a filesystem the kernel can mount, on a device nothing has
+# mounted. And only when it fits in RAM: fsck.fat holds about 8 bytes per
+# cluster plus about 100 per file, about 37 MB for a 128 GiB FAT32 card at
+# 32 KiB clusters holding a month of one-minute clips; fsck.exfat keeps three
 # bitmaps of one bit per cluster, under 1 MB for the same card.
+#
+# The estimate cannot see the file count, so it only turns away what cannot
+# fit. What decides is a read-only pass (-n) under a time limit: it allocates
+# what the repair will and queues its fixes in memory where the repair writes
+# them (-w), so it is the larger of the two, and killing it -- by the limit, or
+# the OOM killer -- writes nothing. Only a pass that finished and found damage
+# is followed by the repair, which is never interrupted.
 card_check() {
-	dev=$1
+	name=$1
+	dev=${devdir}/${name}
 	if [ "$(text "${dev}" 3 8)" = "EXFAT   " ]; then
 		fs=exfat
 		dirty=$(( $(le "${dev}" 106 2) & 2 ))
 		need=$(( $(le "${dev}" 92 4) * 3 / 8192 + 2048 ))
+		# fsck.exfat -n says 4, errors left, for damage it was not allowed
+		# to fix.
+		damaged=4
 		set -- fsck.exfat -p
 	else
 		# 0xAA55, and the type label mkfs.fat, Windows and cameras all write.
@@ -190,46 +285,69 @@ card_check() {
 		[ "${total}" != 0 ] || total=$(le "${dev}" 32 4)
 		rootsec=$(( ($(le "${dev}" 17 2) * 32 + bps - 1) / bps ))
 		clusters=$(( (total - $(le "${dev}" 14 2) - nfats * fatsz - rootsec) / spc ))
-		fs=fat
+		fs=vfat
 		dirty=$(( dirty & 1 ))
 		need=$(( clusters / 128 + 4096 ))
-		# -w: write each repair as it is made. Without it fsck.fat queues
-		# every change in memory until the end, which the figure above
-		# leaves out.
+		damaged=1
 		set -- fsck.fat -a -w
 	fi
 
 	[ "${dirty}" != 0 ] || return 0
 
+	say() { note "$1" automount "${dev} was not cleanly unmounted; $2"; }
+
 	if ! command -v "$1" >/dev/null 2>&1; then
-		logger -s -p daemon.warn -t automount \
-			"${dev} was not cleanly unmounted; this image has no $1 to check it"
+		say warn "this image has no $1 to check it"
 		return 0
 	fi
-
+	if ! kernel_has "${fs}"; then
+		say warn "this kernel cannot mount ${fs}, leaving it untouched"
+		return 0
+	fi
+	if in_use "${name}"; then
+		say warn "it is already in use, not checking it"
+		return 0
+	fi
 	avail=$(avail_kb)
+	if [ -z "${avail}" ]; then
+		say warn "free memory cannot be told, mounting it unchecked"
+		return 0
+	fi
 	if [ "${need}" -gt "${avail}" ]; then
-		logger -s -p daemon.warn -t automount \
-			"${dev} was not cleanly unmounted; checking it needs ~${need} KB and ${avail} KB is available, mounting it unchecked"
-		[ "${fs}" = fat ] && logger -s -p daemon.warn -t automount \
+		say warn "checking it needs ~${need} KB and ${avail} KB is available, mounting it unchecked"
+		[ "${fs}" = vfat ] && note warn automount \
 			"exFAT on the same card needs a fraction of that to check"
 		return 0
 	fi
 
-	logger -s -p daemon.notice -t automount \
-		"${dev} was not cleanly unmounted; checking it with $1"
-	out=$("$@" "${dev}" 2>&1)
-	rc=$?
-	printf '%s\n' "${out}" | tail -n 5 | logger -p daemon.info -t "$1"
+	say notice "checking it with $1"
+	out=$(run_checker timeout "${check_secs}" "$1" -n "${dev}")
+	rc=${out##*rc=}
 	case "${rc}" in
-		0) logger -s -p daemon.notice -t automount "${dev}: no errors" ;;
-		1) logger -s -p daemon.notice -t automount "${dev}: repaired" ;;
-		*) logger -s -p daemon.err -t automount "${dev}: $1 exited ${rc}, mounting it as it is" ;;
+		0)
+			note notice automount "${dev}: no errors"
+			return 0
+			;;
+		"${damaged}") ;;
+		*)
+			checker_says "$1"
+			note warn automount \
+				"${dev}: the read-only check stopped (${rc}) within ${check_secs}s, mounting it unchecked"
+			return 0
+			;;
+	esac
+
+	out=$(run_checker "$@" "${dev}")
+	rc=${out##*rc=}
+	checker_says "$1"
+	case "${rc}" in
+		0 | 1) note notice automount "${dev}: repaired" ;;
+		*) note err automount "${dev}: $1 exited ${rc}, mounting it as it is" ;;
 	esac
 }
 
 my_mount() {
-	card_check "/dev/$1"
+	card_check "$1"
 
 	mkdir -p "${destdir}/$1" || exit 1
 
@@ -316,6 +434,18 @@ has_medium() {
 	[ "${sectors}" != 0 ]
 }
 
+# One add or remove at a time per device. A card already in the slot at boot
+# is announced twice -- by the kernel's own hotplug event and by mdev -s -- and
+# two copies of this script ran side by side on the same partition (#3158).
+# Two repairs at once would each write a FAT the other is reading. The lock is
+# taken on the device node, the one writable thing that exists this early, and
+# is advisory, so fsck and mount never see it. `command` keeps a node that has
+# already gone from killing the shell the way a failed `exec` redirection does;
+# with nothing to lock, there is nothing left to repair either.
+lock_device() {
+	{ command exec 9< "${devdir}/$1"; } 2>/dev/null && flock 9
+}
+
 case "${ACTION}" in
 	add|"")
 		# An empty name collapses every path below onto its parent: mkdir -p
@@ -324,6 +454,8 @@ case "${ACTION}" in
 		# squashfs provides. The tree has been here before: "sysupgrade: ship
 		# /ram, and stop rmdir turning it into a whiteout".
 		[ -n "${MDEV}" ] || exit 0
+
+		lock_device "${MDEV}"
 
 		# Whatever this name had mounted goes first, before the guard below
 		# can decide the device is no longer ours to hold. A disk mounted
@@ -382,6 +514,7 @@ case "${ACTION}" in
 	remove)
 		[ -n "${MDEV}" ] || exit 0
 
+		lock_device "${MDEV}"
 		my_umount ${MDEV} gone
 		;;
 esac
