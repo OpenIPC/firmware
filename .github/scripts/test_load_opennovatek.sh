@@ -39,7 +39,9 @@ insmod() {
 }
 rmmod() {
 	echo "rmmod $1" >>"$CALLS"
-	case " ${BUSY:-} " in *" ${1#open_} "*) return 1 ;; esac
+	case " ${BUSY:-} " in *" ${1#open_} "*)
+		echo "rmmod: can't unload module '$1': Resource temporarily unavailable" >&2; return 1 ;;
+	esac
 	grep -v "^$(echo "$1" | tr - _) " "$PROC_MODULES" >"$PROC_MODULES.new" || :
 	mv "$PROC_MODULES.new" "$PROC_MODULES"
 }
@@ -93,13 +95,14 @@ for f in "$dir"/*/load_novatek; do
 	fi
 
 	# A module that must load and does not: the rest are still tried,
-	# it is logged as an error, and the status is 1.
+	# it is logged as an error with insmod's own message, and the status
+	# is 1.
 	: >"$CALLS"; : >"$PROC_MODULES"
 	FAIL=$first
 	run "$f" -i
 	n=$(grep -c '^insmod' "$CALLS")
 	if [ $rc -eq 1 ] && [ "$n" -eq "$(echo "$list" | wc -l)" ] &&
-		grep -q "logger -s -p daemon.err -t novatek insmod open_$first failed" "$CALLS"; then
+		grep -q "logger -s -p daemon.err -t novatek insmod open_$first failed: insmod: can't insert .*: No such device" "$CALLS"; then
 		ok "$board: a required module that fails: logged, the rest loaded, status 1"
 	else
 		bad "$board: open_$first failing: rc=$rc, $n insmods"
@@ -137,7 +140,8 @@ for f in "$dir"/*/load_novatek; do
 	BUSY=$first
 	run "$f" -r
 	if [ $rc -eq 1 ] && [ "$(wc -l <"$PROC_MODULES")" -eq 1 ] &&
-		grep -q "^open_$(echo "$first" | tr - _) " "$PROC_MODULES"; then
+		grep -q "^open_$(echo "$first" | tr - _) " "$PROC_MODULES" &&
+		grep -q "daemon.err -t novatek rmmod open_$first failed: rmmod: can't unload" "$CALLS"; then
 		ok "$board: -r with a busy module: the rest unloaded, status 1"
 	else
 		bad "$board: -r with $first busy: rc=$rc, left $(wc -l <"$PROC_MODULES")"

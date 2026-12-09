@@ -90,8 +90,7 @@ insert_ko() {
 					logger -p daemon.info -t novatek "open_$mod not loaded: no such chip on this board"
 					;;
 				*)
-					echo "$err" >&2
-					logger -s -p daemon.err -t novatek "insmod open_$mod failed"
+					logger -s -p daemon.err -t novatek "insmod open_$mod failed: $err"
 					rc=1
 					;;
 				esac
@@ -113,8 +112,8 @@ remove_ko() {
 			[ -n "$mod" ] || continue
 			mod=${mod#\?}
 			loaded "$mod" || continue
-			if ! rmmod "open_$mod"; then
-				logger -s -p daemon.err -t novatek "rmmod open_$mod failed"
+			if ! err=$(rmmod "open_$mod" 2>&1); then
+				logger -s -p daemon.err -t novatek "rmmod open_$mod failed: $err"
 				rc=1
 			fi
 		done
