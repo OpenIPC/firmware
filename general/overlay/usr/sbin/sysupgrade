@@ -1011,24 +1011,30 @@ nor_split_soc() {
 	echo "$n" | sed 's/.*-//'
 }
 
-# The SoC a rootfs under $1 was built for: its /etc/hostname,
-# "openipc-<soc>", says. The second word; or the SoC whole -- a hyphenated
-# one (nt98332-a64) included -- when the image's own BUILD_PLATFORM
-# (<soc>_<variant>[_<device>]) names the same SoC as its hostname, whatever
-# camera reads it; or, for an image without a BUILD_PLATFORM, a hyphenated
-# model whole when the hostname is exactly that of this camera's model or
-# its platform's. An image whose BUILD_PLATFORM names another SoC than its
-# hostname gets the second word.
+# The SoC a rootfs under $1 was built for. Its /etc/hostname, "openipc-<soc>",
+# and its own BUILD_PLATFORM (<soc>_<variant>[_<device>]) say:
+# - the two agree: that SoC, whole -- a hyphenated one (nt98332-a64) too;
+# - they disagree, and either names a hyphenated model: BUILD_PLATFORM's, so
+#   that a 64-bit image is never read as its 32-bit sibling, nor the reverse;
+# - no BUILD_PLATFORM: a hyphenated model whole when the hostname is exactly
+#   that of this camera's model or its platform's;
+# - otherwise, as always: the hostname's second word.
 rootfs_soc() {
 	local h m p
 	h=$(head -1 "$1/etc/hostname" 2>&3)
 	p=$(get_system_platform "$1")
 	p=${p%%_*}
-	[ -n "$p" ] && [ "$h" = "openipc-$p" ] && echo "$p" && return 0
-	[ -z "$p" ] && for m in "$model" "$platform_soc"; do
-		case "$m" in *-*) ;; *) continue ;; esac
-		[ "$h" = "openipc-$m" ] && echo "$m" && return 0
-	done
+	if [ -n "$p" ]; then
+		[ "$h" = "openipc-$p" ] && echo "$p" && return 0
+		case "$p ${h#openipc-}" in
+		*-*) echo "$p"; return 0 ;;
+		esac
+	else
+		for m in "$model" "$platform_soc"; do
+			case "$m" in *-*) ;; *) continue ;; esac
+			[ "$h" = "openipc-$m" ] && echo "$m" && return 0
+		done
+	fi
 	echo "$h" | cut -d- -f2
 }
 
