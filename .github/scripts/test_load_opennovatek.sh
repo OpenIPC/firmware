@@ -5,7 +5,8 @@
 # Runs each real script under busybox sh, as S70vendor does on the camera,
 # from a wrapper that defines insmod, rmmod and logger as shell functions and
 # points PROC_MODULES at a file standing in for /proc/modules. insmod fails
-# for the modules named in FAIL (ENODEV) and rmmod for those in BUSY.
+# for the modules named in FAIL (ENODEV) and in BAD (a bad parameter), and
+# rmmod for those in BUSY.
 # SCRIPT_DIR runs the suite against other copies of the scripts (the
 # comment-stripped ones that ship).
 
@@ -30,6 +31,9 @@ insmod() {
 	echo "insmod $m" >>"$CALLS"
 	case " ${FAIL:-} " in *" ${m#open_} "*)
 		echo "insmod: can't insert '$1': No such device" >&2; return 1 ;;
+	esac
+	case " ${BAD:-} " in *" ${m#open_} "*)
+		echo "insmod: can't insert '$1': Invalid argument" >&2; return 1 ;;
 	esac
 	echo "$(echo "$m" | tr - _) 16384 0 - Live 0x0" >>"$PROC_MODULES"
 }
@@ -59,7 +63,7 @@ for f in "$dir"/*/load_novatek; do
 	optional=$(echo "$list" | sed -n 's/^?//p' | tr '\n' ' ')
 	first=$(echo "$list" | sed -n '1{s/^?//;p;}')
 	CALLS=$work/calls PROC_MODULES=$work/modules
-	export FAIL= BUSY=
+	export FAIL= BAD= BUSY=
 
 	: >"$CALLS"; : >"$PROC_MODULES"
 	run "$f" -i
@@ -112,6 +116,17 @@ for f in "$dir"/*/load_novatek; do
 		else
 			bad "$board: optional $optional failing: rc=$rc, $(grep logger "$CALLS" | tr '\n' ';')"
 		fi
+		# Any other failure of an optional module is one.
+		: >"$CALLS"; : >"$PROC_MODULES"
+		FAIL=
+		BAD=$optional
+		run "$f" -i
+		if [ $rc -eq 1 ] && grep -q 'daemon.err' "$CALLS" && ! grep -q 'daemon.info' "$CALLS"; then
+			ok "$board: an optional module that fails otherwise ($optional): an error, status 1"
+		else
+			bad "$board: optional $optional with a bad parameter: rc=$rc, $(grep logger "$CALLS" | tr '\n' ';')"
+		fi
+		BAD=
 	fi
 
 	# A module still in use: the others are unloaded, the status is 1.

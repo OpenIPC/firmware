@@ -71,9 +71,9 @@ loaded() {
 	grep -q "^open_$(echo "$1" | tr - _) " "$PROC_MODULES"
 }
 
-# Every module is tried, in order; the status is 1 if one that must load
-# did not. A name with a ? before it is a chip a board may not fit: its
-# module refusing to load (ENODEV) is noted, not an error.
+# Every module is tried, in order; the status is 1 if one did not load. A
+# name with a ? before it is a chip a board may not fit: its module finding
+# no chip (ENODEV) is noted, not an error; any other failure is one.
 insert_ko() {
 	echo "$MODULES" | {
 		rc=0
@@ -85,12 +85,17 @@ insert_ko() {
 			esac
 			loaded "$mod" && continue
 			# shellcheck disable=SC2086
-			if [ -n "$opt" ]; then
-				insmod "$KO/open_$mod.ko" $args 2>/dev/null ||
+			if ! err=$(insmod "$KO/open_$mod.ko" $args 2>&1); then
+				case "$opt:$err" in
+				1:*"No such device"*)
 					logger -p daemon.info -t novatek "open_$mod not loaded: no such chip on this board"
-			elif ! insmod "$KO/open_$mod.ko" $args; then
-				logger -s -p daemon.err -t novatek "insmod open_$mod failed"
-				rc=1
+					;;
+				*)
+					echo "$err" >&2
+					logger -s -p daemon.err -t novatek "insmod open_$mod failed"
+					rc=1
+					;;
+				esac
 			fi
 			# where the HDAL writes its logs when asked to dump them
 			if [ "$mod" = log ] && loaded log; then
