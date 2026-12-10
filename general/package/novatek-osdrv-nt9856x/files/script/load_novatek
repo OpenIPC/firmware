@@ -100,6 +100,9 @@ insert_ko() {
     insmod hdal/kdrv_audioio/kdrv_audio/nvt_kdrv_audio.ko
     insmod hdal/kflow_audiocapture/unit/kflow_audiocap.ko
     insmod hdal/kflow_audioout/unit/kflow_audioout.ko
+    # The external codec that audio capture can select for a board whose
+    # microphone comes in over I2S. It has no hardware behind it.
+    insmod hdal/aud_emu/nvt_aud_emu.ko
     insmod hdal/kdrv_audioio/audlib_aac/nvt_audlib_aac.ko
     insmod hdal/kdrv_audioio/audlib_g711/nvt_audlib_g711.ko
     insmod hdal/kdrv_audioio/audlib_aec/nvt_audlib_aec.ko
