@@ -8,8 +8,11 @@ config BR2_PACKAGE_SGSNPU_MODELS
 	  sigmastar-osdrv-infinity6e), for majestic's object detection. Eight
 	  classes: person, bicycle, car, motorcycle, bus, truck, cat and dog
 	  (majestic reports them as human, vehicle and animal), and the
-	  licence-plate models majestic reads plates with (lpr.enabled):
-	  three IPU networks and their decoder. 2.6 MB in a squashfs for the
-	  detector, 2.9 MB for the plates. AGPL-3.0.
+	  licence-plate model majestic reads plates with (lpr.enabled),
+	  lpr-world-v2: Russian and Soviet-era, Dutch, German, Belgian,
+	  French, Polish, Spanish, Italian and Chinese plates, and each one's
+	  country; three IPU networks, their decoder and the country head.
+	  2.6 MB in a squashfs for the detector, 4.4 MB for the plates.
+	  AGPL-3.0.
 
 	  https://github.com/OpenIPC/sgsnpu-models

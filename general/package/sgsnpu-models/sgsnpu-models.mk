@@ -9,21 +9,22 @@
 # compiled for one IPU: infinity6c's releases are vN, infinity6e's i6e-vN
 # (SGS_IPU_SDK v1.2.2), with the same file names.
 ifeq ($(OPENIPC_SOC_FAMILY),infinity6e)
-SGSNPU_MODELS_VERSION = i6e-v1
+SGSNPU_MODELS_VERSION = i6e-v2
 else
-SGSNPU_MODELS_VERSION = v3
+SGSNPU_MODELS_VERSION = v4
 endif
 SGSNPU_MODELS_SITE = https://github.com/OpenIPC/sgsnpu-models/releases/download/$(SGSNPU_MODELS_VERSION)
 SGSNPU_MODELS_SOURCE = yolov8n.img
 # The model's <name>.json is what majestic's object-detection presets mean
 # for it, measured by the same release; majestic reads it beside the model.
-# The lpr_* files are majestic's licence-plate reading (lpr.enabled): three
-# IPU networks and the decoder it runs on the CPU.
-# The two .json are the plate models' manifests, what majestic's dataset
-# samples of them are described by; without them it keeps none. infinity6c
-# has them from v3.
-SGSNPU_MODELS_LPR = lpr_spotter.img lpr_stn.img lpr_rec.img lpr_dec.bin \
-	lpr_spotter.json lpr_recognizer.json
+# The lpr-* files are majestic's licence-plate reading (lpr.enabled): the
+# named set lpr-world-v2 -- one recognizer for Russian and Soviet-era, Dutch,
+# German, Belgian, French, Polish, Spanish, Italian and Chinese plates, and
+# a country head -- whose manifest, lpr-world-v2.json, names its files and
+# the spotter it was made with, lpr-spotter-v13b. Three IPU networks, the
+# decoder and the country head majestic runs on the CPU.
+SGSNPU_MODELS_LPR = lpr-spotter-v13b.img lpr-spotter-v13b.json lpr-world-v2.json \
+	lpr-world-v2-stn.img lpr-world-v2-rec.img lpr-world-v2-dec.bin lpr-world-v2-region.bin
 SGSNPU_MODELS_EXTRA_DOWNLOADS = yolov8n.json $(SGSNPU_MODELS_LPR)
 SGSNPU_MODELS_LICENSE = AGPL-3.0
 
