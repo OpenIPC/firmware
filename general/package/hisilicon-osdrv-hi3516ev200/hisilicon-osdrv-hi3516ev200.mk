@@ -140,9 +140,9 @@ define HISILICON_OSDRV_HI3516EV200_INSTALL_TARGET_CMDS
 	# $(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(HISILICON_OSDRV_HI3516EV200_PKGDIR)/files/lib/libtde.so
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(HISILICON_OSDRV_HI3516EV200_PKGDIR)/files/lib/libupvqe.so
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(HISILICON_OSDRV_HI3516EV200_PKGDIR)/files/lib/libVoiceEngine.so
-	$(foreach lib,$(HISILICON_OSDRV_HI3516EV200_VQE_LIBS), \
-		$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(HISILICON_OSDRV_HI3516EV200_PKGDIR)/files/lib/$(lib) ; \
-	)
+	$(if $(HISILICON_OSDRV_HI3516EV200_VQE_LIBS), \
+		$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ \
+			$(addprefix $(HISILICON_OSDRV_HI3516EV200_PKGDIR)/files/lib/,$(HISILICON_OSDRV_HI3516EV200_VQE_LIBS)))
 endef
 
 $(eval $(generic-package))

@@ -126,9 +126,9 @@ define HISILICON_OSDRV_HI3516CV6XX_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(HISILICON_OSDRV_HI3516CV6XX_PKGDIR)/files/script/set_allocator
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib/sensors
-	$(foreach lib,$(HISILICON_OSDRV_HI3516CV6XX_SENSOR_BLOBS), \
-		$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/sensors $(HISILICON_OSDRV_HI3516CV6XX_PKGDIR)/files/sensor/$(lib) ; \
-	)
+	$(if $(HISILICON_OSDRV_HI3516CV6XX_SENSOR_BLOBS), \
+		$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/sensors \
+			$(addprefix $(HISILICON_OSDRV_HI3516CV6XX_PKGDIR)/files/sensor/,$(HISILICON_OSDRV_HI3516CV6XX_SENSOR_BLOBS)))
 
 	# Sensor profiles. majestic, given no isp.sensorConfig, takes the files
 	# in /etc/sensors whose name starts with the detected sensor. With
