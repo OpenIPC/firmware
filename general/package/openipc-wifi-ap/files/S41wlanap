@@ -28,8 +28,6 @@
 #   wlanapssid=<name>           override SSID (default: OpenIPC_<last4mac>)
 #   wlanappass=<pass>           WPA passphrase (8..63 chars; auto-generated
 #                               as 12 unambiguous lowercase/digit chars if unset)
-#   wlanapsec=<mode>            wpa2 (default) | wpa | wpa-wpa2 | open
-#   wlanapcipher=<cipher>       ccmp (default) | tkip | ccmp-tkip
 #   wlanapip=<ipv4>             override AP IP (default: 192.168.42.1)
 
 STA_IFACE=wlan0
@@ -66,8 +64,6 @@ env_wlanssid=
 env_wlanapip=
 env_wlanapssid=
 env_wlanappass=
-env_wlanapsec=
-env_wlanapcipher=
 
 say() {
 	logger -t wlanap "$*" 2>/dev/null || true
@@ -81,8 +77,6 @@ refresh_env() {
 	env_wlanapip=
 	env_wlanapssid=
 	env_wlanappass=
-	env_wlanapsec=
-	env_wlanapcipher=
 	while IFS='=' read -r k v; do
 		case "$k" in
 			wlanap) env_wlanap=$v ;;
@@ -90,8 +84,6 @@ refresh_env() {
 			wlanapip) env_wlanapip=$v ;;
 			wlanapssid) env_wlanapssid=$v ;;
 			wlanappass) env_wlanappass=$v ;;
-			wlanapsec) env_wlanapsec=$v ;;
-			wlanapcipher) env_wlanapcipher=$v ;;
 		esac
 	done <<EOF
 $(fw_printenv 2>/dev/null)
@@ -343,36 +335,22 @@ ap_start() {
 	ssid_hex=$(printf '%s' "$ssid" | od -v -An -tx1 | tr -d ' \n')
 
 	ap_sec=wpa2
-	proto="RSN"
-	case "$env_wlanapsec" in
-		wpa|WPA) ap_sec=wpa; proto="WPA" ;;
-		wpa-wpa2|combo|WPA-WPA2|COMBO) ap_sec=wpa-wpa2; proto="RSN WPA" ;;
-		open|OPEN) ap_sec=open ;;
-	esac
-	pairwise="CCMP"
-	case "$env_wlanapcipher" in
-		tkip|TKIP) pairwise="TKIP" ;;
-		ccmp-tkip|combo|CCMP-TKIP|COMBO) pairwise="CCMP TKIP" ;;
-	esac
-
 	pass=
 	psk=
 	open_ap=0
 	if [ "$sec_mode" = setup ]; then
 		pass=$(read_saved_pass)
 		rc=$?
-		if [ "$rc" -eq 0 ] && [ "$ap_sec" != open ]; then
+		if [ "$rc" -eq 0 ]; then
 			psk=$(printf '%s\n' "$pass" | wpa_passphrase "$ssid" 2>/dev/null | sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p')
 			[ -n "$psk" ] || return 1
-		elif [ "$rc" -eq 2 ] && [ "$ap_sec" != open ]; then
+		elif [ "$rc" -eq 2 ]; then
 			say "invalid preset wlanappass; refusing to start open setup AP"
 			return 1
 		else
 			open_ap=1
 			ap_sec=open
 		fi
-	elif [ "$ap_sec" = open ]; then
-		open_ap=1
 	else
 		pass=$(ensure_ap_pass) || return 1
 		psk=$(printf '%s\n' "$pass" | wpa_passphrase "$ssid" 2>/dev/null | sed -n 's/^[[:space:]]*psk=\([0-9a-f]\{64\}\)$/\1/p')
@@ -408,9 +386,9 @@ ap_start() {
 			if [ "$open_ap" = 1 ]; then
 				printf '\tkey_mgmt=NONE\n'
 			else
-				printf '\tproto=%s\n' "$proto"
+				printf '\tproto=RSN\n'
 				printf '\tkey_mgmt=WPA-PSK\n'
-				printf '\tpairwise=%s\n' "$pairwise"
+				printf '\tpairwise=CCMP\n'
 				printf '\tpsk=%s\n' "$psk"
 			fi
 			printf '}\n'
@@ -471,12 +449,10 @@ ap_start() {
 		printf 'sec=%s\n' "$ap_sec"
 	} > "$AP_STATE_FILE"
 
-	if [ "$sec_mode" = setup ] && [ "$open_ap" = 1 ]; then
+	if [ "$open_ap" = 1 ]; then
 		say "setup AP started on $AP_IFACE (open, ${SETUP_TIMEOUT}s window): SSID=$ssid IP=$ip"
-	elif [ "$open_ap" = 1 ]; then
-		say "AP started on $AP_IFACE (open): SSID=$ssid IP=$ip"
 	else
-		say "AP started on $AP_IFACE ($ap_sec/$pairwise): SSID=$ssid IP=$ip"
+		say "AP started on $AP_IFACE (WPA2-PSK): SSID=$ssid IP=$ip"
 	fi
 	return 0
 }

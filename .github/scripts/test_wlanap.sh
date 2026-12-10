@@ -456,24 +456,24 @@ else
     bad "concurrent setup: unclaimed did not start wlan1 AP"; cat "$LOG" 2>/dev/null || true
 fi
 
-# Case 16: wlanapsec=wpa-wpa2 + wlanapcipher=ccmp-tkip and /var/run/wlanap/state
+# Case 16: /var/run/wlanap/state file + managed mode stays WPA2-PSK CCMP
 reset_state
 enable_wlan1
 echo "always" > "$SB/env/wlanap"
 echo "HomeWiFi" > "$SB/env/wlanssid"
-echo "wpa-wpa2" > "$SB/env/wlanapsec"
-echo "ccmp-tkip" > "$SB/env/wlanapcipher"
+echo "open" > "$SB/env/wlanapsec"
+echo "tkip" > "$SB/env/wlanapcipher"
 echo 1 > "$SB/sys/class/net/wlan0/carrier"
 echo 10.10.40.175 > "$SB/sta_ip"
 "$SHELL_UNDER_TEST" "$SB/S41wlanap" start
 if wait_for 6 test -f "$RUN/state" && \
-   grep -q "proto=RSN WPA" "$RUN/wpa_ap.conf" && \
-   grep -q "pairwise=CCMP TKIP" "$RUN/wpa_ap.conf" && \
+   grep -q "proto=RSN$" "$RUN/wpa_ap.conf" && \
+   grep -q "pairwise=CCMP$" "$RUN/wpa_ap.conf" && \
    grep -q "^mode=always$" "$RUN/state" && \
-   grep -q "^sec=wpa-wpa2$" "$RUN/state"; then
-    ok "wlanapsec=wpa-wpa2 + wlanapcipher=ccmp-tkip + state file work"
+   grep -q "^sec=wpa2$" "$RUN/state"; then
+    ok "managed AP enforces WPA2-PSK CCMP and writes runtime state file"
 else
-    bad "wlanapsec/wlanapcipher/state check failed"; cat "$RUN/wpa_ap.conf" "$RUN/state" "$LOG" 2>/dev/null || true
+    bad "managed WPA2-PSK/state check failed"; cat "$RUN/wpa_ap.conf" "$RUN/state" "$LOG" 2>/dev/null || true
 fi
 
 reset_state
