@@ -32,6 +32,9 @@ int LIM_ACTIVE = 0;
  * through coil_set() and every coil export starts at coil_off(). */
 int COIL_ACTIVE = 1;
 
+/* Axis-select polarity for 5-pin heads (`ptz_select_invert`): 0 -> 0=pan, 1=tilt; 1 -> 1=pan, 0=tilt. */
+int SELECT_INVERT = 0;
+
 /* Set by SIGINT/SIGTERM/SIGHUP, and nothing else is done in the handler. A
  * move killed mid-step would otherwise skip the writes that switch its coils
  * off and leave the last energised ones driving: a stepper heating while it
@@ -87,11 +90,13 @@ void gpio_clean(int error) {
 		if (PAN_FDS[i] != -1) {
 			close(PAN_FDS[i]);
 		}
-		if (TILT_FDS[i] != -1) {
-			close(TILT_FDS[i]);
-		}
 		gpio_release(PAN_PINS[i], coil_off());
-		gpio_release(TILT_PINS[i], coil_off());
+		if (SELECT_PIN == -1) {
+			if (TILT_FDS[i] != -1) {
+				close(TILT_FDS[i]);
+			}
+			gpio_release(TILT_PINS[i], coil_off());
+		}
 	}
 
 	if (SELECT_FD != -1) {
@@ -313,27 +318,51 @@ void limits_config(int check_motor_pins) {
 	}
 }
 
-/* Strict like ptz_limits: a typo must not flip every coil on, so anything
- * but a lone 0 or 1 -- the whole value, at most one trailing newline --
- * keeps the default and says so. */
-void coil_config(void) {
-	FILE *fp = popen("fw_printenv -n ptz_coil_active 2>/dev/null", "r");
+/* Parse a strict 0/1 U-Boot env flag into *out.
+ * Returns 1 on valid value, 0 if unset/unreadable, -1 if invalid. */
+static int env_bit(const char *name, int *out) {
+	char cmd[64];
+	int len = snprintf(cmd, sizeof(cmd), "fw_printenv -n %s 2>/dev/null", name);
+	if (len < 0 || (size_t)len >= sizeof(cmd)) {
+		return 0;
+	}
+	FILE *fp = popen(cmd, "r");
 	if (fp == NULL) {
-		return;
+		return 0;
 	}
 	char value[8];
 	size_t n = fread(value, 1, sizeof(value), fp);
 	pclose(fp);
 	if (n == 0) {
-		return;		/* unset */
+		return 0;
 	}
 	if (n == 2 && value[1] == '\n') {
 		n = 1;
 	}
-	if (n == 1 && value[0] == '0') {
-		COIL_ACTIVE = 0;
-	} else if (n != 1 || value[0] != '1') {
+	if (n == 1 && (value[0] == '0' || value[0] == '1')) {
+		*out = value[0] - '0';
+		return 1;
+	}
+	return -1;
+}
+
+void coil_config(void) {
+	int v = COIL_ACTIVE;
+	int rc = env_bit("ptz_coil_active", &v);
+	if (rc > 0) {
+		COIL_ACTIVE = v;
+	} else if (rc < 0) {
 		printf("ptz_coil_active: expected 0 or 1 - coils stay active-high\n");
+	}
+}
+
+void select_config(void) {
+	int v = SELECT_INVERT;
+	int rc = env_bit("ptz_select_invert", &v);
+	if (rc > 0) {
+		SELECT_INVERT = v;
+	} else if (rc < 0) {
+		printf("ptz_select_invert: expected 0 or 1 - select polarity stays default (0=pan, 1=tilt)\n");
 	}
 }
 
@@ -493,7 +522,7 @@ void axis_run(const int pins[4], const int fds[4], int level, int steps, int del
 	/* select first: the back-off below drives the coils too, and on a
 	 * shared-coil head they still belong to the other axis until here */
 	if (SELECT_PIN != -1) {
-		gpio_set(SELECT_FD, SELECT_PIN, level);
+		gpio_set(SELECT_FD, SELECT_PIN, level ^ SELECT_INVERT);
 		delay_us(100);
 	}
 
@@ -575,10 +604,15 @@ int main(int argc, char *argv[]) {
 
 	gpio_config();
 	coil_config();
+	if (SELECT_PIN != -1) {
+		select_config();
+	}
 	limits_config(1);
 	for (int i = 0; i < 4; i++) {
 		gpio_export(PAN_PINS[i], coil_off());
-		gpio_export(TILT_PINS[i], coil_off());
+		if (SELECT_PIN == -1) {
+			gpio_export(TILT_PINS[i], coil_off());
+		}
 	}
 
 	if (SELECT_PIN != -1) {
@@ -587,7 +621,7 @@ int main(int argc, char *argv[]) {
 
 	for (int i = 0; i < 4; i++) {
 		PAN_FDS[i] = gpio_open(PAN_PINS[i]);
-		TILT_FDS[i] = gpio_open(TILT_PINS[i]);
+		TILT_FDS[i] = (SELECT_PIN == -1) ? gpio_open(TILT_PINS[i]) : PAN_FDS[i];
 	}
 
 	if (SELECT_PIN != -1) {

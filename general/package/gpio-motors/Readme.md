@@ -49,6 +49,12 @@ far. Pad GPIO0_6 (gpio 6) boots as `FLASH_TRIG`, so mux it first:
 `devmem 0x200f0008 32 0`. Home each motor against its negative stop. From
 there zoom has about 370 safe steps and focus about 510.
 
+#### SSC325, Mercury MS200C (5-pin shared-coil, inverted select)
+```
+fw_setenv ptz_gpio '53 52 47 46 80'
+fw_setenv ptz_select_invert 1
+```
+
 #### SSC337DE, Foscam
 ```
 fw_setenv gpio_motors '1 2 12 13 62 63 64 65'
@@ -130,6 +136,17 @@ fw_setenv ptz_coil_active 0
 Without this setting, on an active-low board both motors stay energised after
 every move and overheat. Without `ptz_coil_active`, or with `1`, nothing
 changes. Any other value keeps the default and prints a message.
+
+## Inverted axis-select pin (optional)
+
+On 5-pin shared-coil heads, the fifth GPIO selects the active axis: by default
+`0` selects pan and `1` selects tilt. Some boards wire the mux the other way
+round (`1` for pan, `0` for tilt):
+```
+fw_setenv ptz_select_invert 1
+```
+Without `ptz_select_invert`, or with `0`, nothing changes. Ignored on 8-pin
+heads. Any other value keeps the default and prints a message.
 
 ## More info
 
