@@ -7,7 +7,7 @@
 # Built and published by that repository's release workflow, never by hand:
 # each asset traces to the commit and run that compiled it, and to the RV1126
 # that precompiled it (rknn-toolkit 1.7.7 precompiles on a board only).
-RKNPU_MODELS_VERSION = v3
+RKNPU_MODELS_VERSION = v4
 RKNPU_MODELS_SITE = https://github.com/OpenIPC/rknpu-models/releases/download/$(RKNPU_MODELS_VERSION)
 # Each release's assets keep their names and change their bytes, so each
 # release has a download directory of its own: a shared download cache then
@@ -17,12 +17,14 @@ RKNPU_MODELS_SOURCE = yolov8n.rknn
 # What each class channel is to majestic, the presets' thresholds measured on
 # the board, and the model's labels and input; majestic reads it beside the
 # model.
-# The lpr_* files are majestic's licence-plate reading (lpr.enabled): three
-# NPU networks, the STN's head and the recognizer's decoder, both run on the
-# CPU; the two .json are the plate models' manifests, which majestic's
-# dataset samples of them are described by.
-RKNPU_MODELS_LPR = lpr_spotter.rknn lpr_stn.rknn lpr_rec.rknn lpr_stn_head.bin \
-	lpr_dec.bin lpr_spotter.json lpr_recognizer.json
+# The lpr-* files are majestic's licence-plate reading (lpr.enabled): the
+# named set lpr-world-v2 -- one recognizer for nine countries' plates and a
+# country head -- whose manifest, lpr-world-v2.json, names its files and the
+# spotter lpr-spotter-v13b. Three NPU networks; the STN's head (named after
+# the STN), the decoder and the country head run on the CPU.
+RKNPU_MODELS_LPR = lpr-spotter-v13b.rknn lpr-spotter-v13b.json lpr-world-v2.json \
+	lpr-world-v2-stn.rknn lpr-world-v2-stn_head.bin lpr-world-v2-rec.rknn \
+	lpr-world-v2-dec.bin lpr-world-v2-region.bin
 RKNPU_MODELS_EXTRA_DOWNLOADS = yolov8n.json $(RKNPU_MODELS_LPR)
 RKNPU_MODELS_LICENSE = AGPL-3.0
 
