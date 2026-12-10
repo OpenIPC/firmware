@@ -5889,6 +5889,8 @@ HDAL_EOF
 cp "$HDAL_DIR/stopped" "$HDAL_DIR/overlap"
 printf '   Pool-05: Phy[0x06000000~0x06100000], Vir[0x87000000~0x87100000] Size=0x00100000, vdoenc.o[0].max\n' >> "$HDAL_DIR/overlap"
 cp "$HDAL_DIR/stopped" "$HDAL_DIR/dual_ddr"
+cp "$HDAL_DIR/stopped" "$HDAL_DIR/malformed"
+printf '   Pool-05: Phy[?~?], Vir[0x87000000~0x87100000] Size=0x00100000, vdoenc.o[0].max\n' >> "$HDAL_DIR/malformed"
 printf '   Pool-05: Phy[0x10000000~0x12000000], Vir[0x90000000~0x92000000] Size=0x02000000, ddr2 pool\n' >> "$HDAL_DIR/dual_ddr"
 
 mmz_fn=$(sed -n '/^mmz_free_region()/,/^}/p' "$SRC")
@@ -5907,6 +5909,11 @@ hdal_dual=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/dual_ddr" dash
 [ "$hdal_dual" = "95436800 38776832" ] \
     && ok "mmz_free_region ignores a disjoint pool on another DDR controller" \
     || bad "mmz_free_region failed on disjoint dual-DDR pool: [$hdal_dual]"
+if HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/malformed" dash -c "$mmz_fn; mmz_free_region" >/dev/null 2>&1 3>/dev/null; then
+    bad "mmz_free_region must refuse a Novatek map with a pool row it cannot parse"
+else
+    ok "mmz_free_region refuses a Novatek map with a pool row it cannot parse"
+fi
 rm -rf "$HDAL_DIR"
 
 msp=$(awk '/^mmz_stage_possible\(\)/,/^}/' "$SRC")

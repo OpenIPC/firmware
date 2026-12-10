@@ -2120,7 +2120,13 @@ stop_majestic_for_memory() {
 	if [ -n "$wdog_owner_pid" ] && [ "releases" != "$2" ]; then
 		case " $pid " in *" $wdog_owner_pid "*) return 1 ;; esac
 	fi
-	echo_c 33 "\nShort of memory by $1 KB with majestic running: stopping it, which gives back what it holds in RAM."
+	# No shortfall given: the run stops majestic for its media reserve, which
+	# the unpack goes into (check_unpack_ram), not for a deficit it measured.
+	if [ -n "$1" ]; then
+		echo_c 33 "\nShort of memory by $1 KB with majestic running: stopping it, which gives back what it holds in RAM."
+	else
+		echo_c 33 "\nStopping majestic: the image unpacks into the media memory it holds, not into RAM."
+	fi
 	# A second for majestic to forward the line above before it goes: it is
 	# the last the WebUI sees of this run.
 	if [ "1" = "$web_update" ]; then
@@ -2187,7 +2193,7 @@ HDAL_COMM_INFO=${HDAL_COMM_INFO:-/proc/hdal/comm/info}
 # gives the whole zone (skip its head, refuse if a live block reaches into the
 # window); Novatek's hdal gives the span it marks [free].
 mmz_free_region() {
-	local base size_mb start top lo hi end line al=$((0x1000)) bad p plo phi
+	local base size_mb start top lo hi end line al=$((0x1000)) bad p plo phi info
 	if [ "ot" = "$(cat "$HISI_MMZ_ALLOC" 2>&3)" ]; then
 		base=$(cut -d, -f3 /sys/module/hisi_mem/parameters/mmz 2>&3)
 		size_mb=$(cut -d, -f4 /sys/module/hisi_mem/parameters/mmz 2>&3 | tr -d M)
@@ -2204,7 +2210,10 @@ mmz_free_region() {
 		return 0
 	fi
 	if [ -r "$HDAL_COMM_INFO" ]; then
-		line=$(grep '\[free\]' "$HDAL_COMM_INFO" 2>&3 | head -1)
+		# One reading for both the free span and the pools, so the two cannot
+		# come from different moments; a map that cannot be read maps nothing.
+		info=$(cat "$HDAL_COMM_INFO" 2>&3) || return 1
+		line=$(printf '%s\n' "$info" | grep '\[free\]' | head -1)
 		[ -n "$line" ] || return 1
 		lo=$(echo "$line" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
 		hi=$(echo "$line" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
@@ -2217,15 +2226,16 @@ mmz_free_region() {
 		# HiSilicon path refuses a zone a live block runs into. The Pool- lines
 		# in the same file are the occupancy map; [free] is the idle entry. An
 		# overlap test stays correct on a dual-DDR part, where a pool in the
-		# other controller sits in a disjoint range and never intersects.
+		# other controller sits in a disjoint range and never intersects. A pool
+		# row whose range will not parse is a pool of unknown extent: refused.
 		bad=0
 		while read -r p; do
 			plo=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
 			phi=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
-			[ -n "$plo" ] && [ -n "$phi" ] || continue
+			[ -n "$plo" ] && [ -n "$phi" ] || { bad=1; break; }
 			[ "$((0x$plo))" -lt "$end" ] && [ "$((0x$phi))" -gt "$start" ] && bad=1
 		done <<EOF
-$(grep 'Pool-[0-9]' "$HDAL_COMM_INFO" 2>&3 | grep -v '\[free\]')
+$(printf '%s\n' "$info" | grep 'Pool-[0-9]' | grep -v '\[free\]')
 EOF
 		[ "$bad" = 1 ] && return 1
 		echo "$start $((end - start))"
@@ -2350,12 +2360,17 @@ CMA (MMZ) area, so that is not counted."
 	# that had passed here ran out and thrashed until power was cut. In the
 	# zone, the image costs the OS nothing.
 	if mmz_stage_possible; then
-		[ -z "$(pidof majestic 2>&3)" ] || stop_majestic_for_memory "$need"
-		stage_in_mmz "$need" && return 0
-		# The zone did not take it, and majestic may be gone now: what is
-		# free has changed, and the reading above is from before.
-		usable_ram || return 0
+		[ -z "$(pidof majestic 2>&3)" ] || stop_majestic_for_memory ""
+		# Majestic may be gone now, so what is free has changed and the
+		# reading above is from before. The zone takes the image, but the
+		# tools unpacking it and the RAM root still need the OS's own memory,
+		# the same reserve the late attempt below is held to.
+		if ! usable_ram; then
+			stage_in_mmz "$need"
+			return 0
+		fi
 		avail=$ram_kb
+		[ $((UNPACK_RESERVE_KB + stage)) -lt "$avail" ] && stage_in_mmz "$need" && return 0
 	fi
 	[ "$want" -lt "$avail" ] && return 0
 	# --vigil: the NVR application holds RAM too; it goes before majestic.
