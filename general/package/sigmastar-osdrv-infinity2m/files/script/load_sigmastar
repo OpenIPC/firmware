@@ -7,8 +7,10 @@
 # modules relinked for this kernel (open_mhal, open_mi_*, open_fbdev) and the
 # HDMI transmitter from source. open_mi_sys runs config_tool from TOOL_DIR for
 # the memory map, panel timings and PQ defaults; open_fbdev reads its screen
-# from FBDEV_INI; open_mi_vdec finds its firmware in /lib/firmware. Also the
-# SoC's SATA host driver, which is the kernel's own.
+# from FBDEV_INI; open_mi_vdec finds its firmware in /lib/firmware. Last, and
+# optional, the H.264 encoder (open_mi_venc) for the recorder's zero channel
+# stream: if it does not load, that is logged and the display is unaffected.
+# Also the SoC's SATA host driver, which is the kernel's own.
 #
 # load_sigmastar [-i]    load (S70vendor passes -i)
 # load_sigmastar -r      unload the media stack (for debugging: the SDK
@@ -19,9 +21,9 @@ MODULE=/lib/modules/4.9.84/sigmastar
 TOOL_DIR=/usr/lib/sigmastar
 FBDEV_INI=/usr/share/sigmastar/fbdev.ini
 # MI modules in the SDK's dependency order; each gets /dev/<name>
-MI="mi_sys mi_ao mi_gfx mi_divp mi_vdec mi_ai mi_disp mi_panel mi_venc"
+MI="mi_sys mi_ao mi_gfx mi_divp mi_vdec mi_ai mi_disp mi_panel"
 # Everything an NVR needs, in load order; -r unloads in reverse
-ALL="open_mhal open_mi_common $(for m in $MI; do printf 'open_%s ' $m; done)open_fbdev open_hdmitx open_hdmi"
+ALL="open_mhal open_mi_common $(for m in $MI; do printf 'open_%s ' $m; done)open_fbdev open_hdmitx open_hdmi open_mi_venc"
 
 log() {
 	echo "load_sigmastar: $*" | logger -s -t OpenIPC
@@ -51,13 +53,13 @@ load_sata() {
 insert_ko() {
 	load open_mhal || return 1
 	load open_mi_common || return 1
-	major=$(awk '$2=="mi" {print $1}' /proc/devices)
+	mi_major=$(awk '$2=="mi" {print $1}' /proc/devices)
 	minor=0
 	for m in $MI; do
 		arg=
 		[ $m = mi_sys ] && arg=default_config_path=$TOOL_DIR
 		load open_$m $arg || return 1
-		[ -e /dev/$m ] || mknod /dev/$m c "$major" $minor
+		[ -e /dev/$m ] || mknod /dev/$m c "$mi_major" $minor
 		minor=$((minor + 1))
 	done
 	major=$(awk '$2=="mi_poll" {print $1}' /proc/devices)
@@ -67,7 +69,15 @@ insert_ko() {
 	# HDMI transmitter, built from source; the application switches it
 	# on with /sys/kernel/open_hdmi/output
 	load open_hdmitx || return 1
-	load open_hdmi
+	load open_hdmi || return 1
+
+	# The encoder: an MI module, the next minor after the others (no
+	# other registers in between), but not needed for the display
+	if load open_mi_venc; then
+		[ -e /dev/mi_venc ] || mknod /dev/mi_venc c "$mi_major" $minor
+	else
+		log "no video encoder: the zero channel has no stream"
+	fi
 }
 
 remove_ko() {
