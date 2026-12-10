@@ -5867,6 +5867,64 @@ awk '/^restore_resources\(\)/,/^}/' "$SRC" | grep -q 'release_vm_for_flash' \
     && ok "a camera that stays up gets its VM settings back" \
     || bad "restore_resources must call release_vm_for_flash"
 
+# Novatek HDAL phram staging: Phy[...] parsing, inward 4 KiB alignment,
+# pool-overlap refusal, dual-DDR disjoint pool tolerance, and ruling out
+# non-vendor boards before scanning /lib/modules.
+HDAL_DIR=$(mktemp -d)
+cat > "$HDAL_DIR/stopped" <<'HDAL_EOF'
+-------------------------VB PUB INFO ----------------------------------------------------------
+Max Count of pools: 96
+DDR1: paddr = 0x03000000, vaddr = 0x84000000, size = 0x05000000, Free = 0x024FC000, MaxFreeBlk = 0x024FAFF0
+Modules: user vdoprc vdocap vdoenc 
+
+-------------------------MEM LAYOUT -----------------------------------------------------------
+DDR1: Phy[0x03000000~0x08000000], Vir[0x84000000~0x89000000] Size=0x05000000
+   Pool-00: Phy[0x03001800~0x0477A800], Vir[0x84001800~0x8577A800] Size=0x01779000, common pool
+   Pool-01: Phy[0x0477A800~0x054A4800], Vir[0x8577A800~0x864A4800] Size=0x00D2A000, common pool
+   Pool-02: Phy[0x054A4800~0x05529800], Vir[0x864A4800~0x86529800] Size=0x00085000, common pool
+   Pool-03: Phy[0x05529800~0x05B03800], Vir[0x86529800~0x86B03800] Size=0x005DA000, common pool
+   Pool-04: Phy[0x05B03800~0x07FFF800], Vir[0x86B03800~0x88FFF800] Size=0x024FC000, [free]
+nvtmpp not init
+HDAL_EOF
+cp "$HDAL_DIR/stopped" "$HDAL_DIR/overlap"
+printf '   Pool-05: Phy[0x06000000~0x06100000], Vir[0x87000000~0x87100000] Size=0x00100000, vdoenc.o[0].max\n' >> "$HDAL_DIR/overlap"
+cp "$HDAL_DIR/stopped" "$HDAL_DIR/dual_ddr"
+cp "$HDAL_DIR/stopped" "$HDAL_DIR/malformed"
+printf '   Pool-05: Phy[?~?], Vir[0x87000000~0x87100000] Size=0x00100000, vdoenc.o[0].max\n' >> "$HDAL_DIR/malformed"
+printf '   Pool-05: Phy[0x10000000~0x12000000], Vir[0x90000000~0x92000000] Size=0x02000000, ddr2 pool\n' >> "$HDAL_DIR/dual_ddr"
+
+mmz_fn=$(sed -n '/^mmz_free_region()/,/^}/p' "$SRC")
+hdal_out=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/stopped" dash -c "$mmz_fn; mmz_free_region" 3>/dev/null)
+[ "$hdal_out" = "95436800 38776832" ] \
+    && ok "mmz_free_region parses NT98566 /proc/hdal/comm/info and rounds [free] inward to 4 KiB" \
+    || bad "mmz_free_region returned [$hdal_out] for NT98566 fixture (expected 95436800 38776832)"
+
+if HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/overlap" dash -c "$mmz_fn; mmz_free_region" >/dev/null 2>&1 3>/dev/null; then
+    bad "mmz_free_region must refuse a Novatek [free] tail overlapped by an allocated pool"
+else
+    ok "mmz_free_region refuses a Novatek [free] tail overlapped by an allocated pool"
+fi
+
+hdal_dual=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/dual_ddr" dash -c "$mmz_fn; mmz_free_region" 3>/dev/null)
+[ "$hdal_dual" = "95436800 38776832" ] \
+    && ok "mmz_free_region ignores a disjoint pool on another DDR controller" \
+    || bad "mmz_free_region failed on disjoint dual-DDR pool: [$hdal_dual]"
+if HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/malformed" dash -c "$mmz_fn; mmz_free_region" >/dev/null 2>&1 3>/dev/null; then
+    bad "mmz_free_region must refuse a Novatek map with a pool row it cannot parse"
+else
+    ok "mmz_free_region refuses a Novatek map with a pool row it cannot parse"
+fi
+rm -rf "$HDAL_DIR"
+
+msp=$(awk '/^mmz_stage_possible\(\)/,/^}/' "$SRC")
+msp_v=$(printf '%s\n' "$msp" | grep -n 'HDAL_COMM_INFO' | head -1 | cut -d: -f1)
+msp_f=$(printf '%s\n' "$msp" | grep -n 'find ' | head -1 | cut -d: -f1)
+if [ -n "$msp_v" ] && [ -n "$msp_f" ] && [ "$msp_v" -lt "$msp_f" ]; then
+    ok "mmz_stage_possible checks for a vendor zone before scanning /lib/modules"
+else
+    bad "mmz_stage_possible must check vendor zone before find (vendor=$msp_v find=$msp_f)"
+fi
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "All sysupgrade verification checks passed."

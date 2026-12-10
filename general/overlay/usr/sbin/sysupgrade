@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.94
+scr_version=1.0.95
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2120,7 +2120,13 @@ stop_majestic_for_memory() {
 	if [ -n "$wdog_owner_pid" ] && [ "releases" != "$2" ]; then
 		case " $pid " in *" $wdog_owner_pid "*) return 1 ;; esac
 	fi
-	echo_c 33 "\nShort of memory by $1 KB with majestic running: stopping it, which gives back what it holds in RAM."
+	# No shortfall given: the run stops majestic for its media reserve, which
+	# the unpack goes into (check_unpack_ram), not for a deficit it measured.
+	if [ -n "$1" ]; then
+		echo_c 33 "\nShort of memory by $1 KB with majestic running: stopping it, which gives back what it holds in RAM."
+	else
+		echo_c 33 "\nStopping majestic: the image unpacks into the media memory it holds, not into RAM."
+	fi
 	# A second for majestic to forward the line above before it goes: it is
 	# the last the WebUI sees of this run.
 	if [ "1" = "$web_update" ]; then
@@ -2166,41 +2172,103 @@ stop_majestic_for_memory() {
 # it would from /tmp. It sits under /tmp, so the pivot to the RAM root carries
 # it along.
 #
-# The start of the zone is left alone (MMZ_STAGE_SKIP_KB), and nothing is mapped
-# unless every block the modules hold ends below it: the zone's own allocator
-# does not know about the mapping.
+# The start of the HiSilicon zone is left alone (MMZ_STAGE_SKIP_KB), and
+# nothing is mapped unless every block the modules hold ends below it: the
+# zone's own allocator does not know about the mapping.
+#
+# Novatek's HDAL carve-out works the same way through /proc/hdal/comm/info,
+# except HDAL publishes its own occupancy map (Pool-NN lines plus a trailing
+# [free] span). Because the kernel names the free tail directly, Novatek needs
+# no skipped head: the [free] span is rounded inward to 4 KiB page boundaries
+# and refused if any allocated Pool- entry overlaps it. [free] is already
+# present while majestic runs and grows once S95majestic stop frees the private
+# pools, so every Novatek upgrade with phram stops majestic before unpacking,
+# matching HiSilicon.
 MMZ_STAGE_SKIP_KB=${MMZ_STAGE_SKIP_KB:-4096}
-# Whether stage_in_mmz could run at all here: a carve-out zone and phram.
+HISI_MMZ_ALLOC=${HISI_MMZ_ALLOC:-/sys/module/hisi_mem/parameters/allocator}
+HDAL_COMM_INFO=${HDAL_COMM_INFO:-/proc/hdal/comm/info}
+
+# A contiguous span of the media reserve free to borrow while the pipeline is
+# stopped, echoed as "start_bytes len_bytes", or nothing. HiSilicon's hisi_mem
+# gives the whole zone (skip its head, refuse if a live block reaches into the
+# window); Novatek's hdal gives the span it marks [free].
+mmz_free_region() {
+	local base size_mb start top lo hi end line al=$((0x1000)) bad p plo phi info
+	if [ "ot" = "$(cat "$HISI_MMZ_ALLOC" 2>&3)" ]; then
+		base=$(cut -d, -f3 /sys/module/hisi_mem/parameters/mmz 2>&3)
+		size_mb=$(cut -d, -f4 /sys/module/hisi_mem/parameters/mmz 2>&3 | tr -d M)
+		[ -n "$base" ] && [ -n "$size_mb" ] || return 1
+		start=$((base + MMZ_STAGE_SKIP_KB * 1024))
+		# Every block the modules hold, by where it ENDS (the second address of
+		# "phys(start, end)"), so one that starts below the mapping and runs into
+		# it is refused too. A zone whose occupancy cannot be read is left alone.
+		grep -q "total size=" /proc/umap/media-mem 2>&3 || return 1
+		top=$(awk -F'[(), ]+' '/MMB: phys/ { for (i = 1; i < NF; i++) if ($i == "phys") print $(i + 2) }' /proc/umap/media-mem 2>&3 |
+			while read -r e; do echo $((e)); done | sort -n | tail -1)
+		[ -n "$top" ] && [ "$top" -ge "$start" ] && return 1
+		echo "$start $((size_mb * 1024 * 1024 - MMZ_STAGE_SKIP_KB * 1024))"
+		return 0
+	fi
+	if [ -r "$HDAL_COMM_INFO" ]; then
+		# One reading for both the free span and the pools, so the two cannot
+		# come from different moments; a map that cannot be read maps nothing.
+		info=$(cat "$HDAL_COMM_INFO" 2>&3) || return 1
+		line=$(printf '%s\n' "$info" | grep '\[free\]' | head -1)
+		[ -n "$line" ] || return 1
+		lo=$(echo "$line" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
+		hi=$(echo "$line" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
+		[ -n "$lo" ] && [ -n "$hi" ] || return 1
+		lo=$((0x$lo)); hi=$((0x$hi))
+		start=$(( (lo + al - 1) / al * al ))
+		end=$(( hi / al * al ))
+		[ "$end" -gt "$start" ] || return 1
+		# Refuse the free tail if any allocated pool overlaps it, the way the
+		# HiSilicon path refuses a zone a live block runs into. The Pool- lines
+		# in the same file are the occupancy map; [free] is the idle entry. An
+		# overlap test stays correct on a dual-DDR part, where a pool in the
+		# other controller sits in a disjoint range and never intersects. A pool
+		# row whose range will not parse is a pool of unknown extent: refused.
+		bad=0
+		while read -r p; do
+			plo=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
+			phi=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
+			[ -n "$plo" ] && [ -n "$phi" ] || { bad=1; break; }
+			[ "$((0x$plo))" -lt "$end" ] && [ "$((0x$phi))" -gt "$start" ] && bad=1
+		done <<EOF
+$(printf '%s\n' "$info" | grep 'Pool-[0-9]' | grep -v '\[free\]')
+EOF
+		[ "$bad" = 1 ] && return 1
+		echo "$start $((end - start))"
+		return 0
+	fi
+	return 1
+}
+
+# Whether stage_in_mmz could run at all here: a vendor zone and a phram module.
 mmz_stage_possible() {
-	[ "ot" = "$(cat /sys/module/hisi_mem/parameters/allocator 2>&3)" ] || return 1
+	if [ "ot" != "$(cat "$HISI_MMZ_ALLOC" 2>&3)" ] &&
+		! { [ -r "$HDAL_COMM_INFO" ] && grep -q '\[free\]' "$HDAL_COMM_INFO" 2>&3; }; then
+		return 1
+	fi
 	# A phram someone already loaded is theirs, mapping who knows what.
 	grep -q '^phram ' /proc/modules 2>&3 && return 1
 	find "/lib/modules/$(uname -r)" -name phram.ko 2>&3 | grep -q .
 }
 
 stage_in_mmz() {
-	local need=$1 p=/sys/module/hisi_mem/parameters base size_kb top start len_kb n
+	local need=$1 region start len len_kb n
 	[ -z "$(pidof majestic 2>&3)" ] || return 1
-	[ "ot" = "$(cat $p/allocator 2>&3)" ] || return 1
-	base=$(cut -d, -f3 $p/mmz 2>&3)
-	size_kb=$(cut -d, -f4 $p/mmz 2>&3 | tr -d M)
-	[ -n "$base" ] && [ -n "$size_kb" ] || return 1
-	size_kb=$((size_kb * 1024))
-	start=$((base + MMZ_STAGE_SKIP_KB * 1024))
-	# Every block the modules hold, by where it ENDS (the second address of
-	# "phys(start, end)"), so one that starts below the mapping and runs into it
-	# is refused too. A zone whose occupancy cannot be read is not mapped at all.
-	grep -q "total size=" /proc/umap/media-mem 2>&3 || return 1
-	top=$(awk -F'[(), ]+' '/MMB: phys/ { for (i = 1; i < NF; i++) if ($i == "phys") print $(i + 2) }' /proc/umap/media-mem 2>&3 |
-		while read -r e; do echo $((e)); done | sort -n | tail -1)
-	[ -n "$top" ] && [ "$top" -ge "$start" ] && return 1
-	len_kb=$((size_kb - MMZ_STAGE_SKIP_KB))
+	region=$(mmz_free_region) || return 1
+	[ -n "$region" ] || return 1
+	start=${region% *}; len=${region#* }
+	[ -n "$start" ] && [ -n "$len" ] && [ "$len" -gt 0 ] 2>&3 || return 1
+	len_kb=$((len / 1024))
 	[ "$len_kb" -ge $((need + 1024)) ] || return 1
 	# Ours only if this run loads it: modprobe of a loaded module ignores the
 	# parameters, and one already loaded may map something else.
 	grep -q '^phram ' /proc/modules 2>&3 && return 1
 	# In bytes: the 5.10 parser takes no "Ki".
-	modprobe phram phram=sysupgrade,$(printf 0x%x "$start"),$((len_kb * 1024)) 2>&3 || return 1
+	modprobe phram phram=sysupgrade,$(printf 0x%x "$start"),"$len" 2>&3 || return 1
 	mmz_phram_ours=1
 	n=$(awk -F: '/"sysupgrade"/ { sub("mtd", "", $1); print $1 }' /proc/mtd)
 	if [ -z "$n" ] || ! flash_eraseall -q "/dev/mtd$n" 2>&3 ||
@@ -2292,12 +2360,17 @@ CMA (MMZ) area, so that is not counted."
 	# that had passed here ran out and thrashed until power was cut. In the
 	# zone, the image costs the OS nothing.
 	if mmz_stage_possible; then
-		[ -z "$(pidof majestic 2>&3)" ] || stop_majestic_for_memory "$need"
-		stage_in_mmz "$need" && return 0
-		# The zone did not take it, and majestic may be gone now: what is
-		# free has changed, and the reading above is from before.
-		usable_ram || return 0
+		[ -z "$(pidof majestic 2>&3)" ] || stop_majestic_for_memory ""
+		# Majestic may be gone now, so what is free has changed and the
+		# reading above is from before. The zone takes the image, but the
+		# tools unpacking it and the RAM root still need the OS's own memory,
+		# the same reserve the late attempt below is held to.
+		if ! usable_ram; then
+			stage_in_mmz "$need"
+			return 0
+		fi
 		avail=$ram_kb
+		[ $((UNPACK_RESERVE_KB + stage)) -lt "$avail" ] && stage_in_mmz "$need" && return 0
 	fi
 	[ "$want" -lt "$avail" ] && return 0
 	# --vigil: the NVR application holds RAM too; it goes before majestic.
