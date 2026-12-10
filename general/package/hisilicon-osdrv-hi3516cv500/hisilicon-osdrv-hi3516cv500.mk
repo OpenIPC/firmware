@@ -67,9 +67,9 @@ define HISILICON_OSDRV_HI3516CV500_INSTALL_COMMON
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(HISILICON_OSDRV_HI3516CV500_PKGDIR)/files/lib/libtde.so
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(HISILICON_OSDRV_HI3516CV500_PKGDIR)/files/lib/libupvqe.so
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(HISILICON_OSDRV_HI3516CV500_PKGDIR)/files/lib/libVoiceEngine.so
-	$(foreach lib,$(HISILICON_OSDRV_HI3516CV500_VQE_LIBS), \
-		$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(HISILICON_OSDRV_HI3516CV500_PKGDIR)/files/lib/$(lib) ; \
-	)
+	$(if $(HISILICON_OSDRV_HI3516CV500_VQE_LIBS), \
+		$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib \
+			$(addprefix $(HISILICON_OSDRV_HI3516CV500_PKGDIR)/files/lib/,$(HISILICON_OSDRV_HI3516CV500_VQE_LIBS)))
 endef
 
 # opensdk provides .ko modules, sensor .so, libisp.so. osdrv provides
