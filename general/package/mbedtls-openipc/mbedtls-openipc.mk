@@ -77,16 +77,18 @@ MBEDTLS_OPENIPC_UNUSED = \
 	SSL_DTLS_CONNECTION_ID SSL_DTLS_CONNECTION_ID_COMPAT \
 	SSL_CONTEXT_SERIALIZATION AESCE_C
 # The second round (#2507), measured against what majestic, curl, libevent's
-# bufferevent and uacme import: ChaCha20-Poly1305, every TLS record cipher but
-# AES-GCM (every server and browser these talk to offers it, and nothing on
-# the image encrypts a PEM key), CFB/OFB/XTS, static-RSA key exchange,
-# deterministic ECDSA and the HMAC-DRBG only it used, PKCS#5 (PBKDF2),
-# compressed and specified-domain EC keys, session tickets (curl compiles
-# them out without the option), the RFC 5705 exporter, DTLS client port
-# reuse, the alerts beyond the ones a handshake sends, the debug module
+# bufferevent and uacme import: every TLS record cipher except AES-GCM and
+# ChaCha20-Poly1305 (ChaCha20-Poly1305 stays enabled: upstream mbedTLS 3.6
+# prefers it first on the server side, browsers negotiate it for DTLS 1.2
+# WebRTC DataChannels, and it is ~4x faster than software AES-GCM on 32-bit
+# SoCs without AES hardware for +3.25 KiB XZ), CFB/OFB/XTS, static-RSA key
+# exchange, deterministic ECDSA and the HMAC-DRBG only it used, PKCS#5
+# (PBKDF2), compressed and specified-domain EC keys, session tickets (curl
+# compiles them out without the option), the RFC 5705 exporter, DTLS client
+# port reuse, the alerts beyond the ones a handshake sends, the debug module
 # (majestic stopped needing it), and the error-string table: with
 # ERROR_STRERROR_DUMMY, on by default, mbedtls_strerror() stays defined for
-# majestic, curl and uacme and prints the numeric code. About 45 KB of xz on
+# majestic, curl and uacme and prints the numeric code. About 42 KB of xz on
 # top of the first round. Curve25519 stays for majestic's DTLS, GENPRIME and
 # CSR parsing for uacme's RSA keys, renegotiation for libevent, and P-521
 # because the CA bundle carries a P-521 root (e-Szigno TLS Root CA 2023):
@@ -96,7 +98,6 @@ MBEDTLS_OPENIPC_UNUSED = \
 # signature algorithm can only go once no root in general/overlay/etc/ssl/certs
 # uses it.
 MBEDTLS_OPENIPC_UNUSED += \
-	CHACHA20_C POLY1305_C CHACHAPOLY_C \
 	CIPHER_MODE_CFB CIPHER_MODE_OFB CIPHER_MODE_XTS \
 	KEY_EXCHANGE_RSA_ENABLED \
 	ECDSA_DETERMINISTIC HMAC_DRBG_C \
