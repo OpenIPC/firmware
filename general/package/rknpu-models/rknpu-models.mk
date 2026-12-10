@@ -7,8 +7,12 @@
 # Built and published by that repository's release workflow, never by hand:
 # each asset traces to the commit and run that compiled it, and to the RV1126
 # that precompiled it (rknn-toolkit 1.7.7 precompiles on a board only).
-RKNPU_MODELS_VERSION = v2
+RKNPU_MODELS_VERSION = v3
 RKNPU_MODELS_SITE = https://github.com/OpenIPC/rknpu-models/releases/download/$(RKNPU_MODELS_VERSION)
+# Each release's assets keep their names and change their bytes, so each
+# release has a download directory of its own: a shared download cache then
+# holds every release, and a build of an older firmware revision finds its own.
+RKNPU_MODELS_DL_SUBDIR = rknpu-models-$(RKNPU_MODELS_VERSION)
 RKNPU_MODELS_SOURCE = yolov8n.rknn
 # What each class channel is to majestic, the presets' thresholds measured on
 # the board, and the model's labels and input; majestic reads it beside the
