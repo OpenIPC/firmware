@@ -5,7 +5,7 @@
 ################################################################################
 
 OPENNOVATEK_SITE = $(call github,openipc,opennovatek,$(OPENNOVATEK_VERSION))
-OPENNOVATEK_VERSION = 2e937eca76b032b818cd177290c50ebecedee31f
+OPENNOVATEK_VERSION = a1fdeb6f55d01b2a818dddea54097fa8b0e67f8d
 
 OPENNOVATEK_LICENSE = GPL-2.0 (kernel modules), GPL-2.0+ or BSD-2-Clause (libfdt in open_kdrv_fdt), IJG (the libjpeg decoder in open_kdrv_jpgdec and open_kdrv_jpg), LGPL-2.1+ (libhdal)
 OPENNOVATEK_LICENSE_FILES = LICENSE drivers/na51103/kdrv_jpgdec/README libraries/hdal/libhdal/COPYING
