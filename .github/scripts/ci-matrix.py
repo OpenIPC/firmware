@@ -258,6 +258,7 @@ NO_BUILD_SCRIPTS = {
     "test_bootcount_clear.sh",
     "test_vigil_supervise.sh",
     "test_init_overlay.sh",
+    "test_wlanap.sh",
     # build-one.yml's request parser and its test: dispatch and shell-tests
     # only, never part of a board build.
     "build_request.sh", "test_build_request.sh",
@@ -398,6 +399,11 @@ UNBUILT_FAMILIES = {
 # novatek-osdrv-nt9832x is the NT9832x SDK's prebuilt HDAL modules, which
 # nt98321_lite and nt98323_lite loaded until opennovatek's open ones took
 # their place; kept, unbuilt, to compare the two on a board.
+#
+# openipc-wifi-ap enables SoftAP onboarding for unclaimed Wi-Fi-only cameras
+# and opt-in STA-loss fallback. Mainline defconfigs stay off by default so an
+# unclaimed camera is not exposed over an open AP unless a per-device profile
+# in OpenIPC/builder explicitly opts into it.
 NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
@@ -407,7 +413,7 @@ NOT_BUILT = {
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
     "netblink", "node-exporter", "novatek-osdrv-nt9832x", "ntfy", "onvif-simple-server",
-    "openipc-nfs-root",
+    "openipc-nfs-root", "openipc-wifi-ap",
     "osd-openipc", "reset-button", "rtl8188eus-openipc", "rtl8192eu-openipc",
     # rtl8733bu: ssc338q ultimate dropped it to fit the NPU models in 16M of
     # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi
@@ -1199,6 +1205,7 @@ def self_test():
         ([".github/scripts/test_excludes_report.sh"], 0, "shell-tests: excludes"),
         ([".github/scripts/test_ca_bundle_lite.sh"], 0, "shell-tests: lite CA bundle"),
         ([".github/scripts/test_network_failover.sh"], 0, "shell-tests: network failover"),
+        ([".github/scripts/test_wlanap.sh"], 0, "shell-tests: SoftAP onboarding and fallback"),
         ([".github/scripts/test_init_overlay.sh"], 0, "shell-tests: init overlay"),
         ([".github/workflows/toolchain-asan.yml"], 0, "ASan toolchain is dispatch-only"),
         ([".github/workflows/toolchain-aarch64.yml"], 0, "aarch64 toolchain is dispatch-only"),

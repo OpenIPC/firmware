@@ -1,0 +1,481 @@
+#!/bin/bash
+# Sandbox regression tests for S41wlanap (automatic Wi-Fi SoftAP onboarding
+# and opt-in STA-loss fallback, single-interface wlan0 and concurrent wlan1).
+# Pure shell, no root, runs against both the tree copy and the comment-stripped
+# form that ships in firmware images.
+
+set -u
+
+SRC=${SRC:-general/package/openipc-wifi-ap/files/S41wlanap}
+SHELL_UNDER_TEST=${SHELL_UNDER_TEST:-dash}
+fail=0
+ok()  { echo "ok   $*"; }
+bad() { echo "FAIL $*"; fail=$((fail + 1)); }
+
+[ -f "$SRC" ] || { echo "FAIL cannot find $SRC"; exit 1; }
+
+SB=$(mktemp -d)
+cleanup() {
+    pkill -f "$SB/" 2>/dev/null || true
+    rm -rf "$SB"
+}
+trap cleanup EXIT
+
+mkdir -p "$SB/bin" "$SB/run" "$SB/tmp" "$SB/env" "$SB/etc" \
+    "$SB/sys/class/net/wlan0" "$SB/sys/class/net/eth0"
+
+echo "48:8f:4c:d0:8f:ea" > "$SB/sys/class/net/wlan0/address"
+echo "0" > "$SB/sys/class/net/wlan0/carrier"
+echo "0" > "$SB/sys/class/net/eth0/carrier"
+
+rewrite() {
+    sed -e "s|/tmp/|$SB/tmp/|g" \
+        -e "s|/var/run/|$SB/run/|g" \
+        -e "s|/sys/class/net|$SB/sys/class/net|g" \
+        -e "s|/etc/wlan.conf|$SB/etc/wlan.conf|g" \
+        -e "s|/etc/wlanap.pass|$SB/etc/wlanap.pass|g" \
+        -e "s|/etc/wlanap.pending|$SB/etc/wlanap.pending|g" \
+        -e "s|/etc/shadow|$SB/etc/shadow|g" \
+        -e "s|^POLL=5$|POLL=1|" \
+        -e "s|^ENV_REFRESH=30$|ENV_REFRESH=1|" \
+        -e "s|^SETUP_ENV_REFRESH=5$|SETUP_ENV_REFRESH=1|" \
+        -e "s|^STA_WAIT=60$|STA_WAIT=2|" \
+        -e "s|^STA_PROBE=30$|STA_PROBE=2|" \
+        -e "s|^AP_RETRY=180$|AP_RETRY=2|" \
+        -e "s|^AP_UP_WAIT=6$|AP_UP_WAIT=3|" \
+        -e "s|^SETUP_TIMEOUT=900$|SETUP_TIMEOUT=5|" \
+        -e "s|^CLAIM_GRACE=180$|CLAIM_GRACE=5|" \
+        "$1" > "$2"
+    chmod +x "$2"
+}
+rewrite "$SRC" "$SB/S41wlanap"
+
+RUN="$SB/run/wlanap"
+LOG="$SB/log"
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$SB/bin/$1"; chmod +x "$SB/bin/$1"; }
+
+stub fw_printenv 'if [ $# -eq 0 ]; then
+    for f in "'"$SB"'/env/"*; do
+        [ -f "$f" ] || continue
+        printf "%s=%s\n" "${f##*/}" "$(cat "$f")"
+    done
+    exit 0
+fi
+[ "$1" = -n ] && shift
+[ -f "'"$SB"'/env/$1" ] && { cat "'"$SB"'/env/$1"; exit 0; }
+exit 1'
+
+stub fw_setenv 'if [ $# -ge 2 ]; then
+    printf "%s" "$2" > "'"$SB"'/env/$1"
+else
+    rm -f "'"$SB"'/env/$1"
+fi
+exit 0'
+
+stub logger 'echo "LOG: $*" >> "'"$LOG"'"'
+stub ip 'echo "IP: $*" >> "'"$LOG"'"
+if [ "$1" = "-4" ] && [ "$2" = "addr" ] && [ "$3" = "show" ]; then
+    [ -f "'"$SB"'/sta_ip" ] && echo "    inet $(cat "'"$SB"'/sta_ip")/24 scope global wlan0"
+fi
+exit 0'
+
+stub ifdown 'echo "IFDOWN: $*" >> "'"$LOG"'"'
+stub ifup 'echo "IFUP: $*" >> "'"$LOG"'"
+if [ -f "'"$SB"'/sta_will_connect" ]; then
+    echo 1 > "'"$SB"'/sys/class/net/wlan0/carrier"
+    echo 10.10.40.175 > "'"$SB"'/sta_ip"
+fi'
+
+stub wpa_passphrase 'printf "network={\n\tpsk=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n}\n"'
+
+# Real long-lived stub binaries so /proc/$pid/comm and /proc/$pid/cmdline match
+# wpa_supplicant / udhcpd with their config path and SIGTERM exits immediately.
+cat > "$SB/bin/wpa_supplicant" <<STUB
+#!/bin/sh
+if [ "\$1" = "--daemon" ]; then
+    trap 'kill \$sp 2>/dev/null; exit 0' TERM INT
+    sleep 60 & sp=\$!
+    wait \$sp
+    exit 0
+fi
+echo "WPA: \$*" >> "$LOG"
+[ -f "$SB/ap_unsupported" ] && exit 1
+pfile=""
+cfile=""
+while [ \$# -gt 0 ]; do
+    case "\$1" in
+        -P) pfile="\$2"; shift 2 ;;
+        -c) cfile="\$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+"$SB/bin/wpa_supplicant" --daemon "\$cfile" </dev/null >/dev/null 2>&1 &
+[ -n "\$pfile" ] && echo "\$!" > "\$pfile"
+exit 0
+STUB
+chmod +x "$SB/bin/wpa_supplicant"
+
+cat > "$SB/bin/udhcpd" <<STUB
+#!/bin/sh
+echo "UDHCPD: \$*" >> "$LOG"
+[ -f "$SB/dhcp_fail" ] && exit 1
+if [ "\$1" = "-f" ]; then
+    trap 'kill \$sp 2>/dev/null; exit 0' TERM INT
+    sleep 60 & sp=\$!
+    wait \$sp
+    exit 0
+fi
+exit 0
+STUB
+chmod +x "$SB/bin/udhcpd"
+
+stub wpa_cli 'if [ "$3" = "status" ]; then
+    [ -f "'"$SB"'/ap_unsupported" ] && exit 1
+    printf "mode=AP\nwpa_state=COMPLETED\n"
+elif [ "$3" = "raw" ] && [ "$4" = "STA-FIRST" ]; then
+    [ -f "'"$SB"'/ap_client" ] && cat "'"$SB"'/ap_client"
+fi'
+
+export PATH="$SB/bin:$PATH"
+
+set_unclaimed() { printf 'root::0:0:99999:7:::\n' > "$SB/etc/shadow"; }
+set_claimed()   { printf 'root:$5$salt$hash:0:0:99999:7:::\n' > "$SB/etc/shadow"; }
+
+reset_state() {
+    "$SHELL_UNDER_TEST" "$SB/S41wlanap" stop >/dev/null 2>&1 || true
+    rm -rf "$SB/sys/class/net/wlan1" "$RUN"
+    rm -f "$LOG" "$SB/env/"* "$SB/etc/wlan.conf" "$SB/etc/wlanap.pass" "$SB/etc/wlanap.pending" \
+          "$SB/sta_ip" "$SB/sta_will_connect" "$SB/ap_client" "$SB/ap_unsupported" "$SB/dhcp_fail" \
+          "$SB/tmp/"* "$SB/run/"*
+    echo 0 > "$SB/sys/class/net/wlan0/carrier"
+    echo 0 > "$SB/sys/class/net/eth0/carrier"
+    set_claimed
+}
+
+enable_wlan1() {
+    mkdir -p "$SB/sys/class/net/wlan1"
+    echo "4a:8f:4c:d0:8f:ea" > "$SB/sys/class/net/wlan1/address"
+}
+
+wait_for() {
+    local secs=$1
+    shift
+    local i=0
+    local max=$((secs * 5))
+    while [ "$i" -lt "$max" ]; do
+        if "$@" 2>/dev/null; then
+            return 0
+        fi
+        sleep 0.2
+        i=$((i + 1))
+    done
+    return 1
+}
+
+# Case 1: Existing configured + claimed camera with wlanap unset -> NEVER starts AP
+reset_state
+echo "HomeWiFi" > "$SB/env/wlanssid"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+sleep 2
+if [ ! -f "$SB/run/wlanap-watch.pid" ] && [ ! -f "$RUN/wpa_ap.conf" ]; then
+    ok "existing configured camera with wlanap unset stays completely off"
+else
+    bad "existing configured camera started AP uninvited"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 2: Already-claimed camera without Wi-Fi creds and wlanap unset -> NEVER starts AP
+reset_state
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+sleep 2
+if [ ! -f "$SB/run/wlanap-watch.pid" ] && [ ! -f "$RUN/wpa_ap.conf" ]; then
+    ok "already-claimed camera without Wi-Fi creds stays off when wlanap unset"
+else
+    bad "claimed camera started open AP uninvited"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 3: Fresh unclaimed camera -> open setup AP, stays up briefly after claim, then expires after CLAIM_GRACE even with client attached
+reset_state
+set_unclaimed
+echo "aa:bb:cc:dd:ee:ff" > "$SB/ap_client"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid" && \
+   grep -q "ssid=4f70656e4950435f38666561" "$RUN/wpa_ap.conf" && \
+   grep -q "key_mgmt=NONE" "$RUN/wpa_ap.conf"; then
+    ok "unclaimed camera starts temporary open setup AP OpenIPC_8fea"
+else
+    bad "unclaimed camera did not start expected open setup AP"; cat "$LOG" 2>/dev/null || true
+fi
+set_claimed
+if wait_for 12 grep -q "open setup AP grace expired after claim" "$LOG" && \
+   wait_for 6 test ! -f "$SB/run/wlanap-watch.pid" && \
+   [ ! -f "$RUN/wpa_ap.pid" ] && [ -f "$SB/etc/wlanap.pending" ]; then
+    ok "open setup AP expires after claim grace and keeps pending marker"
+else
+    bad "open setup AP did not expire cleanly with pending marker"; cat "$LOG" 2>/dev/null || true
+fi
+# Simulated reboot after claim without Wi-Fi creds -> pending marker brings setup AP back
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    ok "reboot after claim without Wi-Fi creds resumes setup AP via pending marker"
+else
+    bad "camera stranded after claim without Wi-Fi creds"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 3b (single-iface): Wrong Wi-Fi creds during setup -> probes STA, fails, restarts setup AP (never strands!)
+reset_state
+set_unclaimed
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    set_claimed
+    echo "WrongWiFi" > "$SB/env/wlanssid"
+    if wait_for 10 grep -q "restarting setup AP" "$LOG" && wait_for 6 test -f "$RUN/udhcpd_ap.pid" && \
+       [ -f "$SB/etc/wlanap.pending" ]; then
+        ok "single-iface setup: failed STA probe restarts setup AP instead of stranding"
+    else
+        bad "single-iface setup: failed STA probe did not restart setup AP"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "single-iface setup: unclaimed did not start setup AP"
+fi
+
+# Case 4: Unclaimed camera with invalid preset wlanappass refuses to start open AP
+reset_state
+set_unclaimed
+echo "short" > "$SB/env/wlanappass"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 grep -q "refusing to start open setup AP" "$LOG" && [ ! -f "$RUN/wpa_ap.conf" ]; then
+    ok "invalid preset wlanappass refuses to fall back to open AP"
+else
+    bad "invalid preset wlanappass did not refuse open AP"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 5: Unclaimed camera with valid preset wlanappass + 32-byte repeated SSID + custom IP inside .10..50
+reset_state
+set_unclaimed
+echo "presetpass12" > "$SB/env/wlanappass"
+printf '0123456789abcdef0123456789abcdef' > "$SB/env/wlanapssid"
+echo "192.168.50.25" > "$SB/env/wlanapip"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid" && \
+   grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && \
+   grep -q "ssid=3031323334353637383961626364656630313233343536373839616263646566" "$RUN/wpa_ap.conf" && \
+   grep -q "start 192.168.50.100" "$RUN/udhcpd_ap.conf"; then
+    ok "preset pass + 32-byte repeated SSID (od -v) + non-overlapping DHCP pool work"
+else
+    bad "preset pass / 32-byte SSID / custom IP check failed"; cat "$RUN/wpa_ap.conf" "$RUN/udhcpd_ap.conf" "$LOG" 2>/dev/null || true
+fi
+
+# Case 6: Invalid wlanapip falls back to 192.168.42.1
+reset_state
+set_unclaimed
+echo "999.1.2.3" > "$SB/env/wlanapip"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid" && grep -q "start 192.168.42.10" "$RUN/udhcpd_ap.conf"; then
+    ok "invalid wlanapip falls back to 192.168.42.1"
+else
+    bad "invalid wlanapip did not fall back"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 7: Unclaimed camera WITH eth0 carrier -> does NOT start AP; exits once claimed
+reset_state
+set_unclaimed
+echo 1 > "$SB/sys/class/net/eth0/carrier"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+sleep 2
+if [ ! -f "$RUN/wpa_ap.conf" ]; then
+    set_claimed
+    if wait_for 4 test ! -f "$SB/run/wlanap-watch.pid"; then
+        ok "unclaimed with eth0 link skips AP and exits once claimed"
+    else
+        bad "watcher did not exit after claim over eth0"
+    fi
+else
+    bad "unclaimed with eth0 link unexpectedly started AP"
+fi
+
+# Case 8: ensure-pass generates 12-char unambiguous random password and persists it
+reset_state
+p1=$("$SHELL_UNDER_TEST" "$SB/S41wlanap" ensure-pass)
+p2=$("$SHELL_UNDER_TEST" "$SB/S41wlanap" ensure-pass)
+if printf '%s' "$p1" | grep -Eq '^[abcdefghjkmnpqrstuvwxyz23456789]{12}$' && \
+   [ "$p1" = "$p2" ] && [ "$(cat "$SB/env/wlanappass")" = "$p1" ]; then
+    ok "ensure-pass generates and persists 12-char unambiguous password ($p1)"
+else
+    bad "ensure-pass produced invalid or unpersisted password: p1='$p1' p2='$p2'"
+fi
+
+# Case 9 (single-iface, wlanap=auto): STA failure -> WPA2-PSK AP, defers while client attached, reconnects
+reset_state
+echo "auto" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+echo "secretpass" > "$SB/env/wlanpass"
+echo "aa:bb:cc:dd:ee:ff" > "$SB/ap_client"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 8 test -f "$RUN/udhcpd_ap.pid" && grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && \
+   [ -f "$SB/env/wlanappass" ] && \
+   grep -Eq '^[abcdefghjkmnpqrstuvwxyz23456789]{12}$' "$SB/env/wlanappass"; then
+    ok "single-iface auto: STA failure falls back to WPA2-PSK AP with generated 12-char pass"
+else
+    bad "single-iface auto: STA failure did not fall back to secured AP"; cat "$LOG" 2>/dev/null || true
+fi
+if wait_for 6 grep -q "deferring STA retry" "$LOG" && [ -f "$RUN/wpa_ap.pid" ]; then
+    ok "single-iface auto: AP retry deferred while client is connected"
+else
+    bad "single-iface auto: AP retry was not deferred while client connected"; cat "$LOG" 2>/dev/null || true
+fi
+rm -f "$SB/ap_client"
+touch "$SB/sta_will_connect"
+if wait_for 8 grep -q "reconnected to saved Wi-Fi" "$LOG" && [ ! -f "$RUN/wpa_ap.pid" ]; then
+    ok "single-iface auto: reconnected to STA after client left and router returned"
+else
+    bad "single-iface auto: did not reconnect to STA after client left"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 10 (single-iface): Live wlanap=off while in fallback AP restores STA via ifup
+reset_state
+echo "auto" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 8 test -f "$RUN/udhcpd_ap.pid"; then
+    echo "off" > "$SB/env/wlanap"
+    if wait_for 6 grep -q "IFUP: wlan0" "$LOG" && wait_for 4 test ! -f "$SB/run/wlanap-watch.pid"; then
+        ok "single-iface: live wlanap=off stops AP and restores STA"
+    else
+        bad "single-iface: live wlanap=off did not restore STA"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "single-iface: did not enter AP before testing live off"
+fi
+
+# Case 11: udhcpd failure rolls back AP cleanly
+reset_state
+echo "auto" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+touch "$SB/dhcp_fail"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 8 grep -q "udhcpd failed to start" "$LOG" && wait_for 6 grep -q "IFUP: wlan0" "$LOG" && \
+   [ ! -f "$RUN/wpa_ap.pid" ]; then
+    ok "udhcpd failure tears down AP and restores STA"
+else
+    bad "udhcpd failure did not roll back AP cleanly"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 12 (single-iface, wlanap=auto): stop while STA is connected does not flush wlan0
+reset_state
+echo "auto" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+echo 1 > "$SB/sys/class/net/wlan0/carrier"
+echo 10.10.40.175 > "$SB/sta_ip"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+sleep 2
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" stop
+if ! grep -q "IP: addr flush dev wlan0" "$LOG"; then
+    ok "single-iface auto: stop does not flush active STA when AP is inactive"
+else
+    bad "single-iface auto: stop unexpectedly flushed wlan0"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 13 (concurrent wlan1): wlan1 disappearing before stop does NOT flush wlan0
+reset_state
+enable_wlan1
+echo "always" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+echo 1 > "$SB/sys/class/net/wlan0/carrier"
+echo 10.10.40.175 > "$SB/sta_ip"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    rm -rf "$SB/sys/class/net/wlan1"
+    "$SHELL_UNDER_TEST" "$SB/S41wlanap" stop
+    if ! grep -q "IP: addr flush dev wlan0" "$LOG"; then
+        ok "concurrent: wlan1 removal before stop does not flush wlan0"
+    else
+        bad "concurrent: wlan1 removal caused stop to flush wlan0"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "concurrent: always did not start wlan1 AP"
+fi
+
+# Case 14 (concurrent wlan1, wlanap=auto): STA failure starts secured AP on wlan1 without touching wlan0
+reset_state
+enable_wlan1
+echo "auto" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+echo "aa:bb:cc:dd:ee:ff" > "$SB/ap_client"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 8 test -f "$RUN/udhcpd_ap.pid" && grep -q "interface wlan1" "$RUN/udhcpd_ap.conf" && \
+   grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && ! grep -q "IFDOWN:" "$LOG"; then
+    ok "concurrent auto: STA failure starts WPA2-PSK AP on wlan1 without stopping wlan0"
+else
+    bad "concurrent auto: STA failure did not start AP on wlan1 cleanly"; cat "$LOG" 2>/dev/null || true
+fi
+echo 1 > "$SB/sys/class/net/wlan0/carrier"
+echo 10.10.40.175 > "$SB/sta_ip"
+if wait_for 6 grep -q "keeping AP until clients disconnect" "$LOG" && [ -f "$RUN/wpa_ap.pid" ]; then
+    ok "concurrent auto: keeps wlan1 AP up while client attached after STA reconnect"
+else
+    bad "concurrent auto: did not keep wlan1 AP for attached client"; cat "$LOG" 2>/dev/null || true
+fi
+rm -f "$SB/ap_client"
+if wait_for 6 grep -q "IP: link set wlan1 down" "$LOG" && [ ! -f "$RUN/wpa_ap.pid" ]; then
+    ok "concurrent auto: stops wlan1 AP once STA connected and client left"
+else
+    bad "concurrent auto: did not stop wlan1 AP after client left"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 15 (concurrent wlan1, unclaimed): setup AP -> claim + save creds -> external killall wpa_supplicant
+# (simulating wlan0 post-down) recovers wlan1 AP -> once STA connects, retires AP, clears pending & exits
+reset_state
+set_unclaimed
+enable_wlan1
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    set_claimed
+    echo "HomeWiFi" > "$SB/env/wlanssid"
+    wait_for 6 grep -q "IFUP: wlan0" "$LOG"
+    # Simulate wlan0 post-down `killall -q wpa_supplicant` killing wlan1's AP supplicant
+    old_wpa=$(cat "$RUN/wpa_ap.pid" 2>/dev/null)
+    [ -n "$old_wpa" ] && kill "$old_wpa" 2>/dev/null || true
+    ap_restarted() { [ "$(grep -c 'setup AP started on wlan1' "$LOG" 2>/dev/null || echo 0)" -ge 2 ]; }
+    if wait_for 10 ap_restarted && \
+       wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+        ok "concurrent setup: recovers wlan1 AP after external wpa_supplicant kill"
+    else
+        bad "concurrent setup: did not recover wlan1 AP after killall"; cat "$LOG" 2>/dev/null || true
+    fi
+    # Now STA actually connects -> retires AP, clears pending marker, exits
+    echo 1 > "$SB/sys/class/net/wlan0/carrier"
+    echo 10.10.40.175 > "$SB/sta_ip"
+    if wait_for 8 grep -q "STA connected; retiring setup AP" "$LOG" && \
+       wait_for 6 test ! -f "$SB/run/wlanap-watch.pid" && \
+       [ ! -f "$RUN/wpa_ap.pid" ] && [ ! -f "$SB/etc/wlanap.pending" ]; then
+        ok "concurrent setup: retires setup AP and clears pending marker once STA connects"
+    else
+        bad "concurrent setup: did not retire AP cleanly after STA connected"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "concurrent setup: unclaimed did not start wlan1 AP"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 16: /var/run/wlanap/state file + managed mode stays WPA2-PSK CCMP
+reset_state
+enable_wlan1
+echo "always" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+echo "open" > "$SB/env/wlanapsec"
+echo "tkip" > "$SB/env/wlanapcipher"
+echo 1 > "$SB/sys/class/net/wlan0/carrier"
+echo 10.10.40.175 > "$SB/sta_ip"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/state" && \
+   grep -q "proto=RSN$" "$RUN/wpa_ap.conf" && \
+   grep -q "pairwise=CCMP$" "$RUN/wpa_ap.conf" && \
+   grep -q "^mode=always$" "$RUN/state" && \
+   grep -q "^sec=wpa2$" "$RUN/state"; then
+    ok "managed AP enforces WPA2-PSK CCMP and writes runtime state file"
+else
+    bad "managed WPA2-PSK/state check failed"; cat "$RUN/wpa_ap.conf" "$RUN/state" "$LOG" 2>/dev/null || true
+fi
+
+reset_state
+[ "$fail" -eq 0 ] || exit 1
+echo "ALL PASS"
