@@ -3983,14 +3983,15 @@ make_split_fw() {
 # the mtdblock files for "split" (firmware and the children the kernel made) or
 # "fixed" (kernel 2M, rootfs 5M, rootfs_data to the end, plus the overlapping
 # firmware alias the fixed-slot command line also carries), with the firmware
-# area at base (0x50000: 256K boot, 64K env; else the boot area and a 256K env
+# area at base (0x50000: 256K boot, 64K env; 0x60000 and 0xB0000, Xiongmai's
+# NA51103 and NA51068 U-Boot: a 64K env; else the boot area and a 256K env
 # before it). The children of the split layout sit at the offsets an image of
 # 30 + 40 blocks gives.
 set_split_mtd() {
     local chip=$2 b=$((${3:-0x50000})) i=0 spec name off size env
     rm -rf "$SB/sys/class/mtd" "$SB/dev"; mkdir -p "$SB/sys/class/mtd" "$SB/dev"
     printf 'dev:    size   erasesize  name\n' > "$SB/proc/mtd"
-    if [ "$b" -eq $((0x50000)) ]; then env=0x10000; else env=0x40000; fi
+    case $b in $((0x50000))|$((0x60000))|$((0xb0000))) env=0x10000 ;; *) env=0x40000 ;; esac
     if [ "$1" = split ]; then
         set -- u-boot:0:$((b - env)) env:$((b - env)):$env firmware:$b:$((chip - b)) \
             kernel:$b:0x1e0000 rootfs:$((b + 0x1e0000)):0x280000 \
@@ -4246,6 +4247,35 @@ if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split o
 else
     bad "command-line-only fixed slots, rc=$RC out='$OUT'"
 fi
+
+NA_ARGS103='mem=512M earlycon console=ttyS0,115200 panic=20 root=/dev/mtdblock4 rootfstype=squashfs init=/init mtdparts=spi_nor.0:128k(loader),192k(boot),64k(env),2752k(kernel),4160k(rootfs),-(rootfs_data) nprofile_irq_duration=on'
+NA_ARGS068='mem=0x8200000 earlyprintk console=ttyS0,115200 panic=20 nprofile_irq_duration=on root=/dev/mtdblock5 rootfstype=squashfs init=/init mtdparts=spi_nor.0:64k(loader),256k(fdt),320k(boot),64k(env),2752k(kernel),4160k(rootfs),-(rootfs_data)'
+for NA in "0x60000 $NA_ARGS103" "0xb0000 $NA_ARGS068"; do
+    NA_BASE=${NA%% *}; NA_ARGS=${NA#* }
+    NA_OVL=$((NA_BASE + 70 * 65536))
+    split_env split 0x1000000 "$NA_BASE"
+    set_cmdline "$NA_ARGS"
+    run -z --archive="$SB/tmp/fw.tgz"
+    if [ "$RC" -eq 0 ] && [ "$(flash_at 2 "$NA_BASE" "$NA_BASE" 8)" = "$FW_HEAD" ] &&
+        blob_files 2 "$NA_OVL" "$NA_BASE" | grep -q 'etc/marker' &&
+        ! grep -q -E "fw_setenv (bootargs|mtdparts|commonargs)" "$SB/tmp/flash.log" && rebooted; then
+        ok "split at $NA_BASE behind fixed slots on the command line: upgraded, the layout left alone"
+    else
+        bad "split at $NA_BASE with a fixed-slot command line, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+
+    split_env vendor 0x1000000 "$NA_BASE"
+    printf 'tmpfs %s/tmp tmpfs rw 0 0\n/dev/mtdblock4 %s/overlay jffs2 rw 0 0\n' "$SB" "$SB" \
+        > "$SB/proc/mounts"
+    set_cmdline "$NA_ARGS"
+    run -z --archive="$SB/tmp/fw.tgz"
+    if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+        [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+        ok "fixed slots at $NA_BASE on a kernel that did not split: refused, nothing written"
+    else
+        bad "fixed slots at $NA_BASE unsplit, rc=$RC out='$OUT'"
+    fi
+done
 
 # A partition the booted mtdparts marks read-only refuses the write before a
 # byte lands; found before the env is given the split layout.

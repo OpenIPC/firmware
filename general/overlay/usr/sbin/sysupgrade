@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.97
+scr_version=1.0.98
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -1407,7 +1407,8 @@ nor_split_map() {
 # and a vendor U-Boot's fixed-slot mtdparts has none, so it mounts the old
 # rootfs slot (#2385). Prints nothing when no change is needed, else
 # "<variable>=<value>" for nor_split_set_bootargs to save; fails when the change
-# cannot be made safely.
+# cannot be made safely. A kernel already running split found the layout itself
+# and ignores the mtdparts it is passed, as will the one in firmware.bin.
 #
 # OpenIPC's own U-Boot does not spell the layout out in bootargs: it passes
 # mtdparts=${mtdparts} and sets that variable from its flash scan at every boot.
@@ -1436,6 +1437,12 @@ nor_split_expand() {
 
 nor_split_bootargs() {
 	local base=$1 len=$2 args mp map rest var=
+	if nor_split_running; then
+		mp=$(sed -n 's/.*mtdparts=\([^ ]*\).*/\1/p' /proc/cmdline 2>&3)
+		[ -n "$mp" ] && map=$(nor_split_map "$base" "$len" "$mp") &&
+			case "$map" in "rewrite "*) return 0 ;; esac
+		mp= map=
+	fi
 	if ! args=$(fw_printenv -n bootargs 2>&3); then
 		# No env to read or change: the command line U-Boot passed this boot
 		# is what it will pass the new kernel.
