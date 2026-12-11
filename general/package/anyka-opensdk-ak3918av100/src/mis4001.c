@@ -28,6 +28,7 @@
 #include <linux/i2c.h>
 #include <linux/init.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/slab.h>
@@ -57,11 +58,13 @@
 #define REG_ID_H	0x3000
 #define REG_ID_L	0x3001
 #define REG_STREAM	0x3006	/* 0x00 streaming, 0x02 standby */
-#define REG_FLIP	0x3007	/* bit0: mirror, bit1: vflip */
-#define REG_FLIP_HSTART	0x3111
-#define REG_FLIP_HEND	0x3113
-#define REG_FLIP_VS_A	0x3115
-#define REG_FLIP_VS_B	0x3117
+/* 0x3007: bit0 mirror (horizontal), bit1 vflip (vertical) - per the public
+ * ingenic mis4001 driver ("2'b01:mirror,2'b10:filp"), see mis4001_set_flip() */
+#define REG_FLIP	0x3007
+#define REG_FLIP_VSTART	0x3111	/* vertical window start, +1 on vflip */
+#define REG_FLIP_VEND	0x3113	/* vertical window end, +1 on vflip */
+#define REG_FLIP_HSTART	0x3115	/* horizontal window start, -1 on mirror */
+#define REG_FLIP_HEND	0x3117	/* horizontal window end, -1 on mirror */
 #define REG_EXP_H	0x3100
 #define REG_EXP_L	0x3101
 #define REG_AGAIN	0x3102	/* (stage << 5) | fine, 1x = 0x00 */
@@ -94,9 +97,11 @@ MODULE_PARM_DESC(lane_mbps, "mipi csi-2 lane rate, Mbps (default 675)");
 /*
  * Register init sequence: 0 = the public driver's 2560x1440@30 RAW12
  * sequence (default), 1 = the reference camera's 2560x1440 RAW10 dump.
+ * Read-only: the choice also fixes the MIPI data type reported to the ISP
+ * (mis4001_mbus_code()), so it must not change under a running pipeline.
  */
 static int mode;
-module_param(mode, int, 0644);
+module_param(mode, int, 0444);
 MODULE_PARM_DESC(mode, "init sequence: 0=t41 RAW12@30, 1=camera RAW10 dump");
 
 /* 1 = apply the init sequence libplat delivers via AK_SENSOR_SET_INIT
@@ -141,11 +146,26 @@ struct mis4001_priv {
 	u32 cur_exp;		/* lines, from REG_EXP_H/L */
 	u32 vts;
 	u32 hts;
-	int flip_state;		/* cached REG_FLIP value */
+	int flip_state;		/* ABI-encoded: bit0 FLIP (vert), bit1 MIRROR */
+	bool running;		/* the init sequence is written, hw is up */
+	/*
+	 * init_para is replaced by the AK_SENSOR_SET_INIT ioctl, consumed
+	 * by the init callback and freed at remove; all of them run where
+	 * they may sleep (I2C transfers), so a mutex serializes them
+	 */
+	struct mutex init_lock;
 	AK_ISP_SENSOR_INIT_PARA init_para;	/* via AK_SENSOR_SET_INIT */
 };
 
 #define sd_to_mis4001(sd) container_of(sd, struct mis4001_priv, sd)
+
+/* clientdata is &priv->sd, not priv: v4l2_i2c_subdev_init() stores the
+ * subdev there.  Take the driver state out of it instead of assuming. */
+static struct mis4001_priv *to_mis4001(const struct i2c_client *client)
+{
+	return container_of(i2c_get_clientdata(client), struct mis4001_priv,
+			    sd);
+}
 
 /* AE start point for fast boot: the stock drivers of this family answer
  * GET_AE_FAST_DEFAULT with exactly this block */
@@ -211,6 +231,8 @@ static int mis4001_write_array(struct i2c_client *client,
 
 /* ------------------------------------------------------- power / stream */
 
+/* the gpio direction is configured once at probe (output, powered); 1
+ * powers the sensor down, the convention the vendor drivers use */
 static void mis4001_pwdn(struct mis4001_priv *priv, int on)
 {
 	if (gpio_is_valid(priv->pwdn_gpio))
@@ -225,25 +247,38 @@ static int mis4001_stream(struct mis4001_priv *priv, int on)
 }
 
 /*
- * Flip/mirror: REG_FLIP bit0 mirror, bit1 vflip, plus the companion window
- * registers; the state table is the public mis4001 driver's.
+ * Flip/mirror.
+ *
+ * The value coming from both AK_ISP's SET_FLIP_MIRROR and the V4L2 flip
+ * controls is in the ak_sensor_abi.h encoding: bit0 FLIP = vertical,
+ * bit1 MIRROR = horizontal (sc5336.c reads it the same way).  The sensor's
+ * REG_FLIP 0x3007 is the other way round - bit0 mirror, bit1 vflip - per
+ * the public ingenic mis4001 driver (sensor_set_vflip, "2'b01:mirror,
+ * 2'b10:filp"), whose state table this one follows byte for byte: its
+ * bit0 shifts the horizontal window pair 0x3115/0x3117 (16, 2575 - 2560
+ * pixels apart), bit1 the vertical pair 0x3111/0x3113 (252, 1693 - 1441
+ * lines apart).  So the ABI bits are swapped below, just before they
+ * reach the register and the tables; a 0 or a 3 (both directions or
+ * neither) passes through unchanged.
  */
 static int mis4001_set_flip(struct mis4001_priv *priv, int state)
 {
-	static const u8 hstart[4] = { 0xfc, 0xfc, 0xfd, 0xfd };
-	static const u8 hend[4]   = { 0x9d, 0x9d, 0x9e, 0x9e };
-	static const u8 vsa[4]    = { 0x10, 0x0f, 0x10, 0x0f };
-	static const u8 vsb[4]    = { 0x0f, 0x0e, 0x0f, 0x0e };
-	int ret;
+	static const u8 vstart[4] = { 0xfc, 0xfc, 0xfd, 0xfd };	/* 0x3111 */
+	static const u8 vend[4]   = { 0x9d, 0x9d, 0x9e, 0x9e };	/* 0x3113 */
+	static const u8 hstart[4] = { 0x10, 0x0f, 0x10, 0x0f };	/* 0x3115 */
+	static const u8 hend[4]   = { 0x0f, 0x0e, 0x0f, 0x0e };	/* 0x3117 */
+	int reg, ret;
 
 	if (state < 0 || state > 3)
 		state = 0;
 	priv->flip_state = state;
-	ret  = mis4001_write(priv->client, REG_FLIP, state);
-	ret += mis4001_write(priv->client, REG_FLIP_HSTART, hstart[state]);
-	ret += mis4001_write(priv->client, REG_FLIP_HEND, hend[state]);
-	ret += mis4001_write(priv->client, REG_FLIP_VS_A, vsa[state]);
-	ret += mis4001_write(priv->client, REG_FLIP_VS_B, vsb[state]);
+	/* ABI bit0 (FLIP, vertical) = sensor bit1, ABI bit1 (MIRROR) = sensor bit0 */
+	reg = ((state & 1) << 1) | ((state >> 1) & 1);
+	ret  = mis4001_write(priv->client, REG_FLIP, reg);
+	ret += mis4001_write(priv->client, REG_FLIP_VSTART, vstart[reg]);
+	ret += mis4001_write(priv->client, REG_FLIP_VEND, vend[reg]);
+	ret += mis4001_write(priv->client, REG_FLIP_HSTART, hstart[reg]);
+	ret += mis4001_write(priv->client, REG_FLIP_HEND, hend[reg]);
 	return ret;
 }
 
@@ -291,7 +326,9 @@ static int mis4001_probe_id_func(void *arg)
  *
  * The vendor mis2008.ko carries no register sequence of its own and relies
  * on userspace delivering one through AK_SENSOR_SET_INIT; with
- * use_user_init=1 that sequence is applied instead of the built-in one.
+ * use_user_init=1 that sequence is applied instead of the built-in one, in
+ * either mode - it must match the data type the configured mode produces
+ * (RAW10 for mode 1, RAW12 for mode 0), which is the tuning's business.
  * mode 1 writes only the RAW10 dump: the public RAW12 sequence leaves
  * RAW12-only registers (0x4100, 0x4101, 0x4103, 0x4007, ...) set, which
  * breaks the MIPI output while the sensor's data type is RAW10.
@@ -299,19 +336,23 @@ static int mis4001_probe_id_func(void *arg)
 static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 {
 	struct mis4001_priv *priv = arg;
-	u8 tmp;
+	u8 tmp, vts_h, vts_l;
 	int ret;
 
 	ret = mis4001_probe_id_func(arg);
 	if (ret < 0)
 		return ret;
 
-	if (mode == 1 && use_user_init &&
-	    priv->init_para.num > 0 && priv->init_para.reg_info) {
+	/* the SET_INIT swap in the ioctl and this consumption must not
+	 * interleave; both sides sleep, so a mutex is fine */
+	mutex_lock(&priv->init_lock);
+	if (use_user_init && priv->init_para.num > 0 &&
+	    priv->init_para.reg_info) {
 		ret = mis4001_write_array(priv->client,
 			(const u16 (*)[2])priv->init_para.reg_info,
 			priv->init_para.num);
 		if (ret) {
+			mutex_unlock(&priv->init_lock);
 			pr_err(DRIVER_NAME
 				": SET_INIT sequence write failed: %d\n", ret);
 			return ret;
@@ -322,29 +363,42 @@ static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 		ret = mis4001_write_array(priv->client, mis4001_vendor_regs,
 					  MIS4001_VENDOR_REGS_NUM);
 		if (ret) {
+			mutex_unlock(&priv->init_lock);
 			pr_err(DRIVER_NAME
 				": RAW10 sequence write failed: %d\n", ret);
 			return ret;
 		}
-	} else {
+	} else if (mode == 0) {
 		ret = mis4001_write_array(priv->client, mis4001_init_regs,
 					  MIS4001_INIT_REGS_NUM);
 		if (ret) {
+			mutex_unlock(&priv->init_lock);
 			pr_err(DRIVER_NAME
 				": init sequence write failed: %d\n", ret);
 			return ret;
 		}
+	} else {
+		mutex_unlock(&priv->init_lock);
+		pr_err(DRIVER_NAME ": unsupported mode %d\n", mode);
+		return -EINVAL;
 	}
+	mutex_unlock(&priv->init_lock);
 
-	/* latch the frame timing the sequence left in the sensor */
+	/* latch the frame timing the sequence left in the sensor.  VTS is
+	 * published only when both bytes read: a half-read value would
+	 * poison the max exposure math.  On failure the probe-time
+	 * default (SENSOR_DEFAULT_VTS) stays.  cur_exp/hts are only
+	 * informational, so their reads stay best-effort per byte. */
 	if (!mis4001_read(priv->client, REG_EXP_H, &tmp))
 		priv->cur_exp = (u32)tmp << 8;
 	if (!mis4001_read(priv->client, REG_EXP_L, &tmp))
 		priv->cur_exp |= tmp;
-	if (!mis4001_read(priv->client, REG_VTS_H, &tmp))
-		priv->vts = (u32)tmp << 8;
-	if (!mis4001_read(priv->client, REG_VTS_L, &tmp))
-		priv->vts |= tmp;
+	if (!mis4001_read(priv->client, REG_VTS_H, &vts_h) &&
+	    !mis4001_read(priv->client, REG_VTS_L, &vts_l))
+		priv->vts = ((u32)vts_h << 8) | vts_l;
+	else
+		pr_warn(DRIVER_NAME ": vts read failed, keeping default %u\n",
+			priv->vts);
 	if (!mis4001_read(priv->client, REG_HTS_H, &tmp))
 		priv->hts = (u32)tmp << 8;
 	if (!mis4001_read(priv->client, REG_HTS_L, &tmp))
@@ -355,6 +409,7 @@ static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 		priv->hts = SENSOR_DEFAULT_HTS;
 
 	priv->cur_fps = SENSOR_MAX_FPS;
+	priv->running = true;
 
 	pr_info(DRIVER_NAME ": init done, exp:%d vts:%d hts:%d\n",
 		priv->cur_exp, priv->vts, priv->hts);
@@ -591,6 +646,16 @@ static int mis4001_power_on_func(void *arg)
 
 	mis4001_pwdn(priv, 0);
 	msleep(10);
+	/* reset pulse: XSHUTDOWN is active low, hold it briefly, release
+	 * and wait for the internal regulators before the first I2C
+	 * access.  Values are conservative; the exact timing still needs
+	 * a check on the reference camera. */
+	if (gpio_is_valid(priv->reset_gpio)) {
+		gpio_set_value(priv->reset_gpio, 0);
+		msleep(10);
+		gpio_set_value(priv->reset_gpio, 1);
+		msleep(20);
+	}
 	return 0;
 }
 
@@ -627,15 +692,25 @@ static int mis4001_set_fps_func(void *arg, const int fps)
 }
 
 /* max exposure (lines) for a fps: mis2008 keeps
- * priv = vts_default * fps_default * 100 and returns
- * priv / (fps * 100) - 10 == vts * 30 / fps - 10 */
+ * priv = vts_default * fps_default and returns priv / fps - 10 ==
+ * vts * 30 / fps - 10.  fps is clamped into [SENSOR_MIN_FPS,
+ * SENSOR_MAX_FPS] (0 or negative = the default), so the divisors the
+ * callers pass can never break the math, and the result is >= 0. */
 static int mis4001_max_exp(struct mis4001_priv *priv, int fps)
 {
 	unsigned int vts = priv->vts ? priv->vts : SENSOR_DEFAULT_VTS;
+	int max;
 
 	if (fps <= 0)
 		fps = SENSOR_MAX_FPS;
-	return (int)(vts * SENSOR_MAX_FPS * 100 / (unsigned int)(fps * 100)) - 10;
+	if (fps < SENSOR_MIN_FPS)
+		fps = SENSOR_MIN_FPS;
+	if (fps > SENSOR_MAX_FPS)
+		fps = SENSOR_MAX_FPS;
+
+	max = (int)(vts * SENSOR_MAX_FPS / (unsigned int)fps) - 10;
+
+	return max < 0 ? 0 : max;
 }
 
 /* static callback table - the field order is the ABI of ak_isp.ko */
@@ -695,13 +770,13 @@ static int mis4001_core_s_ctrl(struct v4l2_subdev *sd, struct v4l2_control *ctrl
 
 	switch (ctrl->id) {
 	case V4L2_CID_HFLIP:
-		mis4001_set_flip(priv, (priv->flip_state & 0x02) |
-				 (ctrl->value ? 0x01 : 0x00));
-		break;
+		return mis4001_set_flip(priv,
+			(priv->flip_state & (1 << FLIP_OFFSET)) |
+			(ctrl->value ? (1 << MIRROR_OFFSET) : 0));
 	case V4L2_CID_VFLIP:
-		mis4001_set_flip(priv, (priv->flip_state & 0x01) |
-				 (ctrl->value ? 0x02 : 0x00));
-		break;
+		return mis4001_set_flip(priv,
+			(priv->flip_state & (1 << MIRROR_OFFSET)) |
+			(ctrl->value ? (1 << FLIP_OFFSET) : 0));
 	case SET_FPS_DIRECT:
 		return mis4001_apply_fps(priv, ctrl->value);
 	case SET_ISP_MISC_CALLBACK:
@@ -711,8 +786,9 @@ static int mis4001_core_s_ctrl(struct v4l2_subdev *sd, struct v4l2_control *ctrl
 		 * on a failure, so the same is answered here. */
 		return 0;
 	case SET_FLIP_MIRROR:
-		/* bit0 horizontal, bit1 vertical, the same encoding the
-		 * V4L2_CID_HFLIP/VFLIP cases above build */
+		/* bit0 FLIP (vertical), bit1 MIRROR (horizontal), the
+		 * ak_sensor_abi.h encoding; mis4001_set_flip() translates
+		 * it to the sensor's own 0x3007 bits */
 		return mis4001_set_flip(priv, ctrl->value);
 	default:
 		pr_info(DRIVER_NAME ": s_ctrl cmd:%d not support\n", ctrl->id);
@@ -734,33 +810,44 @@ static long mis4001_core_ioctl(struct v4l2_subdev *sd, unsigned int cmd,
 {
 	struct mis4001_priv *priv = sd_to_mis4001(sd);
 	AK_ISP_SENSOR_INIT_PARA *para = arg;
-	AK_ISP_SENSOR_REG_INFO *regs;
-	u16 num;
 
-	/* NOTE: the v4l2 core (video_usercopy) passes a kernel copy of the
-	 * user argument; para->reg_info is still the userspace pointer
-	 * inside that copy (same as the vendor mis2008.ko sees). */
 	switch (cmd) {
 	case AK_SENSOR_SET_INIT: /* from libplat_vi.so */
+	{
+		AK_ISP_SENSOR_REG_INFO *regs, *old;
+
 		if (!arg)
 			return -EINVAL;
-		num = para->num;
-		regs = kzalloc(num * sizeof(*regs), GFP_KERNEL);
-		if (!regs)
+		/* NOTE: the v4l2 core (video_usercopy) passes a kernel
+		 * copy of the user argument; para->reg_info is still the
+		 * userspace pointer inside that copy (same as the vendor
+		 * mis2008.ko sees).  The whole swap is under init_lock:
+		 * it serializes concurrent SET_INIT ioctls, and the init
+		 * callback can never see a half-replaced or freed table. */
+		mutex_lock(&priv->init_lock);
+		regs = kzalloc(para->num * sizeof(*regs), GFP_KERNEL);
+		if (!regs) {
+			mutex_unlock(&priv->init_lock);
 			return -ENOMEM;
-		if (num && copy_from_user(regs, (void __user *)para->reg_info,
-					  num * sizeof(*regs))) {
+		}
+		if (para->num && copy_from_user(regs,
+						(void __user *)para->reg_info,
+						para->num * sizeof(*regs))) {
 			kfree(regs);
+			mutex_unlock(&priv->init_lock);
 			return -EFAULT;
 		}
 		/* replace the userspace pointer with the kernel copy, same
-		 * as mis2008 does */
+		 * as mis2008 does, and only then drop the old table */
 		para->reg_info = regs;
-		kfree(priv->init_para.reg_info);
-		priv->init_para.num = num;
+		old = priv->init_para.reg_info;
+		priv->init_para.num = para->num;
 		priv->init_para.reg_info = regs;
-		pr_info(DRIVER_NAME ": SET_INIT: %d registers\n", num);
+		mutex_unlock(&priv->init_lock);
+		kfree(old);
+		pr_info(DRIVER_NAME ": SET_INIT: %d registers\n", para->num);
 		return 0;
+	}
 
 	case AK_SENSOR_GET_MAX_EXP_FOR_FPS: {
 		struct sensor_max_exp_for_fps *m = arg;
@@ -824,8 +911,9 @@ static int mis4001_g_mbus_config(struct v4l2_subdev *sd,
  */
 static u32 mis4001_mbus_code(void)
 {
-	return mode ? MEDIA_BUS_FMT_SGRBG10_1X10
-		    : MEDIA_BUS_FMT_SGRBG12_1X12;
+	/* mode is validated at probe (only 0 and 1 get that far) */
+	return mode == 1 ? MEDIA_BUS_FMT_SGRBG10_1X10
+			 : MEDIA_BUS_FMT_SGRBG12_1X12;
 }
 
 static int mis4001_enum_mbus_code(struct v4l2_subdev *sd,
@@ -918,8 +1006,37 @@ static int mis4001_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
 	return 0;
 }
 
+/*
+ * The control-framework path (VIDIOC_S_CTRL on the subdev node when the
+ * ctrl_handler is set).  Before the init sequence has run there is nothing
+ * to write to - the sensor may be unpowered, and v4l2_ctrl_handler_setup()
+ * calls this at probe - so, like sc5336, write nothing until it is.
+ */
+static int mis4001_s_ctrl(struct v4l2_ctrl *ctrl)
+{
+	struct mis4001_priv *priv =
+		container_of(ctrl->handler, struct mis4001_priv, ctrl_handler);
+
+	if (!priv->running)
+		return 0;
+
+	switch (ctrl->id) {
+	case V4L2_CID_HFLIP:
+		return mis4001_set_flip(priv,
+			(priv->flip_state & (1 << FLIP_OFFSET)) |
+			(ctrl->val ? (1 << MIRROR_OFFSET) : 0));
+	case V4L2_CID_VFLIP:
+		return mis4001_set_flip(priv,
+			(priv->flip_state & (1 << MIRROR_OFFSET)) |
+			(ctrl->val ? (1 << FLIP_OFFSET) : 0));
+	default:
+		return -EINVAL;
+	}
+}
+
 static const struct v4l2_ctrl_ops mis4001_ctrl_ops = {
 	.g_volatile_ctrl = mis4001_g_volatile_ctrl,
+	.s_ctrl = mis4001_s_ctrl,
 };
 
 static const struct v4l2_ctrl_config mis4001_ctrl_get_id = {
@@ -948,18 +1065,34 @@ static int mis4001_probe(struct i2c_client *client,
 		return -EIO;
 	}
 
+	/* mode decides the register sequence and the MIPI data type
+	 * reported to the ISP; anything but the two sequences the driver
+	 * carries cannot work */
+	if (mode != 0 && mode != 1) {
+		pr_err(DRIVER_NAME
+			": mode=%d unsupported (0 = RAW12 t41, 1 = RAW10 vendor dump)\n",
+			mode);
+		return -EINVAL;
+	}
+
 	priv = devm_kzalloc(&client->dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
+	mutex_init(&priv->init_lock);
 
-	/* "reset-gpio" / "pwdn-gpio", the properties the vendor DTs carry */
+	/* "reset-gpio" / "pwdn-gpio", the properties the vendor DTs carry.
+	 * Both configured as outputs right away - reset deasserted, pwdn
+	 * deasserted (sensor powered) - so the ID read below sees the
+	 * part, and mis4001_pwdn()/the power_on reset pulse write a line
+	 * whose direction is known. */
 	priv->reset_gpio = of_get_named_gpio_flags(client->dev.of_node,
 						   "reset-gpio", 0, NULL);
 	priv->pwdn_gpio = of_get_named_gpio_flags(client->dev.of_node,
 						  "pwdn-gpio", 0, NULL);
 	if (priv->reset_gpio >= 0) {
 		if (devm_gpio_request(&client->dev, priv->reset_gpio,
-				      "sensor-reset")) {
+				      "sensor-reset") ||
+		    gpio_direction_output(priv->reset_gpio, 1)) {
 			pr_warn(DRIVER_NAME ": reset-gpio %d busy\n",
 				priv->reset_gpio);
 			priv->reset_gpio = -1;
@@ -970,7 +1103,8 @@ static int mis4001_probe(struct i2c_client *client,
 	}
 	if (priv->pwdn_gpio >= 0) {
 		if (devm_gpio_request(&client->dev, priv->pwdn_gpio,
-				      "sensor-pwdn")) {
+				      "sensor-pwdn") ||
+		    gpio_direction_output(priv->pwdn_gpio, 0)) {
 			pr_warn(DRIVER_NAME ": pwdn-gpio %d busy\n",
 				priv->pwdn_gpio);
 			priv->pwdn_gpio = -1;
@@ -993,26 +1127,40 @@ static int mis4001_probe(struct i2c_client *client,
 	priv->cb_info.arg = priv;
 
 	/*
-	 * Verify the chip before binding, so load_anyka's per-sensor
-	 * fallback loop can move on to the next driver.  A bus error (the
-	 * sensor may not be clocked yet) does NOT abort the bind - check_id
-	 * guards again at init time.
+	 * Verify the chip before binding.  Every sensor driver of this
+	 * kernel matches the same "anyka,sensor0" DT node, and whichever
+	 * binds first owns it for good - check_id is only looked at again
+	 * at init time, after the node is taken.  So with check_id=1 a
+	 * failed ID read is fatal here: binding "anyway" would squat on
+	 * the shared node and keep the right driver out (on the reference
+	 * camera the read answers 0x1311 at probe, so this costs nothing
+	 * in practice).  With check_id=0 the read is best-effort.
 	 */
 	ret = mis4001_read_id(priv, &id_val);
 	if (ret) {
-		pr_warn(DRIVER_NAME ": id read failed (%d), binding anyway\n",
+		if (check_id) {
+			pr_err(DRIVER_NAME
+				": id read failed (%d), not binding\n", ret);
+			mis4001_pwdn(priv, 1);
+			return ret;
+		}
+		pr_warn(DRIVER_NAME
+			": id read failed (%d), check_id=0, binding anyway\n",
 			ret);
 	} else {
 		priv->chip_id = id_val;
 		if (check_id && id_val != SENSOR_CHIP_ID) {
 			pr_err(DRIVER_NAME ": id 0x%x != 0x%x, aborting probe\n",
 			       id_val, SENSOR_CHIP_ID);
+			mis4001_pwdn(priv, 1);
 			return -ENODEV;
 		}
 	}
 	pr_info(DRIVER_NAME ": id:%x\n", priv->chip_id);
 
-	i2c_set_clientdata(client, priv);
+	/* no i2c_set_clientdata() here: v4l2_i2c_subdev_init() below
+	 * stores &priv->sd as the clientdata, and remove() reads it back
+	 * through to_mis4001() */
 	v4l2_i2c_subdev_init(&priv->sd, client, &mis4001_subdev_ops);
 	/* the devnode must exist: the vendor libplat_vi.so opens
 	 * /dev/v4l-subdev0 directly */
@@ -1057,11 +1205,34 @@ err_hdl:
 
 static int mis4001_remove(struct i2c_client *client)
 {
-	struct mis4001_priv *priv = i2c_get_clientdata(client);
+	struct mis4001_priv *priv = to_mis4001(client);
+	AK_ISP_SENSOR_REG_INFO *regs;
 
 	v4l2_async_unregister_subdev(&priv->sd);
+	v4l2_device_unregister_subdev(&priv->sd);
+
+	/* quiesce the hardware: stop the stream if it is up, then power
+	 * down.  Failures are logged, not fatal - the device is going
+	 * away anyway. */
+	if (priv->running) {
+		int ret = mis4001_stream(priv, 0);
+
+		if (ret)
+			dev_warn(&client->dev, "stream off at remove: %d\n",
+				 ret);
+		priv->running = false;
+	}
+	mis4001_pwdn(priv, 1);
+
 	v4l2_ctrl_handler_free(&priv->ctrl_handler);
-	kfree(priv->init_para.reg_info);
+
+	mutex_lock(&priv->init_lock);
+	regs = priv->init_para.reg_info;
+	priv->init_para.reg_info = NULL;
+	priv->init_para.num = 0;
+	mutex_unlock(&priv->init_lock);
+	kfree(regs);
+	mutex_destroy(&priv->init_lock);
 	return 0;
 }
 

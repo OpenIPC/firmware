@@ -3,12 +3,19 @@
  * @ 675 Mbps/lane (VTS 1500 = 0x310c/d = 0x05dc, HTS 3000 = 0x310e/f =
  * 0x0bb8).
  *
- * Dumped on the I2C bus of the reference camera as its factory driver
- * started it; starts 0x300a = 0x01, ends 0x3006 = 0x00 (stream on; the
- * driver streams on after the sequence anyway).  mode=1 applies this
- * sequence and nothing else, so the RAW12-only registers of the public
- * sequence (0x4100, 0x4101, 0x4103, 0x4007, ...) never reach the sensor
- * while its data type is RAW10.  End marker appended.
+ * Provenance: not a datasheet sequence - a factory dump.  It is extracted
+ * from the vendor ISP tuning file isp_mis4001_mipi_2lane_av100.conf of the
+ * AnyCloud39AV100 SDK (the sensor record with tag 0x001c at offset
+ * 0x16db0, length 0x294 = 165 register/value pairs, table starting at
+ * 0x16db4) and cross-checked against an I2C bus dump of the reference
+ * camera while its factory driver started the sensor.  It starts
+ * 0x300a = 0x01, ends 0x3006 = 0x00 (stream on; the driver streams on
+ * after the sequence anyway).  mode=1 applies this sequence and nothing
+ * else - it is the only sequence verified on the reference camera - so
+ * the RAW12-only registers of the public sequence (0x4100, 0x4101,
+ * 0x4103, 0x4007, ...) never reach the sensor while its data type is
+ * RAW10.  Only the { 0xffff, 0x00 } end marker is appended; no value
+ * changed.
  */
 #ifndef _MIS4001_TABLES_VENDOR_H_
 #define _MIS4001_TABLES_VENDOR_H_
