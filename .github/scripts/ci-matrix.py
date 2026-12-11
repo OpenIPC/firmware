@@ -399,11 +399,6 @@ UNBUILT_FAMILIES = {
 # novatek-osdrv-nt9832x is the NT9832x SDK's prebuilt HDAL modules, which
 # nt98321_lite and nt98323_lite loaded until opennovatek's open ones took
 # their place; kept, unbuilt, to compare the two on a board.
-#
-# openipc-wifi-ap enables SoftAP onboarding for unclaimed Wi-Fi-only cameras
-# and opt-in STA-loss fallback. Mainline defconfigs stay off by default so an
-# unclaimed camera is not exposed over an open AP unless a per-device profile
-# in OpenIPC/builder explicitly opts into it.
 NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
@@ -413,7 +408,7 @@ NOT_BUILT = {
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
     "netblink", "node-exporter", "novatek-osdrv-nt9832x", "ntfy", "onvif-simple-server",
-    "openipc-nfs-root", "openipc-wifi-ap",
+    "openipc-nfs-root",
     "osd-openipc", "reset-button", "rtl8188eus-openipc", "rtl8192eu-openipc",
     # rtl8733bu: ssc338q ultimate dropped it to fit the NPU models in 16M of
     # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi
