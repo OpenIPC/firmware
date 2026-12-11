@@ -1388,8 +1388,11 @@ nor_split_expand() {
 		val=$(fw_printenv -n "$name" 2>&3) || return 1
 		out=$out$val
 	done
-	# A bare $name, or a value that names another: not followed.
-	case "$out$s" in *'$'*) return 1 ;; esac
+	# A bare $name, or a value that names another: not followed. A value
+	# with a blank ends the kernel's mtdparts argument where this list
+	# goes on, so the list read here is not the one the kernel gets.
+	case "$out$s" in *'$'*|*' '*|*'	'*|*'
+'*) return 1 ;; esac
 	printf '%s\n' "$out$s"
 }
 
@@ -1421,8 +1424,9 @@ nor_split_bootargs() {
 		'${'*'}') var=${mp#??}; var=${var%?} ;;
 		'$'*) var=${mp#?} ;;
 	esac
+	# Not one name, as in ${dev}:256k(boot),...: a list, expanded below.
+	case "$var" in *[!A-Za-z0-9_]*) var= ;; esac
 	if [ -n "$var" ]; then
-		case "$var" in ''|*[!A-Za-z0-9_]*) return 1 ;; esac
 		mp=$(fw_printenv -n "$var" 2>&3) || return 1
 	fi
 	# OpenIPC's U-Boot of 2024 writes one slot as a variable inside the

@@ -215,7 +215,7 @@ if [ "$2" = upgrade ]; then
 fi
 # bootargs, and the mtdparts variable OpenIPC U-Boot refers to in them: what the env
 # file holds (fw_setenv below writes it), none without one.
-if [ "$2" = bootargs ] || [ "$2" = mtdparts ] || [ "$2" = rootmtd ]; then
+if [ "$2" = bootargs ] || [ "$2" = mtdparts ] || [ "$2" = rootmtd ] || [ "$2" = flashdev ]; then
     [ -f "${FLASH_LOG%/*}/env.$2" ] || exit 1
     cat "${FLASH_LOG%/*}/env.$2"; exit 0
 fi
@@ -743,7 +743,7 @@ reset_env() {
     unset STUB_MEM_AFTER_STOP STUB_MAJESTIC_PID STUB_STOP_FAILS WDOG WDOG_PROC
     unset STUB_VIGILD_PID STUB_VIGIL_STOP_FAILS
     unset STUB_PREPARE STUB_ABORT STUB_UMOUNT_BUSY STUB_UMOUNT_HIDES RUN_ENV FOLLOW_LOG STUB_UBI_SLOW
-    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs" "$SB/tmp/env.mtdparts" "$SB/tmp/env.rootmtd"
+    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs" "$SB/tmp/env.mtdparts" "$SB/tmp/env.rootmtd" "$SB/tmp/env.flashdev"
     rm -rf "$SB/sys"
     printf '::sysinit:/etc/init.d/rcS\n::shutdown:/bin/umount -a -f\n::restart:/sbin/init\n' > "$SB/etc/inittab"
     echo 540 > "$SB/proc/min_free_kbytes"
@@ -4492,6 +4492,37 @@ else
     bad "unset \${rootmtd} must refuse, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
 fi
 rm -f "$SB/tmp/env.rootmtd"
+
+# A value with a blank in it: the kernel's mtdparts argument ends at the
+# blank, so a firmware entry after it is one the kernel never sees, though
+# this list has it. Refused rather than read past.
+split_env fixed
+set_cmdline 'console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) LX_MEM=0x8000000 cma=2M'
+BLANK_ARGS='console=ttyS0,115200 mtdparts=sfc:256k(boot),64k(env),${rootmtd}-(firmware) cma=2M'
+printf '%s\n' "$BLANK_ARGS" > "$SB/tmp/env.bootargs"
+printf '%s\n' '5120k(rootfs) x,' > "$SB/tmp/env.rootmtd"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && nothing_wrote && [ "$(cat "$SB/tmp/env.bootargs")" = "$BLANK_ARGS" ]; then
+    ok "a reference whose value has a blank in it: refused, nothing written"
+else
+    bad "a blank inside an expanded mtdparts must refuse, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+rm -f "$SB/tmp/env.rootmtd"
+
+# A reference at the start of the list, the flash's name, is part of the
+# list, not the whole of it: expanded and rewritten like the one inside.
+split_env fixed
+set_cmdline 'console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) LX_MEM=0x8000000 cma=2M'
+printf '%s\n' 'console=ttyS0,115200 mtdparts=${flashdev}:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) cma=2M' > "$SB/tmp/env.bootargs"
+printf '%s\n' sfc > "$SB/tmp/env.flashdev"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = 'console=ttyS0,115200 mtdparts=sfc:256k(boot),64k(env),-(firmware) cma=2M' ]; then
+    ok "\${flashdev} at the start of the list: expanded, installed, the layout spelled out"
+else
+    bad "\${flashdev} leading the list, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+rm -f "$SB/tmp/env.flashdev"
 
 # OpenIPC's own U-Boot passes mtdparts=${mtdparts}, a variable its flash scan
 # sets at every boot. The reference is followed: the saved layout, the firmware
