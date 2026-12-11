@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.95
+scr_version=1.0.96
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -1376,6 +1376,26 @@ nor_split_map() {
 # The reference is followed to the saved value, and a rewrite, if one is needed,
 # goes into that variable: rewriting bootargs instead would freeze the layout
 # the scan keeps current.
+nor_split_expand() {
+	local s=$1 out= name val
+	while :; do
+		case "$s" in *'${'*'}'*) ;; *) break ;; esac
+		out=$out${s%%'${'*}
+		s=${s#*'${'}
+		name=${s%%'}'*}
+		s=${s#*'}'}
+		case "$name" in ''|*[!A-Za-z0-9_]*) return 1 ;; esac
+		val=$(fw_printenv -n "$name" 2>&3) || return 1
+		out=$out$val
+	done
+	# A bare $name, or a value that names another: not followed. A value
+	# with a blank ends the kernel's mtdparts argument where this list
+	# goes on, so the list read here is not the one the kernel gets.
+	case "$out$s" in *'$'*|*' '*|*'	'*|*'
+'*) return 1 ;; esac
+	printf '%s\n' "$out$s"
+}
+
 nor_split_bootargs() {
 	local base=$1 len=$2 args mp map rest var=
 	if ! args=$(fw_printenv -n bootargs 2>&3); then
@@ -1404,10 +1424,17 @@ nor_split_bootargs() {
 		'${'*'}') var=${mp#??}; var=${var%?} ;;
 		'$'*) var=${mp#?} ;;
 	esac
+	# Not one name, as in ${dev}:256k(boot),...: a list, expanded below.
+	case "$var" in *[!A-Za-z0-9_]*) var= ;; esac
 	if [ -n "$var" ]; then
-		case "$var" in ''|*[!A-Za-z0-9_]*) return 1 ;; esac
 		mp=$(fw_printenv -n "$var" 2>&3) || return 1
 	fi
+	# OpenIPC's U-Boot of 2024 writes one slot as a variable inside the
+	# list instead: ...,2048k(kernel),${rootmtd}(rootfs),... (#3193). The
+	# layout is read with each such reference replaced by its saved value.
+	# A rewrite spells it out, and the split layout has no rootfs slot.
+	local raw=$mp
+	mp=$(nor_split_expand "$mp") || return 1
 	map=$(nor_split_map "$base" "$len" "$mp") || return 1
 	[ "$map" = ok ] && return 0
 	if [ -n "$var" ]; then
@@ -1415,7 +1442,7 @@ nor_split_bootargs() {
 		return 0
 	fi
 	rest=${args#*mtdparts=}
-	rest=${rest#"$mp"}
+	rest=${rest#"$raw"}
 	echo "bootargs=${args%%mtdparts=*}mtdparts=${mp%%:*}:${map#rewrite }$rest"
 }
 
