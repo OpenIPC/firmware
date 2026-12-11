@@ -571,8 +571,10 @@ check_combined_fits() {
 	check_arch "$(uimage_arch "$x")" "$x"
 	[ $(($(nor_split_base) + $(stat -c %s "$x"))) -le "$ovl" ] ||
 		die "$x runs past the end of its squashfs ($(printf 0x%x "$ovl")): not a firmware.bin as the build packs it. Nothing was written."
-	nor_split_writable ||
-		die "The flash the image goes to is read-only to this kernel (a partition marked ro in the mtdparts it booted with). Nothing was written."
+	# The other bound: a squashfs whose superblock promises more than the
+	# file holds would be written, read back as written, and not mount.
+	[ "$(stat -c %s "$x")" -ge "$(nor_split_sq_need "$x")" ] ||
+		die "$x ends inside its squashfs: the image is cut short. Nothing was written."
 	# Set here, never inherited: it decides where the image goes.
 	nor_to_slots=
 	local why=
@@ -589,9 +591,15 @@ check_combined_fits() {
 	if [ -n "$why" ]; then
 		nor_slots_take "$x" ||
 			die "$why, and $x cannot go into the fixed slots either: $slots_why. The new kernel would look for its root in the old place and not boot. Nothing was written."
+		# Only what this plan writes has to be writable: kernel and rootfs,
+		# and rootfs_data when -n erases it.
+		nor_split_writable "$([ "1" = "$clear_overlay" ] && echo 3 || echo 2)" ||
+			die "The flash the image goes to is read-only to this kernel (a partition marked ro in the mtdparts it booted with). Nothing was written."
 		echo_c 33 "$why: the kernel and rootfs of $x go into their fixed slots instead, and the settings stay where they are."
 		return 0
 	fi
+	nor_split_writable ||
+		die "The flash the image goes to is read-only to this kernel (a partition marked ro in the mtdparts it booted with). Nothing was written."
 	blob=$(nor_split_blob_size)
 	# Whether there are settings to carry: the hand-off takes the overlay's
 	# mount away before the write (release_old_root), so the RAM phase cannot
@@ -1233,6 +1241,16 @@ nor_split_overlay_at() {
 	echo $(($(nor_split_base) + blocks * 65536 + (used + 65535) / 65536 * 65536))
 }
 
+# The squashfs in image $1: where it starts in the file and its bytes_used,
+# unrounded -- how much of the file it needs to be whole.
+nor_split_sq_need() {
+	local blocks le
+	blocks=$(nor_split_blocks "$1") || return 1
+	le=$(xxd -p -l 4 -s $((blocks * 65536 + 40)) "$1" 2>&3 |
+		sed 's/\(..\)\(..\)\(..\)\(..\)/\4\3\2\1/')
+	echo $((blocks * 65536 + 0x${le:-0}))
+}
+
 # Where the area nor_split_devs covers starts: where firmware.bin goes.
 nor_split_base() {
 	nor_split_devs | awk 'NR == 1 { print $2 }'
@@ -1341,7 +1359,7 @@ nor_range_md5() {
 # count as writable, as they always have.
 nor_split_writable() {
 	local dev off size flags
-	nor_split_devs | while read -r dev off size; do
+	nor_split_devs | head -n "${1:-99}" | while read -r dev off size; do
 		flags=$(cat "$MTD_SYS/$dev/flags" 2>&3) || continue
 		case "$flags" in 0x*|0X*|[0-9]*) ;; *) continue ;; esac
 		[ $((flags & 0x400)) -ne 0 ] || exit 1
@@ -1555,6 +1573,13 @@ nor_slots_take() {
 	if [ "$(nor_split_devs | wc -l)" -ne 3 ] ||
 		mtd_geometry | awk '$4 == "firmware" { f = 1 } END { exit !f }'; then
 		slots_why="the flash is not laid out as plain kernel, rootfs and rootfs_data slots"
+		return 1
+	fi
+	# The saved settings are what the next boot runs on. Unreadable, nothing
+	# says the slots it will look in are the ones written: the command line
+	# only says where this boot looked.
+	if ! fw_printenv -n bootargs >/dev/null 2>&3; then
+		slots_why="the bootloader's settings cannot be read, so where the next boot looks is unknown"
 		return 1
 	fi
 	cur=$(sed -n 's/.*mtdparts=\([^ 	]*\).*/\1/p' /proc/cmdline 2>&3)
@@ -5728,7 +5753,10 @@ command -v bootcount-clear >/dev/null 2>&1 && bootcount-clear
 trap '' HUP INT TERM PIPE
 signals_ignored=1
 
-if command -v fw_setenv >/dev/null 2>&1; then
+# Not on the fixed-slot path: that one changes nothing in the env, and an env
+# kept inside another partition (Xiongmai's, inside "boot") has no copy to put
+# back if the write is interrupted.
+if [ "1" != "$nor_to_slots" ] && command -v fw_setenv >/dev/null 2>&1; then
 	fw_setenv verify 2>/dev/null ||
 		echo_c 33 "Warning: could not clear a saved verify=n; a corrupt kernel may not be caught on boot."
 fi
