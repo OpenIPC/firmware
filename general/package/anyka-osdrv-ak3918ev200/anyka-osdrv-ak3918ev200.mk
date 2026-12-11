@@ -26,7 +26,8 @@ ANYKA_OSDRV_AK3918EV200_LICENSE = PROPRIETARY
 # one the kernel validates with files/sensor/convert-3.004.py. The
 # conversion changes header fields only (version string, style count and
 # style size) and gives each style style 0's sensor register list, the
-# only one the kernel writes; no tuning value is changed.
+# only one the kernel writes; no tuning value is changed except where
+# noted in the sensor list below.
 #
 #   gc1004.conf  isp_gc1024.conf      v3.000      AK3918EV200 camera
 #   gc1034.conf  isp_gc1034_0.conf    v3.001      V380E2 camera
@@ -35,8 +36,10 @@ ANYKA_OSDRV_AK3918EV200_LICENSE = PROPRIETARY
 #                (UVC_check_sensor; a webcam tuning, the only H62 one)
 #   jxh63p.conf  isp_h63p.conf        3.007_092003 LookCam V3089-V2 AK3918EV200
 #                (OpenIPC report r-4ndj4hfr; style 0 DDPC linkage[0] enabled,
-#                exp_step 225->1, and both styles' AE hist_weight smoothed to
-#                fix bright-light dead pixels and high-contrast AE hunting)
+#                exp_step 225->1, both styles' AE hist_weight smoothed to fix
+#                bright-light dead pixels and high-contrast AE hunting, and
+#                sensor reg 0x27 HSTART 0xd4->0xd6 to centre the 1280px window
+#                and drop the bright 2px left-edge service column)
 #   mis2006.conf isp_mis2006/base.conf 1.005_0919 AK3918EV201 camera (*)
 #   sc1135.conf  isp_sc1135_0.conf    v3.015      V380E2 camera
 #   sc1145.conf  isp_sc1145.conf      v3.006      AK3918EV200 camera
