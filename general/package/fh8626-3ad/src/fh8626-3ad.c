@@ -1240,6 +1240,7 @@ int main(int argc, char **argv)
 	bool flicker_set = false, tuning_enabled = false;
 	const struct sensor_info *sensor = NULL;
 	struct isp_tuning tuning;
+	struct isp_override overrides = { 0 };
 	int fd, lockfd = -1, sensor_fd = -1, option, result = EXIT_FAILURE;
 
 	if (reserve_standard_fds() < 0) {
@@ -1250,7 +1251,7 @@ int main(int argc, char **argv)
 	ae_controller_set_defaults(&ae_cfg, ae_target);
 	awb_controller_set_defaults(&awb_cfg);
 
-	while ((option = getopt(argc, argv, "i:s:t:f:m:p:P:A:W:L:F:G:bovh")) != -1) {
+	while ((option = getopt(argc, argv, "i:s:t:f:m:p:P:A:W:L:F:G:T:bovh")) != -1) {
 		switch (option) {
 		case 'F': {
 			char *end;
@@ -1387,11 +1388,17 @@ int main(int argc, char **argv)
 				return EXIT_FAILURE;
 			}
 			break;
+		case 'T':
+			if (isp_override_parse(&overrides, optarg) < 0) {
+				LOG_ERR("Invalid ISP override '%s' (sat=N, apc=sd,se,gd,ge, ccm=9 values)", optarg);
+				return EXIT_FAILURE;
+			}
+			break;
 		case 'b': background = true; break;
 		case 'o': observe = true; break;
 		case 'v': g_verbose = 1; break;
 		case 'h':
-			printf("Usage: %s [-i ISP-subdev] [-s sensor-subdev] [-t target] [-f 50|60|off] [-m wp|gw] [-p normal|motion] [-A auto|off] [-W auto|off] [-L exp,gain] [-F fps|off] [-G enter[,leave]] [-P pidfile] [-b] [-o] [-v]\n"
+			printf("Usage: %s [-i ISP-subdev] [-s sensor-subdev] [-t target] [-f 50|60|off] [-m wp|gw] [-p normal|motion] [-A auto|off] [-W auto|off] [-L exp,gain] [-F fps|off] [-G enter[,leave]] [-T name=value] [-P pidfile] [-b] [-o] [-v]\n"
 			       "Options:\n"
 			       "  -i <dev>   ISP subdevice node (auto-detected if omitted)\n"
 			       "  -s <dev>   Sensor subdevice node (auto-detected if omitted)\n"
@@ -1412,6 +1419,8 @@ int main(int argc, char **argv)
 			       "             exposure and gain (default 3,3)\n"
 			       "  -F <fps>   Slow shutter: slowest frame rate in low light, or off\n"
 			       "             (default 12.5; needs a writable sensor VBLANK)\n"
+			       "  -T <n=v>   Fixed ISP setting, repeatable: sat=Q6, apc=sd,se,gd,ge,\n"
+			       "             ccm=9 Q9 values, hlr=0..1023; left out of the gain schedule\n"
 			       "  -G <e[,l]> Analogue gain entering slow shutter and leaving it\n"
 			       "             (default 4,2.67)\n"
 			       "  -v         Verbose debug logging\n", argv[0]);
@@ -1516,6 +1525,9 @@ int main(int argc, char **argv)
 			LOG_INFO("No ISP tuning for %s; keeping the ISP defaults", sensor->driver);
 		else
 			tuning_enabled = isp_tuning_init(&tuning, fd, prof) == 0;
+		if (tuning_enabled)
+			isp_tuning_exclude(&tuning, &overrides);
+		isp_override_apply(fd, &overrides);
 	}
 	if (!observe && ae_enabled) {
 		struct v4l2_event_subscription sub = { .type = V4L2_EVENT_CTRL };
