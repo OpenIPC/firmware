@@ -26,7 +26,8 @@ ANYKA_OSDRV_AK3918EV200_LICENSE = PROPRIETARY
 # one the kernel validates with files/sensor/convert-3.004.py. The
 # conversion changes header fields only (version string, style count and
 # style size) and gives each style style 0's sensor register list, the
-# only one the kernel writes; no tuning value is changed.
+# only one the kernel writes; no tuning value is changed except where
+# noted in the sensor list below.
 #
 #   gc1004.conf  isp_gc1024.conf      v3.000      AK3918EV200 camera
 #   gc1034.conf  isp_gc1034_0.conf    v3.001      V380E2 camera
