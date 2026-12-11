@@ -571,6 +571,27 @@ check_combined_fits() {
 	check_arch "$(uimage_arch "$x")" "$x"
 	[ $(($(nor_split_base) + $(stat -c %s "$x"))) -le "$ovl" ] ||
 		die "$x runs past the end of its squashfs ($(printf 0x%x "$ovl")): not a firmware.bin as the build packs it. Nothing was written."
+	nor_split_writable ||
+		die "The flash the image goes to is read-only to this kernel (a partition marked ro in the mtdparts it booted with). Nothing was written."
+	# Set here, never inherited: it decides where the image goes.
+	nor_to_slots=
+	local why=
+	if ! split_bootargs=$(nor_split_bootargs "$(nor_split_base)" "$(stat -c %s "$x")"); then
+		split_bootargs=
+		why="The bootloader passes the kernel a flash layout this upgrade cannot turn into the split one ($({ fw_printenv -n bootargs 2>&3 | grep mtdparts= || cat /proc/cmdline 2>&3; } | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p' | head -1))"
+	elif [ -n "$split_bootargs" ] &&
+		case "$(get_device env)" in /dev/mtd[0-9]*) false ;; *) true ;; esac; then
+		# nor_split_set_bootargs would refuse after the pivot: there is no
+		# copy of the env to keep, to put back if the change goes wrong.
+		split_bootargs=
+		why="The bootloader passes the kernel fixed slots and keeps its settings in no env partition of their own, so they cannot be changed to the split layout safely"
+	fi
+	if [ -n "$why" ]; then
+		nor_slots_take "$x" ||
+			die "$why, and $x cannot go into the fixed slots either: $slots_why. The new kernel would look for its root in the old place and not boot. Nothing was written."
+		echo_c 33 "$why: the kernel and rootfs of $x go into their fixed slots instead, and the settings stay where they are."
+		return 0
+	fi
 	blob=$(nor_split_blob_size)
 	# Whether there are settings to carry: the hand-off takes the overlay's
 	# mount away before the write (release_old_root), so the RAM phase cannot
@@ -578,10 +599,6 @@ check_combined_fits() {
 	[ -n "$(nor_split_overlay_mp)" ] && split_overlay_mounted=1
 	[ $((ovl + blob)) -le "$end" ] ||
 		die "$x and the settings do not fit the flash: the image ends at $(printf 0x%x "$ovl"), the settings need $((blob / 1024)) KB, the flash ends at $(printf 0x%x "$end"). Nothing was written; -n upgrades without the settings."
-	nor_split_writable ||
-		die "The flash the image goes to is read-only to this kernel (a partition marked ro in the mtdparts it booted with). Nothing was written."
-	split_bootargs=$(nor_split_bootargs "$(nor_split_base)" "$(stat -c %s "$x")") ||
-		die "The bootloader passes the kernel a flash layout this upgrade cannot turn into the split one ($({ fw_printenv -n bootargs 2>&3 | grep mtdparts= || cat /proc/cmdline 2>&3; } | sed -n 's/.*\(mtdparts=[^ ]*\).*/\1/p' | head -1)). The new kernel would look for its root in the old place and not boot. Nothing was written."
 }
 
 # Every image this run will write, judged against its partition while the camera
@@ -1227,7 +1244,9 @@ nor_split_end() {
 }
 
 # Write $1 at absolute offset $2 through the partitions nor_split_devs lists,
-# 64 KiB blocks through mtdblock (which erases each block it writes).
+# 64 KiB blocks through mtdblock (which erases each block it writes). With $3
+# and $4, only the $4 bytes of $1 from byte $3 (a whole number of 64 KiB
+# blocks in): one half of a firmware.bin, for the fixed slots.
 #
 # mtdblock writes into a cache of one erase block and puts it on the chip when a
 # write lands in another block, on a flush, or on the device's last close. On
@@ -1238,8 +1257,10 @@ nor_split_end() {
 # mtdblock, through the MTD character device, so a write that did not reach the
 # chip fails here instead of being reported done.
 nor_write_at() {
-	local f=$1 at=$2 len dev off size from to step n
-	len=$(stat -c %s "$f") || return 1
+	local f=$1 at=$2 src=${3:-0} len=$4 dev off size from to step n
+	if [ -z "$len" ]; then
+		len=$(stat -c %s "$f") || return 1
+	fi
 	nor_split_devs | while read -r dev off size; do
 		from=$((at > off ? at : off))
 		to=$((at + len < off + size ? at + len : off + size))
@@ -1249,7 +1270,7 @@ nor_write_at() {
 		# as it always has, in one dd.
 		if [ "1" != "$vigil_update" ]; then
 			dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
-				skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
+				skip=$(((src + from - at) / 65536)) seek=$(((from - off) / 65536)) \
 				count=$(((to - from + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
 			continue
 		fi
@@ -1257,7 +1278,7 @@ nor_write_at() {
 		while [ "$from" -lt "$to" ]; do
 			n=$((to - from < step ? to - from : step))
 			dd if="$f" of="$MTDBLOCK${dev#mtd}" bs=65536 \
-				skip=$(((from - at) / 65536)) seek=$(((from - off) / 65536)) \
+				skip=$(((src + from - at) / 65536)) seek=$(((from - off) / 65536)) \
 				count=$(((n + 65535) / 65536)) conv=notrunc,fsync 2>&3 || exit 1
 			from=$((from + n))
 			# An if, not &&: a false test would be the loop's status, and
@@ -1268,16 +1289,18 @@ nor_write_at() {
 		done
 	done || return 1
 	sync
-	[ "$(nor_read_at "$at" "$len" | md5sum | cut -d' ' -f1)" = "$(md5sum < "$f" | cut -d' ' -f1)" ]
+	[ "$(nor_read_at "$at" "$len" | md5sum | cut -d' ' -f1)" = \
+		"$(tail -c +$((src + 1)) "$f" | head -c "$len" | md5sum | cut -d' ' -f1)" ]
 }
 
-# nor_write_at up to NOR_WRITE_TRIES times (3) until the flash reads back as $1.
+# nor_write_at up to NOR_WRITE_TRIES times (3) until the flash reads back as $1
+# (or the slice of it $3 and $4 name).
 # The image is still in RAM, and giving up ends in a reboot onto whatever part
 # of it reached the flash, so a write that failed once is worth another go.
 NOR_WRITE_TRIES=${NOR_WRITE_TRIES:-3}
 nor_write_tries() {
 	local i=1
-	while ! nor_write_at "$1" "$2"; do
+	while ! nor_write_at "$@"; do
 		[ "$i" -lt "$NOR_WRITE_TRIES" ] || return 1
 		i=$((i + 1))
 		echo_c 33 "The flash does not read back as ${1##*/}; writing it again ($i of $NOR_WRITE_TRIES)."
@@ -1489,6 +1512,71 @@ nor_split_bootargs() {
 	rest=${args#*mtdparts=}
 	rest=${rest#"$raw"}
 	echo "bootargs=${args%%mtdparts=*}mtdparts=${mp%%:*}:${map#rewrite }$rest"
+}
+
+# The mtdparts the bootloader will pass the next kernel, references followed:
+# the saved bootargs' (or the variable they name), else -- no env to read, or
+# bootargs that name no layout -- what it passed this boot.
+nor_next_mtdparts() {
+	local args mp var=
+	args=$(fw_printenv -n bootargs 2>&3) || args=
+	case "$args" in *mtdparts=*) ;; *) args=$(cat /proc/cmdline 2>&3) ;; esac
+	case "$args" in *mtdparts=*) ;; *) return 1 ;; esac
+	mp=${args#*mtdparts=}
+	mp=${mp%%[ 	]*}
+	case "$mp" in
+		'${'*'}') var=${mp#??}; var=${var%?} ;;
+		'$'*) var=${mp#?} ;;
+	esac
+	case "$var" in *[!A-Za-z0-9_]*) var= ;; esac
+	if [ -n "$var" ]; then
+		mp=$(fw_printenv -n "$var" 2>&3) || return 1
+	fi
+	nor_split_expand "$mp"
+}
+
+# Whether split firmware.bin $1 goes into the fixed slots instead: its uImage,
+# whole 64 KiB blocks, into "kernel", its squashfs into "rootfs", rootfs_data
+# left as it is -- what a kernel and rootfs upgrade did on these cameras before
+# the split layout. For a bootloader that cannot be given the split layout:
+# Xiongmai's own on the NT98566 IVG-N8S keeps its env inside "boot", with no
+# env partition to save before rewriting it, and the kernel there
+# (split_layout.c) divides a firmware.bin only at 0x50000 anyway, while XM's
+# slots start at 0x40000. Written there as one piece, the squashfs no longer
+# starts at root=/dev/mtdblock3 and the camera panics at every boot (#3104).
+#
+# Only when the slots are what the next boot gets: the running layout is
+# kernel, rootfs and rootfs_data with nothing named "firmware" (a split kernel
+# divides that one), the bootloader passed it in mtdparts, and its saved
+# settings pass the same again. Sets nor_to_slots; else says why in slots_why.
+nor_slots_take() {
+	local x=$1 cur klen sq kz rz
+	nor_to_slots= slots_why=
+	if [ "$(nor_split_devs | wc -l)" -ne 3 ] ||
+		mtd_geometry | awk '$4 == "firmware" { f = 1 } END { exit !f }'; then
+		slots_why="the flash is not laid out as plain kernel, rootfs and rootfs_data slots"
+		return 1
+	fi
+	cur=$(sed -n 's/.*mtdparts=\([^ 	]*\).*/\1/p' /proc/cmdline 2>&3)
+	if [ -z "$cur" ] || [ "$(nor_next_mtdparts)" != "$cur" ]; then
+		slots_why="the bootloader's settings do not boot the slots this kernel booted with"
+		return 1
+	fi
+	kz=$(nor_split_devs | awk 'NR == 1 { print $3 }')
+	rz=$(nor_split_devs | awk 'NR == 2 { print $3 }')
+	klen=$(nor_split_blocks "$x") || { slots_why="it has no uImage"; return 1; }
+	klen=$((klen * 65536))
+	# The squashfs to its bytes_used, in whole blocks: what the slot must hold.
+	sq=$(($(nor_split_overlay_at "$x") - $(nor_split_base) - klen))
+	if [ "$klen" -gt "$kz" ]; then
+		slots_why="its kernel ($((klen / 1024)) KB) does not fit the kernel slot ($((kz / 1024)) KB)"
+		return 1
+	fi
+	if [ "$sq" -gt "$rz" ]; then
+		slots_why="its rootfs ($((sq / 1024)) KB) does not fit the rootfs slot ($((rz / 1024)) KB)"
+		return 1
+	fi
+	nor_to_slots=1
 }
 
 # Put the env partition back as it was (busybox only, so the RAM root can too),
@@ -1718,6 +1806,33 @@ do_update_firmware_split() {
 	echo_c 32 "Firmware updated"
 }
 
+# Split firmware.bin $1 into the fixed slots nor_slots_take chose: the uImage
+# into "kernel", the squashfs into "rootfs", each where its slot starts.
+do_update_firmware_slots() {
+	local x=$1 klen len koff kz roff rz
+	nor_split_layout=$(nor_split_devs)
+	[ "$(echo "$nor_split_layout" | wc -l)" -eq 3 ] ||
+		die "The flash is no longer laid out as the fixed slots this run found. Nothing was written."
+	koff=$(echo "$nor_split_layout" | awk 'NR == 1 { print $2 }')
+	kz=$(echo "$nor_split_layout" | awk 'NR == 1 { print $3 }')
+	roff=$(echo "$nor_split_layout" | awk 'NR == 2 { print $2 }')
+	rz=$(echo "$nor_split_layout" | awk 'NR == 2 { print $3 }')
+	klen=$(nor_split_blocks "$x") || die "$x is not a uImage followed by a squashfs. Nothing was written."
+	klen=$((klen * 65536))
+	len=$(stat -c %s "$x")
+	[ "$klen" -le "$kz" ] && [ $((len - klen)) -le "$rz" ] ||
+		die "The kernel and rootfs of $x do not fit the fixed slots ($((kz / 1024)) KB and $((rz / 1024)) KB). Nothing was written."
+	echo "Fixed NOR slots: the kernel at $(printf 0x%x "$koff"), the rootfs at $(printf 0x%x "$roff")"
+	mark_live_flash_dirty
+	echo "Writing the kernel of $x at $(printf 0x%x "$koff")"
+	nor_write_tries "$x" "$koff" 0 "$klen" ||
+		die "Writing the kernel of $x failed: the flash does not read back as the image."
+	echo "Writing the rootfs of $x at $(printf 0x%x "$roff")"
+	nor_write_tries "$x" "$roff" "$klen" $((len - klen)) ||
+		die "Writing the rootfs of $x failed: the flash does not read back as the image."
+	echo_c 32 "Firmware updated"
+}
+
 do_update_firmware() {
 	local x=$stage_dir/firmware.bin.$image_soc
 	echo_c 33 "\nFirmware (split NOR image)"
@@ -1725,7 +1840,11 @@ do_update_firmware() {
 	[ ! -f "$x" ] && die "File $x not found"
 	nor_split_image "$x" ||
 		die "$x is not a split-layout firmware.bin for this camera. Nothing was written."
-	do_update_firmware_split "$x"
+	if [ "1" = "$nor_to_slots" ]; then
+		do_update_firmware_slots "$x"
+	else
+		do_update_firmware_split "$x"
+	fi
 }
 
 # Stop the kernel writing to the overlay before erasing the medium under it.
@@ -3966,7 +4085,7 @@ enter_ramfs() {
 	export live_flash_dirty root_on_flash flash_touched services_stopped
 	# remote_update: verify_rootfs branches on it for an unmountable rootfs.
 	# lock_owned: die() needs it to know the lock is ours to remove.
-	export remote_update lock_owned split_overlay_mounted
+	export remote_update lock_owned split_overlay_mounted nor_to_slots
 	export split_env_saved split_env_dev split_env_copy split_env_was split_env_var
 	# wdog_userspace_owned: watchdog_keep must not claim a device nobody was
 	# petting, and the scan behind that answer needs a /proc this pivot is about
