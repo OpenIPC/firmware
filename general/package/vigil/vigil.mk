@@ -90,6 +90,14 @@ VIGIL_CONF_OPTS += \
 	-DSIGMASTAR_LIB_DIR=$(SIGMASTAR_OSDRV_INFINITY2M_PKGDIR)/files/lib
 endif
 
+ifeq ($(BR2_PACKAGE_XIONGMAI_OPENSDK_DVR),y)
+# The XM8536D NVR: openxiongmai's open_vo, open_i2s and open_mmz, called
+# through their device nodes, so nothing to build against. There is no
+# decoder yet: the menus and the cameras' sound play, and the cameras are
+# recorded, but not seen.
+VIGIL_CONF_OPTS += -DVIGIL_PLATFORM=xiongmai
+endif
+
 # The configuration file is YAML, read with libyaml.
 VIGIL_DEPENDENCIES += libyaml
 
