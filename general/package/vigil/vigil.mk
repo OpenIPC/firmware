@@ -100,6 +100,13 @@ VIGIL_CONF_OPTS += \
 	-DNOVATEK_HDAL_LIB=$(STAGING_DIR)/usr/lib/libhdal.so
 endif
 
+ifeq ($(BR2_PACKAGE_XIONGMAI_OPENSDK_DVR),y)
+# Xiongmai's NVRs (XM8536D): openxiongmai's open modules, which vigil calls
+# through their ioctls (open_vo, open_mmz, open_i2s); no library to link.
+VIGIL_DEPENDENCIES = xiongmai-opensdk-dvr
+VIGIL_CONF_OPTS += -DVIGIL_PLATFORM=xiongmai
+endif
+
 # The configuration file is YAML, read with libyaml.
 VIGIL_DEPENDENCIES += libyaml
 
