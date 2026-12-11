@@ -5,9 +5,18 @@
 # novatek-na51103), an aarch64 user space, and opennovatek built for
 # AArch64, its only image. The AArch32 NA51103 board (nt98331_lite) cannot
 # boot it: its loader starts an ARMv7 U-Boot and has no BL31.
-# The model name is OpenIPC U-Boot's for this board (u-boot-nt98332-a64-nor.bin,
-# soc=nt98332-a64), whose recovery fetches uImage, rootfs.squashfs and
-# firmware.bin by it.
+# Neither can an NBD80N32RA-KL-V3 as it ships: the same NT98332G, DDR
+# profile, Ethernet, PHY and GPIO, but a loader that only starts 32-bit code.
+# It takes this image once OpenIPC U-Boot's nt98332 boot image (the
+# NBD80N36RA-KL-V3's loader and BL31, then U-Boot at 0x20000) is written at
+# flash 0, as on the NBD80N36RA-KL-V3; back up the whole flash first, as it
+# replaces the stock bootloader area. The flash then has OpenIPC's layout:
+# the env at 0x40000, the firmware from 0x50000. DDR on the
+# NBD80N32RA-KL-V3 is untested on hardware.
+# A board still on the AArch32 nt98332 build is refused this image ("Wrong
+# architecture!").
+# This image was nt98332-a64_lite. Boards installed under that name
+# (soc=nt98332-a64) take it through the alias below.
 
 # Architecture
 BR2_aarch64=y
@@ -39,7 +48,7 @@ BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github.com/openipc/linux/archive/$(OPENIPC_KERNEL).tar.gz"
 BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
-BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/nt98332-a64.generic.config"
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/nt98332.generic.config"
 BR2_LINUX_KERNEL_IMAGE=y
 BR2_LINUX_KERNEL_UIMAGE_LOADADDR="0x200000"
 BR2_OPENIPC_ARM64_UIMAGE_COMP="lzma"
@@ -62,7 +71,8 @@ BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
 
 # OpenIPC
 BR2_OPENIPC_SOC_VENDOR="novatek"
-BR2_OPENIPC_SOC_MODEL="nt98332-a64"
+BR2_OPENIPC_SOC_MODEL="nt98332"
+BR2_OPENIPC_SOC_ALIASES="nt98332-a64"
 BR2_OPENIPC_SOC_FAMILY="na51103"
 BR2_OPENIPC_VARIANT="lite"
 BR2_OPENIPC_FLASH_SIZE="16"
@@ -90,6 +100,6 @@ BR2_PACKAGE_OPENNOVATEK=y
 BR2_PACKAGE_VIGIL=y
 
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"
-# OpenIPC's U-Boot for this board (nt98332-a64) reads the kernel for the size
+# OpenIPC's U-Boot for this board (nt98332) reads the kernel for the size
 # its layout scan finds, past 2 MiB too; no other bootloader boots this image.
 BR2_OPENIPC_NOR_KERNEL_READ_SIZE=0x300000

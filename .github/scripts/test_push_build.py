@@ -210,15 +210,16 @@ class Aliases(unittest.TestCase):
             (cfgs / "gk7205v300_lite_defconfig").write_text(
                 'BR2_OPENIPC_SOC_MODEL="gk7205v300"\nBR2_OPENIPC_SOC_ALIASES="gk7205v210"\n')
             (cfgs / "gk7202v300_lite_defconfig").write_text('BR2_OPENIPC_SOC_MODEL="gk7202v300"\n')
-            # A model with a hyphen of its own keeps it whole.
+            # An alias with a hyphen of its own keeps it whole.
             nvt = root / "br-ext-chip-novatek" / "configs"
             nvt.mkdir(parents=True)
-            (nvt / "nt98332-a64_lite_defconfig").write_text(
-                'BR2_OPENIPC_SOC_MODEL="nt98332-a64"\nBR2_OPENIPC_SOC_ALIASES="nt98332g"\n')
+            (nvt / "nt98332_lite_defconfig").write_text(
+                'BR2_OPENIPC_SOC_MODEL="nt98332"\nBR2_OPENIPC_SOC_ALIASES="nt98332-a64 nt98332g"\n')
             # First model in sorted order keeps a contested chip; a model is
             # never its own alias; a defconfig without aliases adds nothing.
             self.assertEqual(soc_aliases.scan(root),
-                             {"gk7205v210": "gk7205v200", "nt98332g": "nt98332-a64"})
+                             {"gk7205v210": "gk7205v200", "nt98332-a64": "nt98332",
+                              "nt98332g": "nt98332"})
 
     def test_the_real_tree_parses(self):
         root = Path(__file__).resolve().parents[2]
