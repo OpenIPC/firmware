@@ -48,7 +48,9 @@ rewrite() {
         "$1" > "$2"
     chmod +x "$2"
 }
-rewrite "$SRC" "$SB/S41wlanap"
+rewrite "$SRC" "$SB/S41wlanap.default"
+sed 's|^AUTO_SETUP_AP=0$|AUTO_SETUP_AP=1|' "$SB/S41wlanap.default" > "$SB/S41wlanap"
+chmod +x "$SB/S41wlanap"
 
 RUN="$SB/run/wlanap"
 LOG="$SB/log"
@@ -474,6 +476,72 @@ if wait_for 6 test -f "$RUN/state" && \
     ok "managed AP enforces WPA2-PSK CCMP and writes runtime state file"
 else
     bad "managed WPA2-PSK/state check failed"; cat "$RUN/wpa_ap.conf" "$RUN/state" "$LOG" 2>/dev/null || true
+fi
+
+# Case 17 (default AUTO_SETUP_AP=0): unclaimed camera and stray pending marker stay
+# completely off when wlanap is unset, and unsetting wlanap live restores STA.
+reset_state
+set_unclaimed
+touch "$SB/etc/wlanap.pending"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap.default" start
+sleep 2
+if [ ! -f "$SB/run/wlanap-watch.pid" ] && [ ! -f "$RUN/wpa_ap.pid" ] && ! grep -q "WPA:" "$LOG" 2>/dev/null; then
+    ok "default build (AUTO_SETUP_AP=0): unclaimed camera stays off without open AP"
+else
+    bad "default build started AP uninvited on unclaimed camera"; cat "$LOG" 2>/dev/null || true
+fi
+
+reset_state
+echo "auto" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap.default" start
+if wait_for 8 test -f "$RUN/udhcpd_ap.pid"; then
+    rm -f "$SB/env/wlanap"
+    if wait_for 6 test ! -f "$SB/run/wlanap-watch.pid" && [ ! -f "$RUN/wpa_ap.pid" ] && grep -q "IFUP: wlan0" "$LOG"; then
+        ok "default build (AUTO_SETUP_AP=0): unsetting wlanap live stops AP and restores STA"
+    else
+        bad "default build did not stop AP and restore STA when wlanap unset"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "default build did not start managed wlanap=auto AP"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 18: active quirc QR Wi-Fi trial is never interrupted by the SoftAP watcher
+reset_state
+set_unclaimed
+mkdir -p "$SB/tmp/qrscan.abc123"
+: > "$SB/tmp/qrscan.abc123/wpa.conf"
+"$SB/bin/wpa_supplicant" --daemon "$SB/tmp/qrscan.abc123/wpa.conf" </dev/null >/dev/null 2>&1 &
+qr_pid=$!
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+sleep 3
+if kill -0 "$qr_pid" 2>/dev/null && [ ! -f "$RUN/wpa_ap.pid" ] && ! grep -q "IFDOWN:" "$LOG" 2>/dev/null; then
+    ok "QR onboarding: watcher yields while qr_wifi_try wpa_supplicant is active"
+else
+    bad "QR onboarding: watcher interfered with active qr_wifi_try"; cat "$LOG" 2>/dev/null || true
+fi
+kill "$qr_pid" 2>/dev/null || true
+wait "$qr_pid" 2>/dev/null || true
+rm -rf "$SB/tmp/qrscan.abc123"
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    ok "QR onboarding: watcher resumes once qr_wifi_try exits"
+else
+    bad "QR onboarding: watcher did not resume after qr_wifi_try exited"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 19: single-iface pending setup retry with failed AP startup restores STA
+reset_state
+set_claimed
+echo "HomeWiFi" > "$SB/env/wlanssid"
+touch "$SB/etc/wlanap.pending"
+touch "$SB/ap_unsupported"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 10 test ! -f "$SB/run/wlanap-watch.pid" && \
+   [ "$(grep -c 'IFUP: wlan0' "$LOG" 2>/dev/null || echo 0)" -ge 2 ] && \
+   grep -q "restoring STA and stopping" "$LOG"; then
+    ok "single-iface setup retry: failed ap_start restores STA before exit"
+else
+    bad "single-iface setup retry did not restore STA on ap_start failure"; cat "$LOG" 2>/dev/null || true
 fi
 
 reset_state

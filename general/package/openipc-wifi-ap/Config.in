@@ -1,23 +1,35 @@
 config BR2_PACKAGE_OPENIPC_WIFI_AP
-	bool "OpenIPC automatic Wi-Fi SoftAP onboarding and fallback"
+	bool "OpenIPC Wi-Fi SoftAP fallback and optional onboarding"
 	depends on BR2_PACKAGE_WPA_SUPPLICANT
 	select BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT
 	select BR2_PACKAGE_WPA_SUPPLICANT_CLI
 	select BR2_PACKAGE_WPA_SUPPLICANT_PASSPHRASE
 	help
-	  Provides automatic Wi-Fi SoftAP onboarding and opt-in STA-loss
-	  fallback (OpenIPC_<last4mac>, 192.168.42.1/24 + BusyBox udhcpd)
+	  Provides opt-in Wi-Fi SoftAP fallback and concurrent AP
+	  (OpenIPC_<last4mac>, 192.168.42.1/24 + BusyBox udhcpd)
 	  using wpa_supplicant's built-in AP mode (mode=2).
 
-	  On already-claimed or configured cameras where `wlanap` is unset,
-	  SoftAP stays off and never broadcasts uninvited. On brand-new
-	  unclaimed Wi-Fi-only cameras (empty root password, no Wi-Fi
-	  credentials, no eth0 link), a temporary setup AP runs for 15 minutes.
-	  Once that 15-minute window expires, the setup AP returns after a
-	  power cycle until STA connects once (or the camera is claimed over
-	  eth0).
+	  When `wlanap` is unset, SoftAP stays completely off unless
+	  BR2_PACKAGE_OPENIPC_WIFI_AP_ONBOARDING is also selected.
 
 	  Setting `fw_setenv wlanap auto` (fallback on STA loss) or
 	  `fw_setenv wlanap always` (concurrent AP on wlan1 alongside STA)
 	  enables WPA2-PSK SoftAP using a random 12-character unambiguous
 	  passphrase stored in `wlanappass` (or /etc/wlanap.pass).
+
+if BR2_PACKAGE_OPENIPC_WIFI_AP
+
+config BR2_PACKAGE_OPENIPC_WIFI_AP_ONBOARDING
+	bool "Automatic temporary setup AP on unclaimed Wi-Fi-only cameras"
+	default n
+	help
+	  When enabled, a brand-new unclaimed Wi-Fi-only camera (empty root
+	  password, no Wi-Fi credentials, no eth0 link, `wlanap` unset)
+	  starts a temporary setup AP for 15 minutes until claimed and
+	  connected to Wi-Fi.
+
+	  Disabled by default on mainline defconfigs so an unclaimed camera
+	  is never exposed over an open AP unless a per-device profile in
+	  OpenIPC/builder explicitly opts into it.
+
+endif

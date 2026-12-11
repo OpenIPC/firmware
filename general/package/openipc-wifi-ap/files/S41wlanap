@@ -45,7 +45,11 @@ AP_STATE_FILE=$RUN_DIR/state
 AP_PASS_FILE=/etc/wlanap.pass
 PENDING_FILE=/etc/wlanap.pending
 NETAPPLY_PENDING=/tmp/netapply.pending
+QRSCAN_PREFIX=/tmp/qrscan.
 SHADOW=/etc/shadow
+# Automatic open setup AP on unclaimed cameras stays off unless the image
+# selects BR2_PACKAGE_OPENIPC_WIFI_AP_ONBOARDING.
+AUTO_SETUP_AP=0
 
 POLL=5
 ENV_REFRESH=30
@@ -116,6 +120,17 @@ claimed() {
 
 has_creds() {
 	[ -n "$env_wlanssid" ] || [ -s /etc/wlan.conf ]
+}
+
+# Yield to an active quirc QR Wi-Fi trial so the watcher never kills its
+# temporary station wpa_supplicant mid-association or mid-DHCP.
+qr_wifi_active() {
+	for _d in ${QRSCAN_PREFIX}*; do
+		[ -d "$_d" ] || continue
+		grep -q "${QRSCAN_PREFIX%qrscan.}[q]rscan\.[^/]*/wpa\.conf" /proc/[0-9]*/cmdline 2>/dev/null && return 0
+		return 1
+	done
+	return 1
 }
 
 eth0_carrier() {
@@ -508,7 +523,7 @@ watch() {
 	deferred=0
 
 	while :; do
-		if [ -e "$NETAPPLY_PENDING" ]; then
+		if [ -e "$NETAPPLY_PENDING" ] || qr_wifi_active; then
 			was_netapply=1
 			sleep "$POLL"
 			continue
@@ -546,9 +561,21 @@ watch() {
 
 		set_ap_iface
 
-		# Unconfigured `wlanap`: temporary setup AP for unclaimed cameras,
-		# persisting /etc/wlanap.pending until STA actually connects once.
+		# Unconfigured `wlanap`: off unless build opted into automatic setup AP
+		# (BR2_PACKAGE_OPENIPC_WIFI_AP_ONBOARDING), which serves a temporary
+		# setup AP for unclaimed cameras until STA actually connects once.
 		if [ -z "$mode" ]; then
+			if [ "$AUTO_SETUP_AP" != 1 ]; then
+				was_sta_ap=0
+				if ap_any_running && [ "$(ap_active_iface)" = "$STA_IFACE" ]; then
+					was_sta_ap=1
+				fi
+				ap_any_running && ap_stop
+				rm -f "$PENDING_FILE"
+				[ "$was_sta_ap" = 1 ] && has_creds && ifup "$STA_IFACE" >/dev/null 2>&1 || true
+				rm -f "$WATCHER"
+				exit 0
+			fi
 			if sta_connected; then
 				rm -f "$PENDING_FILE"
 				if ap_any_running; then
@@ -586,7 +613,8 @@ watch() {
 						claim_s=0
 						ap_is_open=$open_ap
 					else
-						say "$AP_IFACE failed to restart setup AP; stopping"
+						say "$AP_IFACE failed to restart setup AP; restoring STA and stopping"
+						[ "$AP_IFACE" = "$STA_IFACE" ] && has_creds && ifup "$STA_IFACE" >/dev/null 2>&1 || true
 						rm -f "$WATCHER"
 						exit 0
 					fi
@@ -707,6 +735,7 @@ watch() {
 					ap_is_open=$open_ap
 				else
 					say "$AP_IFACE failed to start setup AP; stopping"
+					[ "$AP_IFACE" = "$STA_IFACE" ] && has_creds && ifup "$STA_IFACE" >/dev/null 2>&1 || true
 					rm -f "$WATCHER"
 					exit 0
 				fi
@@ -902,9 +931,10 @@ start() {
 	mode=$(ap_mode)
 	[ "$mode" = off ] && return 0
 	# Never start SoftAP uninvited on already-claimed or already-configured cameras,
-	# unless an earlier onboarding session never finished connecting STA.
-	if [ -z "$mode" ] && [ ! -e "$PENDING_FILE" ] && { claimed || has_creds; }; then
-		return 0
+	# and never start automatic setup AP unless opted in at build time.
+	if [ -z "$mode" ]; then
+		[ "$AUTO_SETUP_AP" = 1 ] || return 0
+		[ ! -e "$PENDING_FILE" ] && { claimed || has_creds; } && return 0
 	fi
 	watch_start
 }

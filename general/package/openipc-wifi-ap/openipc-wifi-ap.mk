@@ -15,6 +15,7 @@ OPENIPC_WIFI_AP_LICENSE = MIT
 
 define OPENIPC_WIFI_AP_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/files/S41wlanap $(TARGET_DIR)/etc/init.d/S41wlanap
+	$(if $(BR2_PACKAGE_OPENIPC_WIFI_AP_ONBOARDING),$(SED) 's/^AUTO_SETUP_AP=0$$/AUTO_SETUP_AP=1/' $(TARGET_DIR)/etc/init.d/S41wlanap)
 endef
 
 $(eval $(generic-package))
