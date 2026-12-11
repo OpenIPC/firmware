@@ -90,6 +90,16 @@ VIGIL_CONF_OPTS += \
 	-DSIGMASTAR_LIB_DIR=$(SIGMASTAR_OSDRV_INFINITY2M_PKGDIR)/files/lib
 endif
 
+ifeq ($(BR2_PACKAGE_OPENNOVATEK),y)
+# Novatek (NT98331, NT98332, ...): the open libhdal and its headers that
+# opennovatek installs into staging, built for the board's family.
+VIGIL_DEPENDENCIES = opennovatek
+VIGIL_CONF_OPTS += \
+	-DVIGIL_PLATFORM=novatek \
+	-DNOVATEK_HDAL_INCLUDE_DIR=$(STAGING_DIR)/usr/include/hdal \
+	-DNOVATEK_HDAL_LIB=$(STAGING_DIR)/usr/lib/libhdal.so
+endif
+
 # The configuration file is YAML, read with libyaml.
 VIGIL_DEPENDENCIES += libyaml
 
