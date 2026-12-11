@@ -810,13 +810,13 @@ else
 fi
 
 # A SoC model with a hyphen of its own: nt98332-a64 (AArch64) beside the
-# AArch32 nt98332. A rootfs is read by its BUILD_PLATFORM and hostname
+# AArch32 nt98331. A rootfs is read by its BUILD_PLATFORM and hostname
 # together, so a 64-bit one is "nt98332-a64" on either camera: each takes
 # its own and refuses the other's, nothing written. One whose hostname and
 # BUILD_PLATFORM disagree is not taken for the camera's model, either way.
-for case in "nt98332-a64 nt98332-a64 nt98332-a64 0" "nt98332 nt98332-a64 nt98332-a64 1" \
-    "nt98332-a64 nt98332 nt98332 1" "nt98332-a64 nt98332-a64 nt98332 1" \
-    "nt98332 nt98332 nt98332-a64 1"; do
+for case in "nt98332-a64 nt98332-a64 nt98332-a64 0" "nt98331 nt98332-a64 nt98332-a64 1" \
+    "nt98332-a64 nt98331 nt98331 1" "nt98332-a64 nt98332-a64 nt98331 1" \
+    "nt98331 nt98331 nt98332-a64 1"; do
     set -- $case
     reset_env
     set_platform "$1_lite"
@@ -4656,9 +4656,9 @@ else
 fi
 
 # A SoC model with a hyphen of its own, nt98332-a64 (the AArch64 NA51103
-# board; the AArch32 ones are nt98332): its uImage, "Linux-<version>-nt98332-a64",
+# board; the AArch32 one is nt98331): its uImage, "Linux-<version>-nt98332-a64",
 # and its hostname, "openipc-nt98332-a64", name it whole. Taken on its own
-# camera; refused on the AArch32 nt98332 and the other way round, nothing
+# camera; refused on the AArch32 nt98331 and the other way round, nothing
 # written.
 hyphen_env() {
     split_env split
@@ -4674,7 +4674,7 @@ if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 4)" = 27051956 ] && reboot
 else
     bad "a hyphenated SoC model must take its own image, rc=$RC out='$OUT'"
 fi
-for pair in "nt98332 nt98332-a64" "nt98332-a64 nt98332"; do
+for pair in "nt98331 nt98332-a64" "nt98332-a64 nt98331"; do
     set -- $pair
     hyphen_env "$1" "$2"
     run -z --archive="$SB/tmp/fw.tgz"

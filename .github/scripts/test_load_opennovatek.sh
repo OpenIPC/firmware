@@ -1,5 +1,5 @@
 #!/bin/sh
-# opennovatek's load_novatek (NA51103: nt98331, nt98332, nt98332-a64;
+# opennovatek's load_novatek (NA51103: nt98331, nt98332-a64;
 # NA51068: nt9832x): the order it loads and unloads in, and its status.
 #
 # Runs each real script under busybox sh, as S70vendor does on the camera,

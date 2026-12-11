@@ -3,8 +3,8 @@
 # U-Boot at EL2, and its stock kernel, modules and App are all 64-bit, so
 # this image is too: the NS02501 SDK's 5.10.168 for arm64 (OpenIPC/linux
 # novatek-na51103), an aarch64 user space, and opennovatek built for
-# AArch64. The AArch32 NA51103 boards (nt98331_lite, nt98332_lite) cannot
-# boot it: their loaders start an ARMv7 U-Boot and have no BL31.
+# AArch64, its only image. The AArch32 NA51103 board (nt98331_lite) cannot
+# boot it: its loader starts an ARMv7 U-Boot and has no BL31.
 # The model name is OpenIPC U-Boot's for this board (u-boot-nt98332-a64-nor.bin,
 # soc=nt98332-a64), whose recovery fetches uImage, rootfs.squashfs and
 # firmware.bin by it.
