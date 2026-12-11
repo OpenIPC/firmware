@@ -257,19 +257,30 @@ else ifneq ($(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/
 # but a fresh install has to stage at least 0x1E00000 for it -- the 0x1800000
 # above would truncate it. sysupgrade writes rootfs.ubifs and is unaffected.
 #
-# rv1126 (RV1126, RV1109) is held to 32M for the same reason: rockchip-rknpu's
-# NPU runtime and driver (6 MB) and rknpu-models' detector (2.7 MB) take
-# rootfs.ubi to about 26.5M. Its U-Boot stages a fresh install at 0x01000000
-# of at least 256M of DDR (512M on the boards OpenIPC builds for), so 32M
-# there ends at 48M, far below U-Boot at the top.
-ifneq ($(filter "gk7205v500" "rv1126",$(BR2_OPENIPC_SOC_FAMILY)),)
+# rv1126 (RV1126, RV1109) is held to 40M: rockchip-rknpu's NPU runtime and
+# driver (6 MB), rknpu-models' detector (2.7 MB) and its plate model of nine
+# countries (lpr-world-v2) take rootfs.ubi past 32M. Its U-Boot stages a fresh
+# install at 0x01000000 of at least 256M of DDR (512M on the boards OpenIPC
+# builds for), so 40M there ends at 56M, far below U-Boot at the top.
+ifneq ($(filter "rv1126",$(BR2_OPENIPC_SOC_FAMILY)),)
+	@$(call CHECK_SIZE,rootfs.ubi,40960)
+else ifneq ($(filter "gk7205v500",$(BR2_OPENIPC_SOC_FAMILY)),)
 	@$(call CHECK_SIZE,rootfs.ubi,32768)
 else
 	@$(call CHECK_SIZE,rootfs.ubi,24576)
 endif
 	@$(call REPACK_NAND_FIT)
 else ifneq ($(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/board/$(subst ",,$(BR2_OPENIPC_SOC_FAMILY))/ubinize-nand.cfg),)
+# nt9856x is held to 32M: the NT98566 ultimate image's NPU models, its plate
+# model of nine countries (lpr-world-v2) among them, take rootfs.ubi to about
+# 27M. Its U-Boot stages an image at 0x01000000 and loads the kernel at
+# 0x03100000, so 32M there ends at 0x03000000, below the kernel. Every other
+# family stays at the 24M the installer stages.
+ifneq ($(filter "nt9856x",$(BR2_OPENIPC_SOC_FAMILY)),)
+	@$(call CHECK_SIZE,rootfs.ubi,32768)
+else
 	@$(call CHECK_SIZE,rootfs.ubi,24576)
+endif
 	@$(call REPACK_NAND_UBIFS)
 else
 	@$(call PREPARE_REPACK,uImage,4096,rootfs.ubi,16384,nand)

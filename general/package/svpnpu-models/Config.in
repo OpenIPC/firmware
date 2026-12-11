@@ -14,3 +14,31 @@ config BR2_PACKAGE_SVPNPU_MODELS
 	  the plates. AGPL-3.0.
 
 	  https://github.com/OpenIPC/svpnpu-models
+
+if BR2_PACKAGE_SVPNPU_MODELS
+
+choice
+	prompt "Licence-plate model"
+	default BR2_PACKAGE_SVPNPU_MODELS_LPR_RU
+	help
+	  Which licence-plate model majestic reads plates with
+	  (lpr.enabled).
+
+config BR2_PACKAGE_SVPNPU_MODELS_LPR_RU
+	bool "Russian and Soviet-era plates (the first models)"
+	help
+	  The first models: Russian and Soviet-era plates only. 4.1 MB
+	  compressed.
+
+config BR2_PACKAGE_SVPNPU_MODELS_LPR_WORLD
+	bool "lpr-world-v2: nine countries' plates, and each one's country"
+	help
+	  lpr-world-v2: Russian and Soviet-era, Dutch, German, Belgian,
+	  French, Polish, Spanish, Italian and Chinese plates, and each
+	  one's country. 4.3 MB compressed: the NAND images take it,
+	  a NOR image has no room for it. Needs majestic that reads
+	  named model sets (lpr.model).
+
+endchoice
+
+endif
