@@ -215,7 +215,7 @@ if [ "$2" = upgrade ]; then
 fi
 # bootargs, and the mtdparts variable OpenIPC U-Boot refers to in them: what the env
 # file holds (fw_setenv below writes it), none without one.
-if [ "$2" = bootargs ] || [ "$2" = mtdparts ]; then
+if [ "$2" = bootargs ] || [ "$2" = mtdparts ] || [ "$2" = rootmtd ]; then
     [ -f "${FLASH_LOG%/*}/env.$2" ] || exit 1
     cat "${FLASH_LOG%/*}/env.$2"; exit 0
 fi
@@ -743,7 +743,7 @@ reset_env() {
     unset STUB_MEM_AFTER_STOP STUB_MAJESTIC_PID STUB_STOP_FAILS WDOG WDOG_PROC
     unset STUB_VIGILD_PID STUB_VIGIL_STOP_FAILS
     unset STUB_PREPARE STUB_ABORT STUB_UMOUNT_BUSY STUB_UMOUNT_HIDES RUN_ENV FOLLOW_LOG STUB_UBI_SLOW
-    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs" "$SB/tmp/env.mtdparts"
+    unset STUB_SETENV_LIE; rm -f "$SB/tmp/env.bootargs" "$SB/tmp/env.mtdparts" "$SB/tmp/env.rootmtd"
     rm -rf "$SB/sys"
     printf '::sysinit:/etc/init.d/rcS\n::shutdown:/bin/umount -a -f\n::restart:/sbin/init\n' > "$SB/etc/inittab"
     echo 540 > "$SB/proc/min_free_kbytes"
@@ -4462,6 +4462,36 @@ if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebo
 else
     bad "split image under an older bootloader must install, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
 fi
+
+# OpenIPC's U-Boot of 2024 on SigmaStar names the rootfs slot by a variable
+# inside the list, ...,2048k(kernel),${rootmtd}(rootfs),... (#3193): the
+# reference is followed to its value, and the rewrite spells the layout out,
+# leaving the other references in bootargs as they were.
+split_env fixed
+ROOTMTD_ARGS='console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),${rootmtd}(rootfs),-(rootfs_data) LX_MEM=${memlx} cma=2M'
+set_cmdline 'console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) LX_MEM=0x8000000 cma=2M'
+printf '%s\n' "$ROOTMTD_ARGS" > "$SB/tmp/env.bootargs"
+printf '%s\n' 5120k > "$SB/tmp/env.rootmtd"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 8)" = "$FW_HEAD" ] && rebooted &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = 'console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),-(firmware) LX_MEM=${memlx} cma=2M' ]; then
+    ok "\${rootmtd} inside the saved mtdparts: followed, installed, the layout spelled out"
+else
+    bad "\${rootmtd} inside mtdparts, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+
+# A reference with no saved value cannot be read: nothing is written.
+split_env fixed
+set_cmdline 'console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=sfc:256k(boot),64k(env),2048k(kernel),5120k(rootfs),-(rootfs_data) LX_MEM=0x8000000 cma=2M'
+printf '%s\n' "$ROOTMTD_ARGS" > "$SB/tmp/env.bootargs"
+rm -f "$SB/tmp/env.rootmtd"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && nothing_wrote && [ "$(cat "$SB/tmp/env.bootargs")" = "$ROOTMTD_ARGS" ]; then
+    ok "\${rootmtd} with no saved value: refused, nothing written"
+else
+    bad "unset \${rootmtd} must refuse, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+rm -f "$SB/tmp/env.rootmtd"
 
 # OpenIPC's own U-Boot passes mtdparts=${mtdparts}, a variable its flash scan
 # sets at every boot. The reference is followed: the saved layout, the firmware
