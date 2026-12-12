@@ -64,10 +64,10 @@ BR2_PACKAGE_VTUND_OPENIPC=y
 BR2_PACKAGE_MAJESTIC_FONTS=y
 BR2_PACKAGE_MAJESTIC_WEBUI=y
 BR2_PACKAGE_MAJESTIC=y
-# The pan/tilt heads (the X6C-WEQ's, the X2-WQ2's) on open_motor, which
-# load_xiongmai loads from motor_params: majestic drives them through this
-# plugin's kmotor actuator once ptz_control=kmotor, so the WebUI, ONVIF and
-# Follow have the motor
+# The pan/tilt heads on open_motor (the X6C-WEQ's, #3204), which load_xiongmai
+# loads from motor_params: majestic drives them through this plugin's kmotor
+# actuator once ptz_control=kmotor, so the WebUI, ONVIF and Follow have the
+# motor
 BR2_PACKAGE_MAJESTIC_AF=y
 BR2_PACKAGE_XIONGMAI_OSDRV_XM530V200=y
 BR2_PACKAGE_XIONGMAI_OPENSDK_XM530V200=y
