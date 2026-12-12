@@ -23,6 +23,9 @@ check_mem() {
 
 	fw_setenv osmem "$((total - video_mem))M" || return
 	log_vendor "osmem $((total - video_mem))M of ${total}M, video ${video_mem}M; rebooting"
+	if command -v bootcount-clear >/dev/null 2>&1 && ! bootcount-clear; then
+		log_vendor "could not clear the boot counter: this reboot counts toward the boot limit"
+	fi
 	reboot
 }
 
