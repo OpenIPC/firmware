@@ -18,7 +18,7 @@ ANYKA_OPENSDK_AK3918AV100_DEPENDENCIES = anyka-osdrv-ak3918av100
 # 0x3004), its two ioctls, and its gain, exposure and frame-length
 # arithmetic, which sc5336.c reproduces.
 
-ANYKA_OPENSDK_AK3918AV100_MODULES = open_sensor_sc5336
+ANYKA_OPENSDK_AK3918AV100_MODULES = open_sensor_sc5336 open_sensor_mis4001
 
 # load_anyka takes sensor drivers from lib/modules/<kver>/anyka, not from
 # kernel-module's extra/

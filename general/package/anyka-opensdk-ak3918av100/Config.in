@@ -7,7 +7,9 @@ config BR2_PACKAGE_ANYKA_OPENSDK_AK3918AV100
 	  source against the firmware kernel, for sensors the SDK's
 	  prebuilt set (anyka-osdrv-ak3918av100) does not carry:
 
-	    open_sensor_sc5336.ko  SmartSens SC5336, 2-lane MIPI
+	    open_sensor_sc5336.ko   SmartSens SC5336, 2-lane MIPI
+	    open_sensor_mis4001.ko  ImageDesign MIS4001/MIS5001,
+	                            2-lane MIPI
 
 	  Each drives one sensor at its default I2C address. Two sensors
 	  behind a MIPI switch (ak_isp multi_cis_switch=1, addr0/addr1)
@@ -17,14 +19,19 @@ config BR2_PACKAGE_ANYKA_OPENSDK_AK3918AV100
 	  They talk to the SDK's ak_isp.ko through the same callback
 	  table and private controls as its prebuilt sensor modules, and
 	  install next to them in /lib/modules/<kver>/anyka, where
-	  load_anyka looks. As with every Anyka sensor, the register init
-	  sequence comes from the ISP tuning file (/etc/sensor/*.conf),
-	  which this package does not provide.
+	  load_anyka looks. The SC5336's register init sequence comes
+	  from the ISP tuning file (/etc/sensor/*.conf), as with every
+	  Anyka sensor; the MIS4001 carries its two register sequences
+	  built in (module parameter mode), as no MIS4001 tuning ships
+	  with the SDK. The ISP tuning files themselves (/etc/sensor/
+	  *.conf) are not provided by this package for either sensor.
 
 	  Written from the Anyka sensor driver template (GPL v2), as the
 	  AnyCloud39AV130 SDK publishes it in os/driver_src/sensor; the
 	  SC5336 register usage is cross-checked with thingino's
-	  ingenic-sdk (sensor/t41/sc5336.c).
+	  ingenic-sdk (sensor/t41/sc5336.c), the MIS4001's with
+	  thingino's ingenic-sdk (sensor/t41/mis4001.c), Rockchip's
+	  mis4001.c and the vendor family's sensor_mis2008.ko.
 
 comment "anyka-opensdk-ak3918av100 needs a Linux kernel to be built"
 	depends on !BR2_LINUX_KERNEL
