@@ -58,15 +58,12 @@ diff --git a/tools/env/fw_env.c b/tools/env/fw_env.c
  static int parse_config(struct env_opts *opts)
  {
  	int rc;
-@@ -1870,27 +1894,13 @@
+@@ -1870,27 +1894,14 @@
  
  #if defined(CONFIG_FILE)
  	/* Fills in DEVNAME(), ENVSIZE(), DEVESIZE(). Or don't. */
 -	if (get_config(opts->config_file)) {
-+	if (get_config(opts->config_file) ||
-+	    !env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0))) {
-+		have_redund_env = 0;
- 		if (!detect_env()) {
+-		if (!detect_env()) {
 -			fprintf(stderr, "Cannot parse config file '%s': %m\n",
 -				opts->config_file);
 -			return -1;
@@ -83,6 +80,11 @@ diff --git a/tools/env/fw_env.c b/tools/env/fw_env.c
 -			    ENVSIZE(0), DEVESIZE(0), ENVSECTORS(0)) < 0) {
 -			fprintf(stderr, "Cannot write config file '%s': %m\n",
 -				opts->config_file);
++	if (get_config(opts->config_file) ||
++	    !env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0))) {
++		have_redund_env = 0;
++		if (!detect_env() ||
++		    !env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0))) {
 +			fprintf(stderr, "No valid U-Boot environment found\n");
  			return -1;
  		}
