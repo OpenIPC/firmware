@@ -45,6 +45,7 @@ AP_STATE_FILE=$RUN_DIR/state
 AP_PASS_FILE=/etc/wlanap.pass
 PENDING_FILE=/etc/wlanap.pending
 NETAPPLY_PENDING=/tmp/netapply.pending
+QRSCAN_PREFIX=/tmp/qrscan.
 SHADOW=/etc/shadow
 
 POLL=5
@@ -116,6 +117,17 @@ claimed() {
 
 has_creds() {
 	[ -n "$env_wlanssid" ] || [ -s /etc/wlan.conf ]
+}
+
+# Yield to an active quirc QR Wi-Fi trial so the watcher never kills its
+# temporary station wpa_supplicant mid-association or mid-DHCP.
+qr_wifi_active() {
+	for _d in ${QRSCAN_PREFIX}*; do
+		[ -d "$_d" ] || continue
+		grep -q "${QRSCAN_PREFIX%qrscan.}[q]rscan\.[^/]*/wpa\.conf" /proc/[0-9]*/cmdline 2>/dev/null && return 0
+		return 1
+	done
+	return 1
 }
 
 eth0_carrier() {
@@ -508,7 +520,7 @@ watch() {
 	deferred=0
 
 	while :; do
-		if [ -e "$NETAPPLY_PENDING" ]; then
+		if [ -e "$NETAPPLY_PENDING" ] || qr_wifi_active; then
 			was_netapply=1
 			sleep "$POLL"
 			continue
@@ -586,7 +598,8 @@ watch() {
 						claim_s=0
 						ap_is_open=$open_ap
 					else
-						say "$AP_IFACE failed to restart setup AP; stopping"
+						say "$AP_IFACE failed to restart setup AP; restoring STA and stopping"
+						[ "$AP_IFACE" = "$STA_IFACE" ] && has_creds && ifup "$STA_IFACE" >/dev/null 2>&1 || true
 						rm -f "$WATCHER"
 						exit 0
 					fi
@@ -707,6 +720,7 @@ watch() {
 					ap_is_open=$open_ap
 				else
 					say "$AP_IFACE failed to start setup AP; stopping"
+					[ "$AP_IFACE" = "$STA_IFACE" ] && has_creds && ifup "$STA_IFACE" >/dev/null 2>&1 || true
 					rm -f "$WATCHER"
 					exit 0
 				fi

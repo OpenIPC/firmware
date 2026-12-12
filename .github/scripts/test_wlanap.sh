@@ -476,6 +476,44 @@ else
     bad "managed WPA2-PSK/state check failed"; cat "$RUN/wpa_ap.conf" "$RUN/state" "$LOG" 2>/dev/null || true
 fi
 
+# Case 17: active quirc QR Wi-Fi trial is never interrupted by the SoftAP watcher
+reset_state
+set_unclaimed
+mkdir -p "$SB/tmp/qrscan.abc123"
+: > "$SB/tmp/qrscan.abc123/wpa.conf"
+"$SB/bin/wpa_supplicant" --daemon "$SB/tmp/qrscan.abc123/wpa.conf" </dev/null >/dev/null 2>&1 &
+qr_pid=$!
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+sleep 3
+if kill -0 "$qr_pid" 2>/dev/null && [ ! -f "$RUN/wpa_ap.pid" ] && ! grep -q "IFDOWN:" "$LOG" 2>/dev/null; then
+    ok "QR onboarding: watcher yields while qr_wifi_try wpa_supplicant is active"
+else
+    bad "QR onboarding: watcher interfered with active qr_wifi_try"; cat "$LOG" 2>/dev/null || true
+fi
+kill "$qr_pid" 2>/dev/null || true
+wait "$qr_pid" 2>/dev/null || true
+rm -rf "$SB/tmp/qrscan.abc123"
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    ok "QR onboarding: watcher resumes once qr_wifi_try exits"
+else
+    bad "QR onboarding: watcher did not resume after qr_wifi_try exited"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 18: single-iface pending setup retry with failed AP startup restores STA
+reset_state
+set_claimed
+echo "HomeWiFi" > "$SB/env/wlanssid"
+touch "$SB/etc/wlanap.pending"
+touch "$SB/ap_unsupported"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 10 test ! -f "$SB/run/wlanap-watch.pid" && \
+   [ "$(grep -c 'IFUP: wlan0' "$LOG" 2>/dev/null || echo 0)" -ge 2 ] && \
+   grep -q "restoring STA and stopping" "$LOG"; then
+    ok "single-iface setup retry: failed ap_start restores STA before exit"
+else
+    bad "single-iface setup retry did not restore STA on ap_start failure"; cat "$LOG" 2>/dev/null || true
+fi
+
 reset_state
 [ "$fail" -eq 0 ] || exit 1
 echo "ALL PASS"
