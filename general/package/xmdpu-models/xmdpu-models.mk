@@ -57,7 +57,10 @@ endif
 
 define XMDPU_MODELS_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/share/majestic/npu
-	rm -f $(TARGET_DIR)/usr/share/majestic/npu/lpr_* $(TARGET_DIR)/usr/share/majestic/npu/lpr-*
+	# the networks of a choice made before (a manifest left without its
+	# networks is passed over by majestic); only this NPU's, as another
+	# models package may share the directory
+	rm -f $(TARGET_DIR)/usr/share/majestic/npu/lpr_*.dpu $(TARGET_DIR)/usr/share/majestic/npu/lpr-*.dpu
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/share/majestic/npu \
 		$(XMDPU_MODELS_PKGDIR)/files/pd_s_d1_xmdpu1_0.dpu \
 		$(XMDPU_MODELS_PKGDIR)/files/pd_s_d1_xmdpu1_0.json \

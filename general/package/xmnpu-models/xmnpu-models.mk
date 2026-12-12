@@ -42,7 +42,10 @@ endef
 
 define XMNPU_MODELS_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/share/majestic/npu
-	rm -f $(TARGET_DIR)/usr/share/majestic/npu/lpr_* $(TARGET_DIR)/usr/share/majestic/npu/lpr-*
+	# the networks of a choice made before (a manifest left without its
+	# networks is passed over by majestic); only this NPU's, as another
+	# models package may share the directory
+	rm -f $(TARGET_DIR)/usr/share/majestic/npu/lpr_*.xmm $(TARGET_DIR)/usr/share/majestic/npu/lpr-*.xmm
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/share/majestic/npu \
 		$(@D)/yolov8n.xmm $(@D)/yolov8n.json \
 		$(addprefix $(@D)/,$(XMNPU_MODELS_LPR))
