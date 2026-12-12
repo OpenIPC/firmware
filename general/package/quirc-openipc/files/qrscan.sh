@@ -27,6 +27,7 @@
 
 IFACE=wlan0
 STATE=${STATE:-}
+WLAN_LOCK=${WLAN_LOCK:-/var/run/wlan0.lock}
 WINDOW=${QRSCAN_WINDOW:-30}	# seconds without a code before giving up
 RETRY=${QRSCAN_RETRY:-15}	# seconds before the same code is tried again
 JOIN_S=${QRSCAN_JOIN_S:-25}	# seconds to wait for the network to accept us
@@ -178,20 +179,26 @@ qr_main() {
 				pass=$(printf '%s\n' "$creds" | sed -n 2p)
 				chime scanned
 				say "Code read, trying network \"$ssid\""
-				outcome=$(qr_wifi_try "$ssid" "$pass")
-				chime "$outcome"
+				if command -v flock >/dev/null 2>&1; then
+					mkdir -p "${WLAN_LOCK%/*}" 2>/dev/null || true
+					exec 9>"$WLAN_LOCK" && flock 9
+				fi
+				outcome=$(exec 9>&-; qr_wifi_try "$ssid" "$pass")
+				( exec 9>&-; chime "$outcome" )
 				if [ "$outcome" = connected ]; then
 					fw_setenv wlanssid "$ssid"
 					fw_setenv wlanpass "$pass"
 					say "Joined \"$ssid\"; credentials saved, rebooting"
 					curl -s --data-binary @/usr/share/openipc/sounds/ready_48k.pcm \
-						http://127.0.0.1/play_audio >/dev/null 2>&1
+						http://127.0.0.1/play_audio 9>&- >/dev/null 2>&1
 					sleep 3
 					reboot
+					exec 9>&- 2>/dev/null || true
 					exit 0
 				fi
 				say "Network \"$ssid\" not joined: $outcome"
-				qr_wifi_restore
+				( exec 9>&-; qr_wifi_restore )
+				exec 9>&- 2>/dev/null || true
 			else
 				chime badqr
 				say "Code read, but it is not a Wi-Fi code"
