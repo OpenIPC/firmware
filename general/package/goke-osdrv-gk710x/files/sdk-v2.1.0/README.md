@@ -24,6 +24,13 @@ package's prebuilt modules are.
 | `lib/libadi.so` | `gk710x-linux/adi/lib/uClibc/libadi.so` | `c75900486764fd12d1040e56fdeed1e5f2c21c96d0a4b2800a11b4ac320ec260` |
 | `lib/libimage.so` | `gk710x-linux/imageC/image_lib/lib/uClibc/libimage.so` | `278527ec31c47a131ac94c20c23d3af7409093b4de9b143ed2b972e807cda420` |
 | `fw/gk_fw_7102c_a.bin` | `gk710x-linux/linux/kernel/drv/firmware/gk_fw_7102c_a.bin` | `6e584316db2034e1cb61462076e7b644f8b525568480ed34325323f77d5e98d8` |
+| `sensor_params/color_matrix.bin` | `gk710x-linux/image/sensor_params/configs/color_matrix.bin` | `fac0da6033c5f80ee86263f0e255ab06cc84f98105df9369cea1bd737fc9452e` |
+| `sensor_params/color_reg.bin` | `gk710x-linux/image/sensor_params/configs/color_reg.bin` | `344cda91844e10194b869d56be897633a7905588fa351375e7d8f8709e94126c` |
+| `sensor_params/lens_shading.bin` | `gk710x-linux/image/sensor_params/configs/lens_shading.bin` | `9dc23a6761f3fd96d7febd8d34e0b9783359247940721619fd8e739e944d1fa5` |
+
+The three `sensor_params` files are the ISP parameters libimage loads from
+`/etc/sensors` at startup; without them it fails with `no ISP parameters
+for sensor jxf37` (-8015) even with `jxf37.bin` on the image.
 
 ## `kmod/hal.ko`
 
@@ -47,6 +54,20 @@ Only `HAL_DSP_GetChipId` differs. Where the GPIO test fails, the SDK
 module writes the `C201` signature and returns 5; this one writes `A201`
 and returns 7. Neither module ships with source; the SDK's is a prebuilt
 binary too.
+
+Two repairs produce the vendor behaviour. Restore the vendor module
+above, or patch the SDK blob in place, two instructions inside
+`HAL_DSP_GetChipId`:
+
+- offset `0xd3c`: `34 30 9f e5` -> `44 30 9f e5` (`ldr r3, [pc, #52]` ->
+  `[pc, #68]`: load the `A201` signature literal instead of the `C201`
+  one), and
+- offset `0xd44`: `05 00 a0 e3` -> `07 00 a0 e3` (`mov r0, #5` ->
+  `mov r0, #7`, the chip id answered when the strap pins read low).
+
+The install recipe of this package checks `kmod/hal.ko` against the
+vendor sha256 and refuses anything else, so a re-import of the SDK set
+fails the image build instead of silently taking video away.
 
 A die answering 5 has no working firmware in this set. The image carries
 only `gk_fw_7102c_a.bin`, which libadi refuses for 5, and the SDK's
