@@ -476,30 +476,80 @@ else
     bad "managed WPA2-PSK/state check failed"; cat "$RUN/wpa_ap.conf" "$RUN/state" "$LOG" 2>/dev/null || true
 fi
 
-# Case 17: active quirc QR Wi-Fi trial is never interrupted by the SoftAP watcher
+# Case 17: shared WLAN_LOCK protects QR onboarding across pre-supplicant,
+# active-trial, and post-supplicant restore phases, and AP daemons never leak it.
 reset_state
 set_unclaimed
-mkdir -p "$SB/tmp/qrscan.abc123"
-: > "$SB/tmp/qrscan.abc123/wpa.conf"
+(
+    exec 9>"$SB/run/wlan0.lock"
+    flock 9
+    touch "$SB/qr_locked"
+    while [ ! -f "$SB/qr_release" ]; do sleep 0.1; done
+) &
+qr_lock_pid=$!
+wait_for 5 test -f "$SB/qr_locked"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+# Phase A: locked BEFORE any QR wpa_supplicant starts (ifdown/setup gap)
+sleep 2
+if [ ! -f "$RUN/wpa_ap.pid" ] && ! grep -q "IFDOWN:" "$LOG" 2>/dev/null; then
+    ok "QR lock: watcher yields before QR supplicant launches"
+else
+    bad "QR lock: watcher interfered before QR supplicant launched"; cat "$LOG" 2>/dev/null || true
+fi
+# Phase B: QR supplicant runs and exits, lock still held (chime + restore gap)
 "$SB/bin/wpa_supplicant" --daemon "$SB/tmp/qrscan.abc123/wpa.conf" </dev/null >/dev/null 2>&1 &
 qr_pid=$!
-"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
-sleep 3
-if kill -0 "$qr_pid" 2>/dev/null && [ ! -f "$RUN/wpa_ap.pid" ] && ! grep -q "IFDOWN:" "$LOG" 2>/dev/null; then
-    ok "QR onboarding: watcher yields while qr_wifi_try wpa_supplicant is active"
-else
-    bad "QR onboarding: watcher interfered with active qr_wifi_try"; cat "$LOG" 2>/dev/null || true
-fi
+sleep 1
 kill "$qr_pid" 2>/dev/null || true
 wait "$qr_pid" 2>/dev/null || true
-rm -rf "$SB/tmp/qrscan.abc123"
-if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
-    ok "QR onboarding: watcher resumes once qr_wifi_try exits"
+sleep 2
+if [ ! -f "$RUN/wpa_ap.pid" ] && ! grep -q "IFDOWN:" "$LOG" 2>/dev/null; then
+    ok "QR lock: watcher stays yielded after QR supplicant exits until restore releases lock"
 else
-    bad "QR onboarding: watcher did not resume after qr_wifi_try exited"; cat "$LOG" 2>/dev/null || true
+    bad "QR lock: watcher interfered during post-supplicant restore gap"; cat "$LOG" 2>/dev/null || true
 fi
+touch "$SB/qr_release"
+wait "$qr_lock_pid" 2>/dev/null || true
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    ok "QR lock: watcher resumes once lock is released"
+else
+    bad "QR lock: watcher did not resume after lock release"; cat "$LOG" 2>/dev/null || true
+fi
+# Phase C: running AP daemons (wpa_supplicant/udhcpd) must not inherit the lock fd
+if wait_for 5 flock -n "$SB/run/wlan0.lock" true; then
+    ok "QR lock: AP daemons do not inherit WLAN_LOCK fd"
+else
+    bad "QR lock: WLAN_LOCK remained held after AP start"; cat "$LOG" 2>/dev/null || true
+fi
+rm -f "$SB/qr_locked" "$SB/qr_release"
 
-# Case 18: single-iface pending setup retry with failed AP startup restores STA
+# Case 18: releasing WLAN_LOCK refreshes U-Boot env (picks up QR-saved creds)
+reset_state
+set_unclaimed
+(
+    exec 9>"$SB/run/wlan0.lock"
+    flock 9
+    touch "$SB/qr_locked"
+    while [ ! -f "$SB/qr_release" ]; do sleep 0.1; done
+) &
+qr_lock_pid=$!
+wait_for 5 test -f "$SB/qr_locked"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+sleep 2
+echo "HomeWiFi" > "$SB/env/wlanssid"
+echo 1 > "$SB/sys/class/net/wlan0/carrier"
+echo 10.10.40.175 > "$SB/sta_ip"
+touch "$SB/qr_release"
+wait "$qr_lock_pid" 2>/dev/null || true
+if wait_for 6 test ! -f "$SB/run/wlanap-watch.pid" && [ ! -f "$RUN/wpa_ap.pid" ] && \
+   grep -q "onboarding complete" "$LOG"; then
+    ok "QR lock: watcher refreshes env after lock release and retires on joined STA"
+else
+    bad "QR lock: watcher did not refresh env / retire after QR handoff"; cat "$LOG" 2>/dev/null || true
+fi
+rm -f "$SB/qr_locked" "$SB/qr_release"
+
+# Case 19: single-iface pending setup retry with failed AP startup restores STA
 reset_state
 set_claimed
 echo "HomeWiFi" > "$SB/env/wlanssid"
