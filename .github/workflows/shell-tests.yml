@@ -71,12 +71,65 @@ jobs:
           SCRIPT_UNDER_TEST=/tmp/load_fullhan_fh865x.stripped bash .github/scripts/test_load_fullhan_fh865x.sh
       - run: bash .github/scripts/test_load_hisilicon_layout.sh
 
-  sysupgrade-verify:
-    name: sysupgrade rootfs verification
+  # The sysupgrade suite is the one slow job here -- about 16 minutes a pass,
+  # run twice (as in git, then comment-stripped) -- and it reads six files.
+  # A PR that touches none of them, a sensor arm in a load script say, paid
+  # half an hour for a verdict on code it did not change. This job decides,
+  # and it always runs: a paths: trigger filter would leave the required
+  # Shell Tests Gate pending forever on the PRs it filtered out.
+  #
+  # It diffs the two commits the event names, not the PR's current file list:
+  # a re-run of an older revision keeps that revision's base and head, while
+  # the PR may since have been force-pushed to other files. --no-renames lists
+  # both sides of a rename. A treeless fetch is about 3 MB and a second. It
+  # runs the suite on a dispatch, and whenever the commits or their diff
+  # cannot be had: unsure means run.
+  select:
+    name: Select shell tests
     if: >-
       github.repository == 'OpenIPC/firmware' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    outputs:
+      sysupgrade: ${{ steps.pick.outputs.sysupgrade }}
+    steps:
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.server_url }}/${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -u
+          run=true
+          if [ "$EVENT" = pull_request ] && [ -n "$BASE" ] && [ -n "$HEAD" ] &&
+            git init -q sel && cd sel && git remote add origin "$REPO" &&
+            git fetch -q --filter=tree:0 origin "$BASE" "$HEAD" &&
+            files=$(git diff --name-only --no-renames "$BASE...$HEAD"); then
+            # What test_sysupgrade.sh reads: the script, the stripper the
+            # second pass runs it through, busybox's CONFIG_TIMEOUT and
+            # S41bootmsg; plus the suite and this workflow.
+            if printf '%s\n' "$files" | grep -q -x -E \
+              'general/overlay/usr/sbin/sysupgrade|general/scripts/strip-shell-comments\.awk|general/package/busybox/busybox\.config|general/overlay/etc/init\.d/S41bootmsg|\.github/scripts/test_sysupgrade\.sh|\.github/workflows/shell-tests\.yml'; then
+              echo "sysupgrade suite: an input changed in $BASE...$HEAD"
+            else
+              run=false
+              echo "sysupgrade suite: none of its inputs changed in $BASE...$HEAD"
+            fi
+          else
+            echo "sysupgrade suite: no diff for this event, running it"
+          fi
+          echo "sysupgrade=$run" >> "$GITHUB_OUTPUT"
+
+  sysupgrade-verify:
+    name: sysupgrade rootfs verification
+    needs: select
+    if: >-
+      needs.select.outputs.sysupgrade == 'true' && (
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -359,6 +412,7 @@ jobs:
   shell-tests-gate:
     name: Shell Tests Gate
     needs:
+      - select
       - load-hisilicon-parsing
       - sysupgrade-verify
       - camera-mac
@@ -383,13 +437,21 @@ jobs:
     steps:
       - name: Require every shell test to succeed
         run: |
-          echo "load-hisilicon=${{ needs.load-hisilicon-parsing.result }} sysupgrade=${{ needs.sysupgrade-verify.result }} camera-mac=${{ needs.camera-mac.result }} init-overlay=${{ needs.init-overlay.result }} crashlog=${{ needs.crashlog-capture.result }} excludes=${{ needs.excludes-report.result }} ca-bundle=${{ needs.ca-bundle-lite.result }} shell-parse=${{ needs.shipped-shell-parse.result }} build-request=${{ needs.build-request.result }} network-failover=${{ needs.network-failover.result }} vigil=${{ needs.vigil-supervise.result }} card-check=${{ needs.automount-card-check.result }}"
+          echo "select=${{ needs.select.result }} load-hisilicon=${{ needs.load-hisilicon-parsing.result }} sysupgrade=${{ needs.sysupgrade-verify.result }} camera-mac=${{ needs.camera-mac.result }} init-overlay=${{ needs.init-overlay.result }} crashlog=${{ needs.crashlog-capture.result }} excludes=${{ needs.excludes-report.result }} ca-bundle=${{ needs.ca-bundle-lite.result }} shell-parse=${{ needs.shipped-shell-parse.result }} build-request=${{ needs.build-request.result }} network-failover=${{ needs.network-failover.result }} vigil=${{ needs.vigil-supervise.result }} card-check=${{ needs.automount-card-check.result }}"
           # 'skipped' is not accepted, for the reason given in lint.yml: a
           # skipped job would take this context green having checked nothing.
           if [ "${{ needs.load-hisilicon-parsing.result }}" != "success" ]; then
             echo "::error::load_hisilicon os_mem_size derivation did not succeed"; exit 1
           fi
-          if [ "${{ needs.sysupgrade-verify.result }}" != "success" ]; then
+          # The one skip accepted: the selector ran, succeeded, and found none
+          # of the suite's inputs in the PR. Any other skip still fails.
+          if [ "${{ needs.select.result }}" != "success" ]; then
+            echo "::error::the shell test selector did not succeed"; exit 1
+          fi
+          if [ "${{ needs.select.outputs.sysupgrade }}" = "false" ] &&
+            [ "${{ needs.sysupgrade-verify.result }}" = "skipped" ]; then
+            echo "sysupgrade rootfs verification not needed: none of its inputs changed"
+          elif [ "${{ needs.sysupgrade-verify.result }}" != "success" ]; then
             echo "::error::sysupgrade rootfs verification did not succeed"; exit 1
           fi
           if [ "${{ needs.build-request.result }}" != "success" ]; then
