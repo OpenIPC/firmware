@@ -4023,6 +4023,7 @@ set_split_mtd() {
 # split layout.
 split_env() {
     reset_env
+    rm -f "$SB/tmp/settings.md5"
     set_platform gk7205v200_lite
     STUB_SOC=gk7205v200; STUB_IMG_SOC=gk7205v200; STUB_VENDOR=goke
     set_split_mtd "$1" "${2:-0x800000}" "${3:-0x50000}"
@@ -4036,6 +4037,7 @@ split_env() {
     RUN_ENV="MTD_SYS=$SB/sys/class/mtd MTDBLOCK=$SB/dev/mtdblock MTDCHR=$SB/dev/mtdblock"
     make_split_fw "$SB/tmp/firmware.bin.gk7205v200" gk7205v200 "${SPLIT_FIT_BLOCKS:-30}" \
         "${SPLIT_SQ_USED:-$((40 * 65536 - 4000))}"
+    [ -n "${SPLIT_PAD_TO:-}" ] && truncate -s "$SPLIT_PAD_TO" "$SB/tmp/firmware.bin.gk7205v200"
     make_archive "$SB/tmp/firmware.bin.gk7205v200"
 }
 # The bytes at absolute flash offset $2 in mtdblock$1, which starts at $3.
@@ -4234,16 +4236,41 @@ else
     bad "no mtdparts, rc=$RC log='$(cat "$SB/tmp/flash.log")'"
 fi
 
+# The image in the fixed slots: the uImage where "kernel" starts (mtdblock2),
+# the squashfs where "rootfs" does (mtdblock3), byte for byte, and rootfs_data
+# given no settings blob. $1 is the image.
+in_slots() {
+    local klen=$((30 * 65536)) len
+    len=$(stat -c %s "$1")
+    [ "$(xxd -p -l 8 "$SB/dev/mtdblock2")" = "$FW_HEAD" ] &&
+        [ "$(xxd -p -l 4 "$SB/dev/mtdblock3")" = 68737173 ] &&
+        [ "$(head -c "$klen" "$SB/dev/mtdblock2" | md5sum)" = "$(head -c "$klen" "$1" | md5sum)" ] &&
+        [ "$(head -c $((len - klen)) "$SB/dev/mtdblock3" | md5sum)" = "$(tail -c +$((klen + 1)) "$1" | md5sum)" ] &&
+        { [ "${2:-}" = wiped ] || in_slots_settings_kept; }
+}
+
+# The settings partition as it was: byte for byte against the seed when there
+# is one (and never erased), else the blank the fixtures start from.
+in_slots_settings_kept() {
+    if [ -f "$SB/tmp/settings.md5" ]; then
+        [ "$(md5sum < "$SB/dev/mtdblock4")" = "$(cat "$SB/tmp/settings.md5")" ] &&
+            ! erased /dev/mtd4
+    else
+        [ "$(xxd -p -l 4 "$SB/dev/mtdblock4")" = 00000000 ]
+    fi
+}
+
 # Saved bootargs with no mtdparts while the command line has fixed slots: a
 # U-Boot that composes the command line in bootcmd, which this cannot rewrite.
-# The new kernel would get the fixed slots: refused, nothing written.
+# The new kernel gets the fixed slots, so the image goes into them.
 xm_env 'mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs init=/init'
 set_cmdline "$XM_ARGS"
 run -z --archive="$SB/tmp/fw.tgz"
-if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one (mtdparts=hi_sfc:" &&
-    ! grep -q "fw_setenv" "$SB/tmp/flash.log" &&
-    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
-    ok "fixed slots only on the command line, not in the saved bootargs: refused, nothing written"
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one (mtdparts=hi_sfc:" &&
+    printf '%s' "$OUT" | grep -q "go into their fixed slots instead" &&
+    ! grep -q "fw_setenv bootargs" "$SB/tmp/flash.log" &&
+    in_slots "$SB/tmp/firmware.bin.gk7205v200" && rebooted; then
+    ok "fixed slots only on the command line, not in the saved bootargs: kernel and rootfs into their slots"
 else
     bad "command-line-only fixed slots, rc=$RC out='$OUT'"
 fi
@@ -4331,6 +4358,26 @@ if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "did not take the split layou
 else
     bad "setenv refused, rc=$RC out='$OUT'"
 fi
+# That refusal comes after the history line is written: the line goes again,
+# as the camera stays on the build it runs (#3200, on an IVG-N8S). A history
+# from before is left exactly as it was.
+xm_env
+STUB_IMG_BUILD_ID=nightly-20260711-bbbbbbb STUB_SETENV_LIE=1 run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "did not take the split layout" &&
+    [ ! -e "$SB/etc/sysupgrade.history" ]; then
+    ok "a refusal before the first write leaves no history line behind"
+else
+    bad "refused upgrade recorded: rc=$RC history='$(cat "$SB/etc/sysupgrade.history" 2>/dev/null)'"
+fi
+xm_env
+printf '2026-06-01T00:00:00Z nightly-20260501-0000000 nightly-20260601-aaaaaaa cli\n' > "$SB/etc/sysupgrade.history"
+hist_before=$(md5sum < "$SB/etc/sysupgrade.history")
+STUB_IMG_BUILD_ID=nightly-20260711-bbbbbbb STUB_SETENV_LIE=1 run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && [ "$(md5sum < "$SB/etc/sysupgrade.history" 2>/dev/null)" = "$hist_before" ]; then
+    ok "a refusal before the first write leaves the earlier history as it was"
+else
+    bad "earlier history changed by a refusal: rc=$RC history='$(cat "$SB/etc/sysupgrade.history" 2>/dev/null)'"
+fi
 
 # A "firmware" partition that does not start where the image goes is not one
 # the new kernel could divide: refused, not taken for a split map.
@@ -4344,16 +4391,132 @@ else
     bad "misplaced firmware alias, rc=$RC out='$OUT'"
 fi
 
-# An env that cannot be read: the command line U-Boot passed decides. The
-# vendor's fixed slots there are refused; none at all is fine.
+# An env that cannot be read: nothing says the next boot looks in the slots
+# this one did, so the fixed slots are refused; none at all is fine.
 xm_env; rm -f "$SB/tmp/env.bootargs"
 set_cmdline "$XM_ARGS"
 run -z --archive="$SB/tmp/fw.tgz"
-if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "settings cannot be read" &&
+    printf '%s' "$OUT" | grep -q "Nothing was written" &&
     [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
     ok "no readable env and a fixed-slot command line: refused, nothing written"
 else
     bad "unreadable env, fixed cmdline, rc=$RC out='$OUT'"
+fi
+
+# Xiongmai's own loader and U-Boot on the NT98566 IVG-N8S (#3104): its env
+# inside "boot", no env partition, the slots from 0x40000. The rewrite to the
+# split layout cannot be saved, and firmware.bin as one piece at 0x40000 put
+# the squashfs at 0x230000 while root=/dev/mtdblock3 starts at 0x240000: a
+# panic at every boot. Kernel and rootfs go into their slots instead.
+N8S_ARGS='mem=40M console=ttyS0,115200 root=/dev/mtdblock3 rootfstype=squashfs mtdparts=spi_nor.0:0x10000(loader),0x30000(boot),0x200000(kernel),0x540000(rootfs),-(rootfs_data)'
+n8s_env() {
+    local i=0 spec name off size
+    split_env vendor 0x1000000 0x50000
+    rm -rf "$SB/sys/class/mtd" "$SB/dev"; mkdir -p "$SB/sys/class/mtd" "$SB/dev"
+    printf 'dev:    size   erasesize  name\n' > "$SB/proc/mtd"
+    for spec in loader:0:0x10000 boot:0x10000:0x30000 kernel:0x40000:0x200000 \
+        rootfs:0x240000:0x540000 rootfs_data:0x780000:0x880000; do
+        name=${spec%%:*}; spec=${spec#*:}; off=$((${spec%%:*})); size=$((${spec#*:}))
+        mkdir -p "$SB/sys/class/mtd/mtd$i" "$SB/sys/class/mtd/mtd${i}ro"
+        echo "$name" > "$SB/sys/class/mtd/mtd$i/name"
+        echo "$off" > "$SB/sys/class/mtd/mtd$i/offset"
+        echo "$size" > "$SB/sys/class/mtd/mtd$i/size"
+        printf 'mtd%d: %08x 00010000 "%s"\n' "$i" "$size" "$name" >> "$SB/proc/mtd"
+        truncate -s "$size" "$SB/dev/mtdblock$i"
+        i=$((i + 1))
+    done
+    printf 'tmpfs %s/tmp tmpfs rw 0 0\n/dev/mtdblock4 %s/overlay jffs2 rw 0 0\n' "$SB" "$SB" \
+        > "$SB/proc/mounts"
+    printf '%s\n' "${1:-$N8S_ARGS}" > "$SB/tmp/env.bootargs"
+    set_cmdline "$N8S_ARGS"
+    # Settings to keep: data, so a stray write or erase shows.
+    printf 'settings %.0s' $(seq 64) | dd of="$SB/dev/mtdblock4" conv=notrunc 2>/dev/null
+    md5sum < "$SB/dev/mtdblock4" > "$SB/tmp/settings.md5"
+}
+n8s_env
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q "no env partition of their own" &&
+    printf '%s' "$OUT" | grep -q "the kernel at 0x40000, the rootfs at 0x240000" &&
+    [ "$(cat "$SB/tmp/env.bootargs")" = "$N8S_ARGS" ] &&
+    ! grep -q "fw_setenv" "$SB/tmp/flash.log" &&
+    in_slots "$SB/tmp/firmware.bin.gk7205v200" && rebooted; then
+    ok "XM U-Boot, no env partition: kernel at 0x40000, rootfs at 0x240000, no env write, settings kept"
+else
+    bad "XM N8S fixed slots, rc=$RC env='$(cat "$SB/tmp/env.bootargs")' out='$OUT'"
+fi
+
+# -n there: the slots, and rootfs_data erased as on any kernel+rootfs upgrade.
+n8s_env
+run -z -n --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && in_slots "$SB/tmp/firmware.bin.gk7205v200" wiped && erased /dev/mtd4; then
+    ok "XM U-Boot, no env partition, -n: the slots written, rootfs_data erased"
+else
+    bad "XM N8S -n, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# A kernel larger than XM's 2 MiB slot (and its 0x200000 read): refused.
+SPLIT_FIT_BLOCKS=33 n8s_env
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "does not fit the kernel slot" &&
+    printf '%s' "$OUT" | grep -q "Nothing was written" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ] &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock3")" = 00000000 ]; then
+    ok "XM U-Boot: a kernel past its slot is refused, nothing written"
+else
+    bad "XM N8S kernel too big, rc=$RC out='$OUT'"
+fi
+
+# A squashfs larger than the rootfs slot: refused.
+SPLIT_SQ_USED=$((85 * 65536)) n8s_env
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "does not fit the rootfs slot" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ] &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock3")" = 00000000 ]; then
+    ok "XM U-Boot: a rootfs past its slot is refused, nothing written"
+else
+    bad "XM N8S rootfs too big, rc=$RC out='$OUT'"
+fi
+
+# An image cut short inside its squashfs: the superblock promises more than
+# the file holds. Refused before anything is written.
+SPLIT_PAD_TO=$((30 * 65536 + 20 * 65536)) n8s_env
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "ends inside its squashfs" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ] &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock3")" = 00000000 ]; then
+    ok "XM U-Boot: an image cut short inside its squashfs is refused, nothing written"
+else
+    bad "XM N8S truncated image, rc=$RC out='$OUT'"
+fi
+
+# rootfs_data read-only: the slots do not write it, so the upgrade goes ahead;
+# -n would erase it, so that is refused.
+n8s_env; echo 0x800 > "$SB/sys/class/mtd/mtd4/flags"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && in_slots "$SB/tmp/firmware.bin.gk7205v200"; then
+    ok "XM U-Boot: a read-only rootfs_data does not stop a slot upgrade"
+else
+    bad "XM N8S ro rootfs_data, rc=$RC out='$OUT'"
+fi
+n8s_env; echo 0x800 > "$SB/sys/class/mtd/mtd4/flags"
+run -z -n --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "read-only to this kernel" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "XM U-Boot: -n with a read-only rootfs_data is refused, nothing written"
+else
+    bad "XM N8S ro rootfs_data -n, rc=$RC out='$OUT'"
+fi
+
+# Saved bootargs with other slots than the ones booted: the next boot would
+# not find the image where this one put it. Refused.
+n8s_env 'mem=40M root=/dev/mtdblock3 mtdparts=spi_nor.0:0x10000(loader),0x30000(boot),0x300000(kernel),0x440000(rootfs),-(rootfs_data)'
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "do not boot the slots this kernel booted with" &&
+    [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+    ok "XM U-Boot: saved slots other than the booted ones are refused, nothing written"
+else
+    bad "XM N8S saved slots differ, rc=$RC out='$OUT'"
 fi
 xm_env; rm -f "$SB/tmp/env.bootargs"
 run -z --archive="$SB/tmp/fw.tgz"
