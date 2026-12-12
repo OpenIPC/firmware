@@ -203,6 +203,7 @@ exec $(command -v busybox) timeout \"\${opts[@]}\" \"\$secs\" \"\$prog\" \"\$@\"
 stub ipcinfo    'case "$1" in -v) echo "${STUB_VENDOR:-sigmastar}";; -F) echo "${STUB_FLASH:-nor}";; esac'
 # majestic is running when a test says so, and only then: the host's own
 # pidof would otherwise decide.
+stub uname '[ "$1" = -m ] && [ -n "${STUB_ARCH:-}" ] && { echo "$STUB_ARCH"; exit 0; }; exec /usr/bin/uname "$@"'
 stub pidof '[ "$1" = majestic ] && [ -n "$STUB_MAJESTIC_PID" ] && { echo "$STUB_MAJESTIC_PID"; exit 0; }; [ "$1" = vigild ] && [ -n "$STUB_VIGILD_PID" ] && { echo "$STUB_VIGILD_PID"; exit 0; }; exit 1'
 # Into the flash log, not the host's syslog.
 stub logger 'echo "logger $*" >> "$FLASH_LOG"'
@@ -523,6 +524,13 @@ case "${STUB_MOUNT:-ok}" in
         # are cleared first: a real mount shows the image alone.
         rm -rf "$target/lib/modules" "$target/usr/sbin/zerotier-one"
         # STUB_IMG_ZEROTIER=1: the image carries zerotier-one.
+        rm -rf "$target/bin"
+        case "${STUB_IMG_ARCH:-}" in
+            arm)   mkdir -p "$target/bin"; printf "\\177ELF%014d\\050\\000" 0 > "$target/bin/busybox"
+                   ln -s busybox "$target/bin/sh" ;;
+            arm64) mkdir -p "$target/bin"; printf "\\177ELF%014d\\267\\000" 0 > "$target/bin/busybox"
+                   ln -s /bin/busybox "$target/bin/sh" ;;
+        esac
         if [ "${STUB_IMG_ZEROTIER:-}" = 1 ]; then
             mkdir -p "$target/usr/sbin"; : > "$target/usr/sbin/zerotier-one"
         fi
@@ -561,7 +569,13 @@ make_uimage() {
     printf '\x27\x05\x19\x56' > "$1"          # 0..3   magic
     printf '\x00\x00\x00\x00' >> "$1"         # 4..7   hcrc
     printf '\x68\x8f\x00\x00' >> "$1"         # 8..11  timestamp
-    dd if=/dev/zero bs=1 count=20 >> "$1" 2>/dev/null   # 12..31 rest of header
+    dd if=/dev/zero bs=1 count=17 >> "$1" 2>/dev/null   # 12..28
+    case "${3:-}" in                                     # 29     IH_ARCH
+        arm)   printf '\x02' >> "$1" ;;
+        arm64) printf '\x16' >> "$1" ;;
+        *)     printf '\x00' >> "$1" ;;
+    esac
+    dd if=/dev/zero bs=1 count=2 >> "$1" 2>/dev/null    # 30..31
     printf 'Linux-5.10-%s' "$2" >> "$1"       # 32..   name -> `cut -d- -f3`
     dd if=/dev/zero bs=1 count=8 >> "$1" 2>/dev/null
 }
@@ -683,6 +697,7 @@ run() {
         STUB_IMG_PLATFORM="${STUB_IMG_PLATFORM:-}" \
         STUB_IMG_MODULES="${STUB_IMG_MODULES:-}" \
         STUB_IMG_ZEROTIER="${STUB_IMG_ZEROTIER:-}" \
+        STUB_ARCH="${STUB_ARCH:-}" STUB_IMG_ARCH="${STUB_IMG_ARCH:-}" \
         NET_SYS="$SB/sys/class/net" NET_ROUTE="$SB/proc/net/route" \
         ZEROTIER_CONF="$SB/etc/zerotier.conf" \
         STUB_IMG_BUILD_ID="${STUB_IMG_BUILD_ID:-}" \
@@ -732,7 +747,7 @@ at() { printf '%s\n' "$OUT" | grep -n -- "$1" | head -1 | cut -d: -f1; }
 reset_env() {
     unset STUB_MOUNT STUB_VENDOR STUB_SOC STUB_IMG_SOC STUB_IMG_VERSION MOUNT_WAIT
     unset STUB_UPGRADE STUB_IMG_PLATFORM STUB_IMG_BUILD_ID STUB_DL_FILE
-    unset STUB_IMG_MODULES STUB_IMG_ZEROTIER
+    unset STUB_IMG_MODULES STUB_IMG_ZEROTIER STUB_ARCH STUB_IMG_ARCH
     rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route" "$SB/etc/zerotier.conf"
     set_platform ssc338q_lite
     unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC STUB_SELF_SCRIPT
@@ -810,13 +825,13 @@ else
 fi
 
 # A SoC model with a hyphen of its own: nt98332-a64 (AArch64) beside the
-# AArch32 nt98332. A rootfs is read by its BUILD_PLATFORM and hostname
+# AArch32 nt98331. A rootfs is read by its BUILD_PLATFORM and hostname
 # together, so a 64-bit one is "nt98332-a64" on either camera: each takes
 # its own and refuses the other's, nothing written. One whose hostname and
 # BUILD_PLATFORM disagree is not taken for the camera's model, either way.
-for case in "nt98332-a64 nt98332-a64 nt98332-a64 0" "nt98332 nt98332-a64 nt98332-a64 1" \
-    "nt98332-a64 nt98332 nt98332 1" "nt98332-a64 nt98332-a64 nt98332 1" \
-    "nt98332 nt98332 nt98332-a64 1"; do
+for case in "nt98332-a64 nt98332-a64 nt98332-a64 0" "nt98331 nt98332-a64 nt98332-a64 1" \
+    "nt98332-a64 nt98331 nt98331 1" "nt98332-a64 nt98332-a64 nt98331 1" \
+    "nt98331 nt98331 nt98332-a64 1"; do
     set -- $case
     reset_env
     set_platform "$1_lite"
@@ -3950,7 +3965,13 @@ make_split_fw() {
     dd if=/dev/zero bs=1 count=8 >> "$1" 2>/dev/null                  # 4..11
     printf %b "$(printf '\\x%02x\\x%02x\\x%02x\\x%02x' $(((size >> 24) & 255)) \
         $(((size >> 16) & 255)) $(((size >> 8) & 255)) $((size & 255)))" >> "$1"  # 12..15
-    dd if=/dev/zero bs=1 count=16 >> "$1" 2>/dev/null                 # 16..31
+    dd if=/dev/zero bs=1 count=13 >> "$1" 2>/dev/null                 # 16..28
+    case "${5:-}" in                                                   # 29 IH_ARCH
+        arm)   printf '\x02' >> "$1" ;;
+        arm64) printf '\x16' >> "$1" ;;
+        *)     printf '\x00' >> "$1" ;;
+    esac
+    dd if=/dev/zero bs=1 count=2 >> "$1" 2>/dev/null                  # 30..31
     printf 'Linux-4.9.37-%s' "$2" >> "$1"                              # 32.. name
     truncate -s $(($3 * 65536)) "$1"
     make_squashfs "$SB/tmp/split.sqfs" "$4"
@@ -3962,14 +3983,15 @@ make_split_fw() {
 # the mtdblock files for "split" (firmware and the children the kernel made) or
 # "fixed" (kernel 2M, rootfs 5M, rootfs_data to the end, plus the overlapping
 # firmware alias the fixed-slot command line also carries), with the firmware
-# area at base (0x50000: 256K boot, 64K env; else the boot area and a 256K env
+# area at base (0x50000: 256K boot, 64K env; 0x60000 and 0xB0000, Xiongmai's
+# NA51103 and NA51068 U-Boot: a 64K env; else the boot area and a 256K env
 # before it). The children of the split layout sit at the offsets an image of
 # 30 + 40 blocks gives.
 set_split_mtd() {
     local chip=$2 b=$((${3:-0x50000})) i=0 spec name off size env
     rm -rf "$SB/sys/class/mtd" "$SB/dev"; mkdir -p "$SB/sys/class/mtd" "$SB/dev"
     printf 'dev:    size   erasesize  name\n' > "$SB/proc/mtd"
-    if [ "$b" -eq $((0x50000)) ]; then env=0x10000; else env=0x40000; fi
+    case $b in $((0x50000))|$((0x60000))|$((0xb0000))) env=0x10000 ;; *) env=0x40000 ;; esac
     if [ "$1" = split ]; then
         set -- u-boot:0:$((b - env)) env:$((b - env)):$env firmware:$b:$((chip - b)) \
             kernel:$b:0x1e0000 rootfs:$((b + 0x1e0000)):0x280000 \
@@ -4225,6 +4247,35 @@ if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split o
 else
     bad "command-line-only fixed slots, rc=$RC out='$OUT'"
 fi
+
+NA_ARGS103='mem=512M earlycon console=ttyS0,115200 panic=20 root=/dev/mtdblock4 rootfstype=squashfs init=/init mtdparts=spi_nor.0:128k(loader),192k(boot),64k(env),2752k(kernel),4160k(rootfs),-(rootfs_data) nprofile_irq_duration=on'
+NA_ARGS068='mem=0x8200000 earlyprintk console=ttyS0,115200 panic=20 nprofile_irq_duration=on root=/dev/mtdblock5 rootfstype=squashfs init=/init mtdparts=spi_nor.0:64k(loader),256k(fdt),320k(boot),64k(env),2752k(kernel),4160k(rootfs),-(rootfs_data)'
+for NA in "0x60000 $NA_ARGS103" "0xb0000 $NA_ARGS068"; do
+    NA_BASE=${NA%% *}; NA_ARGS=${NA#* }
+    NA_OVL=$((NA_BASE + 70 * 65536))
+    split_env split 0x1000000 "$NA_BASE"
+    set_cmdline "$NA_ARGS"
+    run -z --archive="$SB/tmp/fw.tgz"
+    if [ "$RC" -eq 0 ] && [ "$(flash_at 2 "$NA_BASE" "$NA_BASE" 8)" = "$FW_HEAD" ] &&
+        blob_files 2 "$NA_OVL" "$NA_BASE" | grep -q 'etc/marker' &&
+        ! grep -q -E "fw_setenv (bootargs|mtdparts|commonargs)" "$SB/tmp/flash.log" && rebooted; then
+        ok "split at $NA_BASE behind fixed slots on the command line: upgraded, the layout left alone"
+    else
+        bad "split at $NA_BASE with a fixed-slot command line, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+    fi
+
+    split_env vendor 0x1000000 "$NA_BASE"
+    printf 'tmpfs %s/tmp tmpfs rw 0 0\n/dev/mtdblock4 %s/overlay jffs2 rw 0 0\n' "$SB" "$SB" \
+        > "$SB/proc/mounts"
+    set_cmdline "$NA_ARGS"
+    run -z --archive="$SB/tmp/fw.tgz"
+    if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split one" &&
+        [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ]; then
+        ok "fixed slots at $NA_BASE on a kernel that did not split: refused, nothing written"
+    else
+        bad "fixed slots at $NA_BASE unsplit, rc=$RC out='$OUT'"
+    fi
+done
 
 # A partition the booted mtdparts marks read-only refuses the write before a
 # byte lands; found before the env is given the split layout.
@@ -4656,9 +4707,9 @@ else
 fi
 
 # A SoC model with a hyphen of its own, nt98332-a64 (the AArch64 NA51103
-# board; the AArch32 ones are nt98332): its uImage, "Linux-<version>-nt98332-a64",
+# board; the AArch32 one is nt98331): its uImage, "Linux-<version>-nt98332-a64",
 # and its hostname, "openipc-nt98332-a64", name it whole. Taken on its own
-# camera; refused on the AArch32 nt98332 and the other way round, nothing
+# camera; refused on the AArch32 nt98331 and the other way round, nothing
 # written.
 hyphen_env() {
     split_env split
@@ -4674,7 +4725,7 @@ if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 4)" = 27051956 ] && reboot
 else
     bad "a hyphenated SoC model must take its own image, rc=$RC out='$OUT'"
 fi
-for pair in "nt98332 nt98332-a64" "nt98332-a64 nt98332"; do
+for pair in "nt98331 nt98332-a64" "nt98332-a64 nt98331"; do
     set -- $pair
     hyphen_env "$1" "$2"
     run -z --archive="$SB/tmp/fw.tgz"
@@ -4887,6 +4938,160 @@ if [ "$(wc -l < "$SB/tmp/split-probes")" = 1 ]; then
 else
     bad "-split probes for the default URL: $(cat "$SB/tmp/split-probes" 2>&1)"
 fi
+
+default_url_is "$F/openipc.nt98332-nor-lite-split.tgz" \
+    eval 'set_platform nt98332-a64_lite; STUB_SOC=nt98332-a64; STUB_VENDOR=novatek; STUB_SPLIT_PUBLISHED=1'
+unset STUB_SPLIT_PUBLISHED
+
+nt_case() {
+    reset_env
+    set_platform "$1"; STUB_SOC=${1%_lite}; STUB_VENDOR=novatek; STUB_ARCH=$2
+    STUB_IMG_SOC=nt98332; STUB_IMG_PLATFORM=nt98332_lite; STUB_IMG_ARCH=$3
+    rm -f "$SB"/tmp/*.nt98332*
+    make_uimage "$SB/tmp/uImage.nt98332" nt98332 "$3"
+    make_rootfs "$SB/tmp/rootfs.squashfs.nt98332"
+    make_archive "$SB/tmp/uImage.nt98332" "$SB/tmp/rootfs.squashfs.nt98332"
+    rm -f "$SB"/tmp/*.nt98332*
+}
+nt_online() {
+    mkdir -p "$SB/keep" && mv "$SB/tmp/fw.tgz" "$SB/keep/dl.tgz"
+    STUB_DL_FILE="$SB/keep/dl.tgz"
+    run -z -k -r
+}
+
+nt_case nt98332-a64_lite aarch64 arm64
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd2 && flashed /dev/mtd3 &&
+    printf '%s' "$OUT" | grep -qF "SoC alias: nt98332-a64 -> nt98332"; then
+    ok "nt98332-a64 camera: the renamed nt98332 archive is flashed"
+else
+    bad "nt98332-a64 camera, nt98332 archive: rc=$RC out='$OUT'"
+fi
+nt_case nt98332-a64_lite aarch64 arm64
+nt_online
+if [ "$RC" -eq 0 ] && flashed /dev/mtd2 && flashed /dev/mtd3 &&
+    printf '%s' "$OUT" | grep -qF "Download from $F/openipc.nt98332-nor-lite.tgz"; then
+    ok "nt98332-a64 camera: the online lookup fetches and flashes the nt98332 package"
+else
+    bad "nt98332-a64 camera, online: rc=$RC out='$OUT'"
+fi
+
+for route in archive online; do
+    nt_case nt98332_lite armv7l arm64
+    if [ "$route" = archive ]; then run -z --archive="$SB/tmp/fw.tgz"; else nt_online; fi
+    if [ "$RC" -ne 0 ] && nothing_wrote && ! rebooted &&
+        printf '%s' "$OUT" | grep -qF "Wrong architecture!" &&
+        printf '%s' "$OUT" | grep -qF "is for arm64, this camera runs arm." &&
+        printf '%s' "$OUT" | grep -qF "needs a 64-bit boot image first" &&
+        ! printf '%s' "$OUT" | grep -qF "Moving the flash phase into RAM" &&
+        [ ! -s "$SB/etc/sysupgrade.history" ]; then
+        ok "32-bit nt98332 camera: the 64-bit nt98332 image is refused ($route), nothing written"
+    else
+        bad "32-bit nt98332 camera, 64-bit image ($route): rc=$RC out='$OUT'"
+    fi
+done
+
+nt_case nt98332_lite armv7l arm64
+make_uimage "$SB/tmp/uImage.nt98332" nt98332 arm64
+run -z -f --kernel="$SB/tmp/uImage.nt98332"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -qF "Wrong architecture! (the kernel"; then
+    ok "32-bit nt98332 camera: a 64-bit kernel alone is refused, --force_soc or not, nothing written"
+else
+    bad "32-bit nt98332 camera, 64-bit kernel alone: rc=$RC out='$OUT'"
+fi
+nt_case nt98332_lite armv7l arm64
+make_rootfs "$SB/tmp/rootfs.squashfs.nt98332"
+run -z --rootfs="$SB/tmp/rootfs.squashfs.nt98332"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -qF "Wrong architecture! (the rootfs"; then
+    ok "32-bit nt98332 camera: a 64-bit rootfs alone is refused, nothing written"
+else
+    bad "32-bit nt98332 camera, 64-bit rootfs alone: rc=$RC out='$OUT'"
+fi
+nt_case nt98332-a64_lite aarch64 arm
+make_rootfs "$SB/tmp/rootfs.squashfs.nt98332"
+run -z --rootfs="$SB/tmp/rootfs.squashfs.nt98332"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -qF "Wrong architecture! (the rootfs" &&
+    ! printf '%s' "$OUT" | grep -qF "needs a 64-bit boot image first"; then
+    ok "nt98332-a64 camera: a 32-bit nt98332 rootfs is refused, nothing written"
+else
+    bad "nt98332-a64 camera, 32-bit rootfs: rc=$RC out='$OUT'"
+fi
+rm -f "$SB"/tmp/*.nt98332*
+
+nt_case nt98331_lite armv7l arm
+make_uimage "$SB/tmp/uImage.nt98332" nt98332 arm
+make_rootfs "$SB/tmp/rootfs.squashfs.nt98332"
+run -z --kernel="$SB/tmp/uImage.nt98332" --rootfs="$SB/tmp/rootfs.squashfs.nt98332"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -qF "Wrong SoC!"; then
+    ok "nt98331 camera: the nt98332 image is refused, nothing written"
+else
+    bad "nt98331 camera, nt98332 image: rc=$RC out='$OUT'"
+fi
+unset STUB_DL_FILE
+
+nt_case nt98332_lite armv7l arm64
+rm -f "$SB/tmp/fw.tgz"
+make_rootfs "$SB/tmp/rootfs.squashfs.nt98332"
+make_archive "$SB/tmp/rootfs.squashfs.nt98332"
+rm -f "$SB/tmp/rootfs.squashfs.nt98332"
+mkdir -p "$SB/keep" && mv "$SB/tmp/fw.tgz" "$SB/keep/dl.tgz"
+STUB_DL_FILE="$SB/keep/dl.tgz" STUB_MOUNT=fail
+run -z -r
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -qF "Cannot verify the SoC of an unmountable rootfs"; then
+    ok "32-bit nt98332 camera: an unreadable downloaded rootfs is not taken on its name alone"
+else
+    bad "32-bit nt98332 camera, unmountable downloaded rootfs: rc=$RC out='$OUT'"
+fi
+unset STUB_DL_FILE STUB_MOUNT
+
+printf '@alias nt98332-a64 nt98332\nnightly-2 nt98332_lite nor_split %s\nnightly-1 nt98332-a64_lite nor_split %s\n' \
+    "$F/openipc.nt98332-nor-lite-split.tgz" "$F/openipc.nt98332-a64-nor-lite-split.tgz" > "$SB/manifest.flat"
+reset_env; set_meminfo 8192; STUB_DL_BYTES=8691055
+set_platform nt98332-a64_lite; STUB_SOC=nt98332-a64; STUB_VENDOR=novatek
+RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
+run -z --build=nightly-1
+if printf '%s' "$OUT" | grep -qF "Resolved nightly-1 for nt98332-a64_lite" &&
+    printf '%s' "$OUT" | grep -qF "Download from $F/openipc.nt98332-a64-nor-lite-split.tgz" && nothing_wrote; then
+    ok "nt98332-a64 camera: --build finds a build published under the old name"
+else
+    bad "nt98332-a64 camera, --build of an nt98332-a64 build: rc=$RC out='$OUT'"
+fi
+RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
+run --list-builds
+if printf '%s' "$OUT" | grep -qF "nightly-1" && printf '%s' "$OUT" | grep -qF "nightly-2"; then
+    ok "nt98332-a64 camera: --list-builds lists builds under both names"
+else
+    bad "nt98332-a64 camera, --list-builds: rc=$RC out='$OUT'"
+fi
+rm -f "$SB/manifest.flat"
+
+nt_split() {
+    split_env split
+    set_platform "$1"; STUB_SOC=${1%_lite}; STUB_VENDOR=novatek; STUB_ARCH=$2
+    STUB_IMG_SOC=nt98332; STUB_IMG_PLATFORM=nt98332_lite; STUB_IMG_ARCH=$3
+    rm -f "$SB/tmp/firmware.bin.gk7205v200"
+    make_split_fw "$SB/tmp/firmware.bin.nt98332" nt98332 30 $((40 * 65536 - 4000)) "$3"
+    make_archive "$SB/tmp/firmware.bin.nt98332"
+    rm -f "$SB/tmp/firmware.bin.nt98332"
+}
+nt_split nt98332-a64_lite aarch64 arm64
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ "$(flash_at 2 0x50000 0x50000 4)" = 27051956 ] && rebooted; then
+    ok "split layout: an nt98332-a64 camera takes the nt98332 firmware.bin"
+else
+    bad "split layout, nt98332-a64 camera, nt98332 firmware.bin: rc=$RC out='$OUT'"
+fi
+nt_split nt98332_lite armv7l arm64
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && [ "$(xxd -p -l 4 "$SB/dev/mtdblock2")" = 00000000 ] && nothing_wrote &&
+    ! rebooted && printf '%s' "$OUT" | grep -qF "Wrong architecture!"; then
+    ok "split layout: a 32-bit nt98332 camera refuses the 64-bit firmware.bin, nothing written"
+else
+    bad "split layout, 32-bit nt98332 camera, 64-bit firmware.bin: rc=$RC out='$OUT'"
+fi
+unset -f nt_case nt_online nt_split
+unset STUB_SOC STUB_IMG_SOC STUB_VENDOR STUB_ARCH STUB_IMG_ARCH STUB_IMG_PLATFORM
+rm -rf "$SB/overlay" "$SB/dev"
 
 default_url_is "$F/openipc.ssc338q-nor-lite.tgz" true
 # --channel resolves the plain package from the manifest; the family fetches

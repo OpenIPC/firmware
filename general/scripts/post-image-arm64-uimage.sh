@@ -10,7 +10,7 @@
 # (ax620e_lite), and from post-image-split.sh for the split layout.
 #
 # A board whose bootloader hands the kernel a device tree of its own (the
-# NA511xx loaders' trees, nt98332-a64_lite) unsets
+# NA511xx loaders' trees, nt98332_lite) unsets
 # BR2_OPENIPC_ARM64_UIMAGE_DTB: its uImage is the compressed Image alone,
 # a plain kernel uImage, and the build needs no DTB.
 set -e

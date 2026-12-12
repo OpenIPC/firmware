@@ -1,5 +1,5 @@
-# NA51103 (NT98331 / NT98332) Xiongmai DVR/NVR boards, here the General AHB80N04R-MH-V3 (NT98331, 256 MiB, MAC1 + the embedded PHY).
-# Two Cortex-A53s, run in AArch32 by the boards' loader: the kernel is the
+# NA51103 (NT98331) in AArch32: Xiongmai's General AHB80N04R-MH-V3 DVR (256 MiB, MAC1 + the embedded PHY).
+# Two Cortex-A53s, run in AArch32 by the board's loader: the kernel is the
 # NS02501 SDK's 5.10.168 (OpenIPC/linux novatek-na51103), ARMv7.
 
 # Architecture
@@ -75,9 +75,11 @@ BR2_PACKAGE_YAML_CLI=y
 # Media: OpenIPC/opennovatek's open modules (the boards' vendor HDAL .ko
 # are 4.19.148 builds and do not load on 5.10), load_novatek, and libhdal
 BR2_PACKAGE_OPENNOVATEK=y
+# vigil, the DVR/NVR application: cameras decoded to HDMI through libhdal
+BR2_PACKAGE_VIGIL=y
 
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"
-# OpenIPC's U-Boot for these boards (nt98331 / nt98332) reads the kernel for
+# OpenIPC's U-Boot for this board (nt98331) reads the kernel for
 # the size its layout scan finds, past 2 MiB too; no other bootloader boots
 # this image.
 BR2_OPENIPC_NOR_KERNEL_READ_SIZE=0x300000

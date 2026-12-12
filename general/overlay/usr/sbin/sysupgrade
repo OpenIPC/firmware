@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.96
+scr_version=1.0.98
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -240,6 +240,41 @@ check_soc() {
 	# stamped for that one (see image_soc).
 	[ -n "$1" ] && [ "$1" = "$platform_soc" ] && echo "SoC OK ($1, aliased to $model)" && return 0
 	die "Wrong SoC! (image '$1' != build '$model')"
+}
+
+run_arch() {
+	case "$(uname -m 2>&3)" in
+		aarch64|arm64) echo arm64 ;;
+		arm*) echo arm ;;
+	esac
+}
+
+uimage_arch() {
+	case "$(xxd -p -s 29 -l 1 "$1" 2>&3)" in
+		02) echo arm ;;
+		16) echo arm64 ;;
+	esac
+}
+
+rootfs_arch() {
+	local f=$1/bin/sh l
+	l=$(readlink "$f" 2>&3) && case "$l" in /*) f=$1$l ;; *) f=$1/bin/$l ;; esac
+	case "$(xxd -p -s 18 -l 2 "$f" 2>&3)" in
+		2800) echo arm ;;
+		b700) echo arm64 ;;
+	esac
+}
+
+arch_shared_name() {
+	[ "$model" = nt98332 ]
+}
+
+check_arch() {
+	local have note=
+	have=$(run_arch)
+	[ -n "$1" ] && [ -n "$have" ] && [ "$1" != "$have" ] || return 0
+	arch_shared_name && [ "$have" = arm ] && note=" A board on the 32-bit nt98332 build needs a 64-bit boot image first: https://github.com/OpenIPC/firmware/blob/master/br-ext-chip-novatek/configs/nt98332_lite_defconfig"
+	die "Wrong architecture! ($2 is for $1, this camera runs $have.) Nothing was written.$note"
 }
 
 compare_versions() {
@@ -533,6 +568,7 @@ check_combined_fits() {
 	ovl=$(nor_split_overlay_at "$x") end=$(nor_split_end)
 	nor_split_soc_ok "$x" ||
 		die "$x is built for $(nor_split_soc "$x"), this camera is a $model. Nothing was written."
+	check_arch "$(uimage_arch "$x")" "$x"
 	[ $(($(nor_split_base) + $(stat -c %s "$x"))) -le "$ovl" ] ||
 		die "$x runs past the end of its squashfs ($(printf 0x%x "$ovl")): not a firmware.bin as the build packs it. Nothing was written."
 	blob=$(nor_split_blob_size)
@@ -623,6 +659,7 @@ do_update_kernel() {
 			if [ "$vendor" != "ingenic" ] && [ "$vendor" != "rockchip" ]; then
 				check_soc "$ksoc"
 			fi
+			check_arch "$(uimage_arch "$x")" "the kernel $x"
 			compare_versions "$kernel_version" "$(get_kernel_version "$x")" && return 0
 		fi
 	fi
@@ -907,6 +944,7 @@ verify_rootfs() {
 		err=$(losetup "$loop" "$x" 2>&1) && err=$(mount_rootfs "$loop" "$y"); then
 		rootfs_version=$(get_system_version "$y")
 		check_soc "$(rootfs_soc "$y")"
+		check_arch "$(rootfs_arch "$y")" "the rootfs $x"
 		if ! verdict=$(check_platform "$y"); then
 			umount "$y"
 			losetup -d "$loop" 2>/dev/null
@@ -954,7 +992,7 @@ verify_rootfs() {
 			die "Cannot verify that an unmountable rootfs is built for this camera's device profile ('$system_platform'). Nothing was written. Pass --force_soc if you are sure it is."
 		elif soc_guarded_by_kernel "$2"; then
 			echo_c 33 "Skipping the rootfs version/SoC pre-check; the SoC is validated from the kernel image header instead."
-		elif [ "1" = "$remote_update" ] && [ -z "$rootfs_file" ]; then
+		elif [ "1" = "$remote_update" ] && [ -z "$rootfs_file" ] && ! arch_shared_name; then
 			# Only a downloaded image has the name: a --rootfs= file is the
 			# operator's, whatever else this run fetched.
 			echo_c 33 "Skipping the rootfs version/SoC pre-check; the image is pinned to '$model' by its artifact name."
@@ -1369,7 +1407,8 @@ nor_split_map() {
 # and a vendor U-Boot's fixed-slot mtdparts has none, so it mounts the old
 # rootfs slot (#2385). Prints nothing when no change is needed, else
 # "<variable>=<value>" for nor_split_set_bootargs to save; fails when the change
-# cannot be made safely.
+# cannot be made safely. A kernel already running split found the layout itself
+# and ignores the mtdparts it is passed, as will the one in firmware.bin.
 #
 # OpenIPC's own U-Boot does not spell the layout out in bootargs: it passes
 # mtdparts=${mtdparts} and sets that variable from its flash scan at every boot.
@@ -1398,6 +1437,12 @@ nor_split_expand() {
 
 nor_split_bootargs() {
 	local base=$1 len=$2 args mp map rest var=
+	if nor_split_running; then
+		mp=$(sed -n 's/.*mtdparts=\([^ ]*\).*/\1/p' /proc/cmdline 2>&3)
+		[ -n "$mp" ] && map=$(nor_split_map "$base" "$len" "$mp") &&
+			case "$map" in "rewrite "*) return 0 ;; esac
+		mp= map=
+	fi
 	if ! args=$(fw_printenv -n bootargs 2>&3); then
 		# No env to read or change: the command line U-Boot passed this boot
 		# is what it will pass the new kernel.
@@ -1575,6 +1620,7 @@ do_update_firmware_split() {
 	echo "Split NOR layout: firmware.bin at $(printf 0x%x "$base"), the kernel divides it at boot"
 	nor_split_soc_ok "$x" ||
 		die "$x is built for $(nor_split_soc "$x"), this camera is a $model. Nothing was written."
+	check_arch "$(uimage_arch "$x")" "$x"
 	ovl=$(nor_split_overlay_at "$x") || die "$x is not a uImage followed by a squashfs. Nothing was written."
 	[ $((base + $(stat -c %s "$x"))) -le "$ovl" ] ||
 		die "$x runs past the end of its squashfs. Nothing was written."
@@ -1869,6 +1915,7 @@ resolve_model_alias() {
 	[ -z "$m" ] && case "$model" in
 		xm550)      m=xm530 ;;
 		gk7205v210) m=gk7205v200 ;;
+		nt98332-a64) m=nt98332 ;;
 	esac
 	[ -n "$m" ] && [ "$m" != "$model" ] && {
 		echo_c 36 "SoC alias: $model -> $m (shared platform)"
@@ -2721,6 +2768,11 @@ download_firmware() {
 					build_id=$newest
 					url=$(resolve_url "$build_id" "$platform" "$(pkg_flash)")
 				fi
+			fi
+			if [ -z "$url" ] && [ -n "$(get_system_platform)" ] &&
+				[ "$(get_system_platform)" != "$platform" ]; then
+				url=$(resolve_url "$build_id" "$(get_system_platform)" "$(pkg_flash)")
+				[ -n "$url" ] && platform=$(get_system_platform)
 			fi
 			[ -z "$url" ] && die "No artifact for $platform in $build_id"
 			# The manifest lists the plain package, which older cameras
@@ -4772,23 +4824,21 @@ manifest_lists_build() {
 		echo "@curl $r"
 	} | awk -v b="$1" -v k="$k" -v p="$p" -v f="$(pkg_flash)" '
 		$1 == "@curl" { ok = ($2 == 0); next }
-		$2 == k { sk = 1 }
-		$2 == p { sp = 1 }
 		$1 == b && ($3 == f || (f == "nor" && $3 == "nor_split")) {
 			if ($2 == k) hk = 1
 			if ($2 == p) hp = 1
 		}
 		END {
 			if (!ok) exit
-			if (k != p && !sk && sp) hk = hp
+			if (k != p) hk = hk || hp
 			print (hk ? "yes" : "no")
 		}'
 }
 
 # Every build the fetched manifest lists for this camera, newest first.
 manifest_builds() {
-	awk -v p="$(manifest_platform)" -v f="$(pkg_flash)" \
-		'$2==p && ($3==f || (f=="nor" && $3=="nor_split")) && !seen[$1]++ { print $1 }' "$MANIFEST_CACHE"
+	awk -v p="$(manifest_platform)" -v q="$(get_system_platform)" -v f="$(pkg_flash)" \
+		'($2==p || ($2==q && q!="")) && ($3==f || (f=="nor" && $3=="nor_split")) && !seen[$1]++ { print $1 }' "$MANIFEST_CACHE"
 }
 
 # One field of the os-release under root $1, quotes dropped.
@@ -4818,8 +4868,12 @@ release_field() {
 # remembered, so verify_rootfs does not wait out the same mount a second time
 # -- on a mount that hangs, that is mount_wait seconds each.
 read_candidate_build() {
-	local x n loop err ofs= soc= verdict= refusal= y=/tmp/rootfs.peek
+	local x n loop err ofs= soc= arch= verdict= refusal= y=/tmp/rootfs.peek
 	to_build=$build_id to_version= to_note= kernel_only= wipe_only=
+	if [ "1" = "$update_kernel" ] && [ "1" != "$image_combined" ]; then
+		x=$(kernel_image)
+		[ -f "$x" ] && check_arch "$(uimage_arch "$x")" "the kernel $x"
+	fi
 	if [ "1" = "$image_combined" ]; then
 		# firmware.bin: the uImage, then the squashfs at the next 64 KiB boundary.
 		x=$stage_dir/firmware.bin.$image_soc
@@ -4851,6 +4905,7 @@ read_candidate_build() {
 		# (#2689 review): a profile camera must not take another profile's
 		# firmware.bin.
 		[ "1" != "$image_combined" ] && soc=$(rootfs_soc "$y")
+		arch=$(rootfs_arch "$y")
 		verdict=$(check_platform "$y") || refusal=$verdict
 		if [ -z "$refusal" ]; then
 			verdict=$(check_wifi_driver "$y") || refusal=$verdict
@@ -4871,6 +4926,7 @@ read_candidate_build() {
 	rmdir "$y" 2>/dev/null
 	[ -n "$refusal" ] && die "$refusal"
 	[ -n "$soc" ] && check_soc "$soc"
+	check_arch "$arch" "the rootfs $x"
 	[ -n "$to_build" ] || to_build=$build_id
 	return 0
 }

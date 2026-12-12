@@ -139,7 +139,7 @@ ALL_BOARDS = [
     "gm8135_lite", "gm8136_lite",
     # Novatek
     "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
-    "nt98331_lite", "nt98332_lite", "nt98332-a64_lite",
+    "nt98331_lite", "nt98332_lite",
     # Rockchip
     "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1109_emmc_lite", "rv1126_lite",
     # rk3588_lite and rk3568_lite (Orange Pi 5 Plus, NanoPi R5C) are in

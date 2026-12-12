@@ -17,7 +17,7 @@ import re
 import sys
 from pathlib import Path
 
-# A model may carry a hyphen of its own (nt98332-a64).
+# A model may carry a hyphen of its own.
 SOC_MODEL_RE = re.compile(r'^BR2_OPENIPC_SOC_MODEL\s*=\s*"?([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)"?\s*$')
 SOC_ALIASES_RE = re.compile(r'^BR2_OPENIPC_SOC_ALIASES\s*=\s*"?([^"\n]*)"?\s*$')
 
