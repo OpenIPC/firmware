@@ -91,6 +91,8 @@ define NOVATEK_OSDRV_NT9856X_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/awb $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/awb/nvt_awb.ko
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/iq
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/iq $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/iq/nvt_iq.ko
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_md
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/4.19.91/novatek/hdal/kdrv_md $(NOVATEK_OSDRV_NT9856X_PKGDIR)/files/kmod/hdal/kdrv_md/kdrv_md.ko
 
 	$(NOVATEK_OSDRV_NT9856X_INSTALL_AI)
 
