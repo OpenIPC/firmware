@@ -1,0 +1,92 @@
+diff --git a/tools/env/fw_env.c b/tools/env/fw_env.c
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -1815,8 +1815,28 @@
+ 	return 1;
+ }
+ 
++static int env_valid_at(const char *devname, off_t off, size_t len)
++{
++	char *buf;
++	ssize_t n;
++	int fd, ok;
++
++	if (!devname || len <= CRC_SZ)
++		return 0;
++	fd = open(devname, O_RDONLY);
++	if (fd < 0)
++		return 0;
++	buf = malloc(len);
++	n = buf ? pread(fd, buf, len, off) : -1;
++	close(fd);
++	ok = n == (ssize_t)len &&
++	     crc32(0, (uint8_t *)buf + CRC_SZ, len - CRC_SZ) == *(uint32_t *)buf;
++	free(buf);
++	return ok;
++}
++
+ static char dev[80];
+-static int detect_env(void) {
++static int detect_env_pass(int env_only) {
+ 	FILE *fp;
+ 	char name[80];
+ 	int i, es, ee;
+@@ -1827,7 +1847,9 @@
+ 		bool running = true;
+ 		while (fgets(dev, sizeof dev, fp) && running) {
+ 			name[0] = 0;
+-			if (sscanf(dev, "mtd%d: %x %x \"%64[^\"]\"", &i, &es, &ee, name)) {
++			if (sscanf(dev, "mtd%d: %x %x \"%64[^\"]\"", &i, &es, &ee, name) == 4) {
++				if (env_only && strcmp(name, "env"))
++					continue;
+ 				snprintf(dev, sizeof dev, "/dev/mtd%d", i);
+ 				int devfd = open(dev, O_RDWR);
+ 				if (devfd < 0)
+@@ -1856,11 +1878,13 @@
+ 		}
+ 		fclose(fp);
+ 	}
+-	if (!res)
+-		res = detect_env_mmc();
+ 	return res;
+ }
+ 
++static int detect_env(void) {
++	return detect_env_pass(1) || detect_env_pass(0) || detect_env_mmc();
++}
++
+ static int parse_config(struct env_opts *opts)
+ {
+ 	int rc;
+@@ -1870,27 +1894,13 @@
+ 
+ #if defined(CONFIG_FILE)
+ 	/* Fills in DEVNAME(), ENVSIZE(), DEVESIZE(). Or don't. */
+-	if (get_config(opts->config_file)) {
++	if (get_config(opts->config_file) ||
++	    !env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0))) {
++		have_redund_env = 0;
+ 		if (!detect_env()) {
+-			fprintf(stderr, "Cannot parse config file '%s': %m\n",
+-				opts->config_file);
+-			return -1;
+-		}
+-		FILE* f = fopen(opts->config_file, "wb");
+-		if (f == NULL) {
+-			fprintf(stderr, "Cannot open config file '%s': %m\n",
+-				opts->config_file);
+-			return -1;
+-		}
+-		if (fprintf(f, "%s\t%#llx\t%#lx\t%#lx\t%#lx\n",
+-			    DEVNAME(0),
+-			    DEVOFFSET(0),
+-			    ENVSIZE(0), DEVESIZE(0), ENVSECTORS(0)) < 0) {
+-			fprintf(stderr, "Cannot write config file '%s': %m\n",
+-				opts->config_file);
++			fprintf(stderr, "No valid U-Boot environment found\n");
+ 			return -1;
+ 		}
+-		fclose(f);
+ 	}
+ #else
+ 	DEVNAME(0) = DEVICE1_NAME;
