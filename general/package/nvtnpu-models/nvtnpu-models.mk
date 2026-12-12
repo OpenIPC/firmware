@@ -36,12 +36,27 @@ define NVTNPU_MODELS_EXTRACT_CMDS
 	cp $(addprefix $(NVTNPU_MODELS_DL_DIR)/,$(NVTNPU_MODELS_SOURCE) $(NVTNPU_MODELS_EXTRA_DOWNLOADS)) $(@D)/
 endef
 
-define NVTNPU_MODELS_INSTALL_TARGET_CMDS
+# majestic's (the NT9856x cameras): the object detector and the plates'
+ifeq ($(BR2_PACKAGE_NOVATEK_OSDRV_NT9856X),y)
+define NVTNPU_MODELS_INSTALL_MAJESTIC
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/share/majestic/npu
 	rm -f $(TARGET_DIR)/usr/share/majestic/npu/lpr_* $(TARGET_DIR)/usr/share/majestic/npu/lpr-*
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/share/majestic/npu \
 		$(@D)/yolov8n.nvtm $(@D)/yolov8n.json \
 		$(addprefix $(@D)/,$(NVTNPU_MODELS_LPR))
+endef
+endif
+
+# vigil's (NA51103 NVRs, Alarm > Recorder events): the object detector only
+ifeq ($(BR2_PACKAGE_VIGIL),y)
+define NVTNPU_MODELS_INSTALL_VIGIL
+	$(INSTALL) -m 644 -D $(@D)/yolov8n.nvtm $(TARGET_DIR)/usr/share/vigil/models/yolov8n.nvtm
+endef
+endif
+
+define NVTNPU_MODELS_INSTALL_TARGET_CMDS
+	$(NVTNPU_MODELS_INSTALL_MAJESTIC)
+	$(NVTNPU_MODELS_INSTALL_VIGIL)
 endef
 
 $(eval $(generic-package))
