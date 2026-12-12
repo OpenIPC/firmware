@@ -10,7 +10,9 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  infinity6 and later, and infinity2m; Fullhan, whose FH8626V100
 	  reserves it in its DTS instead; no pstore there yet; and Ingenic,
 	  whose U-Boot takes the counter's page and 32 KiB for ramoops from
-	  the top of rmem= and names both on the command line).
+	  the top of rmem= and names both on the command line; Novatek, whose
+	  U-Boot keeps the last 36 KiB of the DDR for both, cut from the
+	  media pool, and names them on the command line).
 
 	  Ships five pieces, none of which touch flash:
 
