@@ -17,6 +17,7 @@ echo MEM_START="$MEM_START" MEM_LEN="$MEM_LEN"
 # environment overrides this chip's usual one.
 SDIO_PDN=$(fw_printenv -n sdio_pdn 2>/dev/null)
 [ -n "$SDIO_PDN" ] || SDIO_PDN=90
+SDIO_SLOT=$(fw_printenv -n sdio_slot 2>/dev/null)
 
 report_error() {
 	echo "******* Error: There's something wrong, please check! *****"
@@ -91,7 +92,7 @@ insert_ko() {
 	modprobe open_adc 2>/dev/null || insmod adc.ko
 	# The kernel's xm_v200_sd, not the vendor's sdio0_sd/sdio1_sd: those hand
 	# the arasan driver their own kernel's platform data layout.
-	modprobe xm_v200_sd detect=1 pdn="$SDIO_PDN"
+	modprobe xm_v200_sd detect=1 pdn="$SDIO_PDN" ${SDIO_SLOT:+slot="$SDIO_SLOT"}
 	# modprobe: a Wi-Fi profile (/etc/wireless/usb) may have loaded them already
 	modprobe open_dwc2 2>/dev/null || modprobe dwc2
 	modprobe open_xm_usb0 2>/dev/null || modprobe xm_usb0
