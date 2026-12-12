@@ -14,10 +14,16 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  U-Boot keeps the last 36 KiB of the DDR for both, cut from the
 	  media pool, and names them on the command line; and the other
 	  Anyka dies OpenIPC's U-Boot runs on, whose U-Boot keeps the same
-	  36 KiB, cut from Linux's mem=; and Goke gk7102, gk7102s and
-	  gk7102ca (the GK7102C, on the gk7102s U-Boot), whose U-Boot keeps
-	  the counter in the last page of the DDR, past the DSP, and names it
-	  on the command line; their 3.4 kernels have no pstore).
+	  36 KiB, cut from Linux's mem=; Goke gk7102, gk7102s and gk7102ca
+	  (the GK7102C, on the gk7102s U-Boot), whose U-Boot keeps the
+	  counter in the last page of the DDR, past the DSP, and names it on
+	  the command line; their 3.4 kernels have no pstore; and Xiongmai,
+	  whose U-Boot keeps the end of the DDR past the media zone, 32 KiB
+	  for ramoops and the counter's page (the counter alone on the
+	  XM510, whose 3.0 kernel has no pstore ramoops), names it on the
+	  command line, and whose load_xiongmai stops the zone there; their
+	  3.10 kernels have no pmsg zone, so S03pmsglog keeps no system log
+	  there).
 
 	  Ships five pieces, none of which touch flash:
 
