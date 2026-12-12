@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.98
+scr_version=1.0.99
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -92,6 +92,8 @@ abort_wait=${abort_wait:-5}
 # that it outlives the flash and goes with `-n` like the rest of the settings.
 # Read back by --history; see record_transition.
 HISTORY_FILE=${HISTORY_FILE:-/etc/sysupgrade.history}
+# The line this run added to it, until the first write makes it true.
+history_line=
 # Route to firmware or builder manifest. A stock OpenIPC/firmware build
 # stamps BUILD_PLATFORM=${soc}_${variant} with variant in {lite,ultimate,
 # neo}. Anything else — a per-device override (${soc}_${variant}_${device},
@@ -179,6 +181,7 @@ trail() {
 die() {
 	echo_c 31 "$1 Aborting."
 	[ "1" != "$flash_touched" ] && nor_split_env_restore
+	[ "1" != "$flash_touched" ] && [ "1" != "$_ramfs_phase" ] && unrecord_transition
 	# Only reboot once flash has actually been touched. Past that point the
 	# partition is already erased and rebooting into whatever landed is the
 	# least-bad option; before it, nothing on the camera has changed, so a reboot
@@ -5168,11 +5171,33 @@ record_transition() {
 	elif [ "$to_build" = "$from_build" ]; then
 		return 0
 	fi
+	local line
+	line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $from_build $to $door"
 	{
 		tail -n 49 "$HISTORY_FILE" 2>/dev/null
-		echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $from_build $to $door"
-	} > "$HISTORY_FILE.new" 2>&3 && mv "$HISTORY_FILE.new" "$HISTORY_FILE" 2>&3 && sync ||
+		echo "$line"
+	} > "$HISTORY_FILE.new" 2>&3 && mv "$HISTORY_FILE.new" "$HISTORY_FILE" 2>&3 && sync &&
+		history_line=$line ||
 		{ rm -f "$HISTORY_FILE.new"; echo_c 33 "Could not record this upgrade in $HISTORY_FILE."; }
+	return 0
+}
+
+# Take back the line record_transition wrote, for a refusal that still came
+# before the first write: from there the camera stays on the build it runs,
+# and the history would name one it never reached. Seen on an IVG-N8S, whose
+# bootloader settings could not be changed for the split layout (#3200). Only
+# our own line, and only while it is still the last one.
+unrecord_transition() {
+	[ -n "$history_line" ] || return 0
+	[ "$(tail -n 1 "$HISTORY_FILE" 2>/dev/null)" = "$history_line" ] || return 0
+	history_line=
+	if [ "$(wc -l < "$HISTORY_FILE")" -le 1 ]; then
+		rm -f "$HISTORY_FILE"
+	else
+		sed '$d' "$HISTORY_FILE" > "$HISTORY_FILE.new" 2>&3 &&
+			mv "$HISTORY_FILE.new" "$HISTORY_FILE" 2>&3 && sync ||
+			rm -f "$HISTORY_FILE.new"
+	fi
 	return 0
 }
 

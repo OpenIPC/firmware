@@ -4358,6 +4358,26 @@ if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "did not take the split layou
 else
     bad "setenv refused, rc=$RC out='$OUT'"
 fi
+# That refusal comes after the history line is written: the line goes again,
+# as the camera stays on the build it runs (#3200, on an IVG-N8S). A history
+# from before is left exactly as it was.
+xm_env
+STUB_IMG_BUILD_ID=nightly-20260711-bbbbbbb STUB_SETENV_LIE=1 run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "did not take the split layout" &&
+    [ ! -e "$SB/etc/sysupgrade.history" ]; then
+    ok "a refusal before the first write leaves no history line behind"
+else
+    bad "refused upgrade recorded: rc=$RC history='$(cat "$SB/etc/sysupgrade.history" 2>/dev/null)'"
+fi
+xm_env
+printf '2026-06-01T00:00:00Z nightly-20260501-0000000 nightly-20260601-aaaaaaa cli\n' > "$SB/etc/sysupgrade.history"
+hist_before=$(md5sum < "$SB/etc/sysupgrade.history")
+STUB_IMG_BUILD_ID=nightly-20260711-bbbbbbb STUB_SETENV_LIE=1 run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && [ "$(md5sum < "$SB/etc/sysupgrade.history" 2>/dev/null)" = "$hist_before" ]; then
+    ok "a refusal before the first write leaves the earlier history as it was"
+else
+    bad "earlier history changed by a refusal: rc=$RC history='$(cat "$SB/etc/sysupgrade.history" 2>/dev/null)'"
+fi
 
 # A "firmware" partition that does not start where the image goes is not one
 # the new kernel could divide: refused, not taken for a split map.
