@@ -78,8 +78,12 @@ jobs:
   # and it always runs: a paths: trigger filter would leave the required
   # Shell Tests Gate pending forever on the PRs it filtered out.
   #
-  # It runs the suite on a dispatch, and whenever it cannot read the PR's full
-  # file list (an API error, or the 3000-file cap): unsure means run.
+  # It diffs the two commits the event names, not the PR's current file list:
+  # a re-run of an older revision keeps that revision's base and head, while
+  # the PR may since have been force-pushed to other files. --no-renames lists
+  # both sides of a rename. A treeless fetch is about 3 MB and a second. It
+  # runs the suite on a dispatch, and whenever the commits or their diff
+  # cannot be had: unsure means run.
   select:
     name: Select shell tests
     if: >-
@@ -92,31 +96,29 @@ jobs:
     steps:
       - id: pick
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT: ${{ github.event_name }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          CHANGED: ${{ github.event.pull_request.changed_files }}
+          REPO: ${{ github.server_url }}/${{ github.repository }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -u
           run=true
-          if [ "$EVENT" = pull_request ] &&
-            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
-              --jq '.[] | .filename, (.previous_filename // empty)') &&
-            [ "$(printf '%s\n' "$files" | sed '/^$/d' | wc -l)" -ge "$CHANGED" ] &&
-            [ "$CHANGED" -lt 3000 ]; then
+          if [ "$EVENT" = pull_request ] && [ -n "$BASE" ] && [ -n "$HEAD" ] &&
+            git init -q sel && cd sel && git remote add origin "$REPO" &&
+            git fetch -q --filter=tree:0 origin "$BASE" "$HEAD" &&
+            files=$(git diff --name-only --no-renames "$BASE...$HEAD"); then
             # What test_sysupgrade.sh reads: the script, the stripper the
             # second pass runs it through, busybox's CONFIG_TIMEOUT and
             # S41bootmsg; plus the suite and this workflow.
             if printf '%s\n' "$files" | grep -q -x -E \
               'general/overlay/usr/sbin/sysupgrade|general/scripts/strip-shell-comments\.awk|general/package/busybox/busybox\.config|general/overlay/etc/init\.d/S41bootmsg|\.github/scripts/test_sysupgrade\.sh|\.github/workflows/shell-tests\.yml'; then
-              echo "sysupgrade suite: an input changed"
+              echo "sysupgrade suite: an input changed in $BASE...$HEAD"
             else
               run=false
-              echo "sysupgrade suite: none of its inputs changed"
+              echo "sysupgrade suite: none of its inputs changed in $BASE...$HEAD"
             fi
           else
-            echo "sysupgrade suite: no complete file list for this event, running it"
+            echo "sysupgrade suite: no diff for this event, running it"
           fi
           echo "sysupgrade=$run" >> "$GITHUB_OUTPUT"
 
