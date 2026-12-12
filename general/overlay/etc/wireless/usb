@@ -476,8 +476,9 @@ if [ "$1" = "atbm606x-xm232-x6s-weq-h" ]; then
 	exit $?
 fi
 
-# XM535W1 X2W-WNG: ATBM6012B-X
-if [ "$1" = "atbm603x-xm535w1-x2w-wng" ]; then
+# ATBM603x on the V200 USB host with its power pad on 163: XM535W1 X2W-WNG,
+# XM530V200 X2-WQ, X2-WQ-M, X2-WR and K80XV40
+if [ "$1" = "atbm603x-xm-v200-pad163" ] || [ "$1" = "atbm603x-xm535w1-x2w-wng" ]; then
 	xm_v200_wifi 163 atbm603x_comb_wifi_usb
 	exit $?
 fi
