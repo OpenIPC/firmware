@@ -14,7 +14,10 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  U-Boot keeps the last 36 KiB of the DDR for both, cut from the
 	  media pool, and names them on the command line; and the other
 	  Anyka dies OpenIPC's U-Boot runs on, whose U-Boot keeps the same
-	  36 KiB, cut from Linux's mem=).
+	  36 KiB, cut from Linux's mem=; and Goke gk7102 and gk7102s, whose
+	  U-Boot keeps the counter in the last page of the DDR, past the
+	  DSP, and names it on the command line; their 3.4 kernels have no
+	  pstore).
 
 	  Ships five pieces, none of which touch flash:
 
