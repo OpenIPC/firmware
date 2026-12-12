@@ -11,3 +11,32 @@ config BR2_PACKAGE_XMNPU_MODELS
 	  more than 64 MB of DRAM. AGPL-3.0.
 
 	  https://github.com/OpenIPC/xmnpu-models
+
+if BR2_PACKAGE_XMNPU_MODELS
+
+choice
+	prompt "Licence-plate model"
+	default BR2_PACKAGE_XMNPU_MODELS_LPR_RU
+	help
+	  Which licence-plate model majestic reads plates with
+	  (lpr.enabled).
+
+config BR2_PACKAGE_XMNPU_MODELS_LPR_RU
+	bool "Russian and Soviet-era plates (the first models)"
+	help
+	  The first models: Russian and Soviet-era plates only.
+
+config BR2_PACKAGE_XMNPU_MODELS_LPR_WORLD
+	bool "lpr-world-v2: nine countries' plates, and each one's country"
+	help
+	  lpr-world-v2: Russian and Soviet-era, Dutch, German, Belgian,
+	  French, Polish, Spanish, Italian and Chinese plates, and each
+	  one's country. 4 MB larger than the first models: the
+	  gk7205v500 ultimate build makes its NOR image from the same
+	  rootfs as its NAND one, and with this set the 16 MB NOR image
+	  is 128 KB over, so a build opts in. Needs majestic that reads
+	  its recognizer as two outputs (OpenIPC/majestic#1470).
+
+endchoice
+
+endif

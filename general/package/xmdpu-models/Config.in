@@ -7,3 +7,38 @@ config BR2_PACKAGE_XMDPU_MODELS
 	  majestic's object detection on the V200 series: people only, run
 	  by libxmv200's open runtime through open_nn. Majestic uses it only
 	  on a board with more than 64 MB of DRAM. Xiongmai's, unmodified.
+
+if BR2_PACKAGE_XMDPU_MODELS
+
+choice
+	prompt "Licence-plate model"
+	default BR2_PACKAGE_XMDPU_MODELS_LPR_NONE
+	help
+	  Which licence-plate model majestic reads plates with
+	  (lpr.enabled), from OpenIPC/xmdpu-models' releases. The 8 MB
+	  NOR image has room for neither, so a build opts in.
+
+config BR2_PACKAGE_XMDPU_MODELS_LPR_NONE
+	bool "None"
+
+config BR2_PACKAGE_XMDPU_MODELS_LPR_RU
+	bool "Russian and Soviet-era plates (the first models)"
+	help
+	  The first models: Russian and Soviet-era plates only. 3.3 MB.
+	  AGPL-3.0.
+
+	  https://github.com/OpenIPC/xmdpu-models
+
+config BR2_PACKAGE_XMDPU_MODELS_LPR_WORLD
+	bool "lpr-world-v2: nine countries' plates, and each one's country"
+	help
+	  lpr-world-v2: Russian and Soviet-era, Dutch, German, Belgian,
+	  French, Polish, Spanish, Italian and Chinese plates, and each
+	  one's country. 7.3 MB. Needs majestic that reads named model
+	  sets (lpr.model). AGPL-3.0.
+
+	  https://github.com/OpenIPC/xmdpu-models
+
+endchoice
+
+endif
