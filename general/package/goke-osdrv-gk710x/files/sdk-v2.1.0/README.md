@@ -40,3 +40,16 @@ GPIO39 and GPIO40 both read high, and GK7102C (5) otherwise. On the
 no video. The vendor's module answers 7 for every `C201` die and leaves the
 two pins alone, which is what that camera shipped with; the C-A firmware
 runs on it, and majestic streams.
+
+To check that claim: disassemble both modules (`objdump -d`) and compare
+them function by function with addresses and literal-pool offsets masked.
+Only `HAL_DSP_GetChipId` differs. Where the GPIO test fails, the SDK
+module writes the `C201` signature and returns 5; this one writes `A201`
+and returns 7. Neither module ships with source; the SDK's is a prebuilt
+binary too.
+
+A die answering 5 has no working firmware in this set. The image carries
+only `gk_fw_7102c_a.bin`, which libadi refuses for 5, and the SDK's
+`gk_fw_7102c.bin` fails to start (`update fw failed`) with this
+`media.ko` on the same board. So answering 7 costs no GK7102C board
+anything it had.
