@@ -40,7 +40,7 @@ diff --git a/tools/env/fw_env.c b/tools/env/fw_env.c
 +				if (env_only && strcmp(name, "env"))
 +					continue;
  				snprintf(dev, sizeof dev, "/dev/mtd%d", i);
- 				int devfd = open(dev, O_RDWR);
+ 				int devfd = open(dev, O_RDONLY);
  				if (devfd < 0)
  					continue;
  
