@@ -60,6 +60,8 @@ WDOG_PROC=${WDOG_PROC:-/proc}
 # pivot /tmp is the tmpfs enter_ramfs moved across, the same one set_progress
 # smuggles its status through.
 WDOG_RELEASE=/tmp/.sysupgrade-wdog-release
+# Longest one busybox watchdog run may pet unattended; see watchdog_keep.
+WDOG_FEED_SECS=${WDOG_FEED_SECS:-600}
 # Where UBI publishes its devices and volumes, and the inittab PID 1 parsed at
 # boot. Overridable so the test harness can point both at its sandbox.
 UBI_SYS=${UBI_SYS:-/sys/class/ubi}
@@ -2888,6 +2890,23 @@ flasher_alive() {
 	return 0
 }
 
+# Once the busybox feeder is gone, open the device once more, ping it once and
+# leave it, so a reboot that never comes is bitten as soon as it would have been
+# before the feeder. On fh_wdt the open writes the 2 s timeout but the counter
+# only loads it on the next restart (measured: open alone, still up 8 s later;
+# open and one ping, reset 3 s later). Drivers that keep their timeout across an
+# open just restart the count busybox set. The device stays busy for a moment
+# after the SIGKILL, hence the retries.
+watchdog_rearm_short() {
+	local i=0
+	while [ "$i" -lt 20 ]; do
+		command exec 9>"$WDOG" 2>&3 && { printf 1 >&9; return 0; }
+		i=$((i + 1))
+		usleep 100000 2>&3 || sleep 1
+	done
+	return 1
+}
+
 watchdog_keep() {
 	local flasher=$$
 	while :; do
@@ -2904,17 +2923,26 @@ watchdog_keep() {
 		if ! wd_holder=$(watchdog_owner); then
 			# Reopening is not neutral on every driver. Fullhan's fh_wdt
 			# (MODE_DISCRETE on all V200 boards) sets the hardware timeout to
-			# 2 s on every open() and only lengthens it on WDIOC_SETTIMEOUT,
-			# which a shell cannot issue; in response mode that is a reset
-			# about 4 s after the last ping. Pinged every 3 s from here, an
-			# erase that held the CPU stretched the gap past it and the camera
-			# reset mid-erase (fh8856v200: rootfs block 2/77, kernel 6/23).
-			# busybox watchdog sets the timeout right after its open and pings
-			# every second. It is ended with SIGKILL, never TERM: TERM makes it
-			# disable the card and write the magic close, and the dog must stay
-			# armed for the reason given above.
+			# 2 s on every open(), loaded at the next ping, and lengthens it
+			# only on WDIOC_SETTIMEOUT, which a shell cannot issue; in response
+			# mode that is a reset about 4 s after the last ping. Pinged every
+			# 3 s from here, an erase that held the CPU stretched the gap past
+			# it and the camera reset mid-erase (fh8856v200, kernel erase block
+			# 6/23). busybox watchdog sets the timeout right after its open and
+			# pings every second; 60 s (67 s on fh_wdt) is ample against an
+			# erase stall and keeps the dog prompt if it is ever left unfed. It
+			# is ended with SIGKILL, never TERM: TERM makes it disable the card
+			# and write the magic close, and the dog must stay armed for the
+			# reason given above.
+			#
+			# It is a process of its own, so this shell dying would not stop it
+			# the way it stops the pings of the loop below. `timeout` bounds
+			# each run (busybox timeout execs the program in its own pid, so $!
+			# is the feeder); a run that ends while the flash is still being
+			# written is simply started again by the loop.
 			if busybox --list 2>&3 | grep -qx watchdog; then
-				busybox watchdog -F -T 300 -t 1 "$WDOG" 2>&3 &
+				busybox timeout -s KILL "$WDOG_FEED_SECS" \
+					busybox watchdog -F -T 60 -t 1 "$WDOG" 2>&3 &
 				wd_pid=$!
 				sleep 1
 				kill -0 "$wd_pid" 2>&3 || continue
@@ -2922,6 +2950,7 @@ watchdog_keep() {
 				while :; do
 					if [ -f "$WDOG_RELEASE" ] || ! flasher_alive "$flasher"; then
 						kill -9 "$wd_pid" 2>&3
+						watchdog_rearm_short
 						return 0
 					fi
 					kill -0 "$wd_pid" 2>&3 || break
