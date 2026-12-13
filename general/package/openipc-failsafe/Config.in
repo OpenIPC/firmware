@@ -28,7 +28,16 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  V851s -- and names them on the command line; and Grain Media, whose
 	  U-Boot keeps the counter in the DDR's last page, with 32 KiB of
 	  ramoops below it on GM8126, which the kernels reserve themselves:
-	  GM8135/GM8136 the page bootcount= names, GM8126 in its tree).
+	  GM8135/GM8136 the page bootcount= names, GM8126 in its tree; and
+	  the HiSilicon DVR/NVR dies and RV1126, whose U-Boot counts in the
+	  word at DRAM + 0x1f20000, as on the cameras: the device-tree
+	  kernels (Hi3521DV100/Hi3520DV400, Hi3536CV100, Hi3536DV100,
+	  RV1126) reserve it and 128 KiB of ramoops below it in their tree,
+	  the Hi3521A/Hi3520DV300, Hi3531A and Hi3536V100 3.10 kernels in
+	  their machine code, which names the counter's page "bootcount" in
+	  /proc/iomem, and the Hi3520DV200, Hi3521V100 and Hi3535 3.x
+	  kernels the counter alone, their ramoops not being a pstore
+	  backend).
 
 	  Ships five pieces, none of which touch flash:
 

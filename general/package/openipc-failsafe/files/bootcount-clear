@@ -11,8 +11,9 @@
 # line, bootcount=0x<addr>, where it keeps the word outside the kernel's memory
 # or has the kernel reserve it by an argument -- the only way on a kernel with
 # no device tree, and on one whose counter moves with the DRAM size (SigmaStar).
-# Else it is the reserved-memory region the board DTS names bootcount@<addr>.
-# A board with neither is a safe no-op: nothing is written into another
+# Else it is the reserved-memory region the board DTS names bootcount@<addr>,
+# or, on a kernel with no device tree that keeps the word itself, the page it
+# names "bootcount" in /proc/iomem. A board with none of them is a safe no-op: nothing is written into another
 # platform's physical memory -- the reason this ships as its own package keyed
 # off BR2_PACKAGE_OPENIPC_FAILSAFE rather than from the shared overlay (#2396).
 #
@@ -50,4 +51,21 @@ for node in /sys/firmware/devicetree/base/reserved-memory/bootcount@*; do
 	devmem "0x${node##*bootcount@}" 32 0 2>/dev/null
 	exit $?
 done
+# A kernel with no device tree that keeps U-Boot's word itself (the HiSilicon
+# DVR/NVR 3.x kernels, at DRAM + 0x1f20000) names its page "bootcount" in
+# /proc/iomem. Only U-Boot's counter is cleared, as on the command line.
+while read -r range sep name; do
+	[ "$sep $name" = ": bootcount" ] || continue
+	addr=${range%%-*}
+	case "$addr" in
+		"" | *[!0-9a-fA-F]*) continue ;;
+	esac
+	word=$(devmem "0x$addr" 32 2>/dev/null) || exit 1
+	case "$word" in
+		0x[bB]001????) ;;
+		*) exit 0 ;;
+	esac
+	devmem "0x$addr" 32 0 2>/dev/null
+	exit $?
+done </proc/iomem 2>/dev/null
 exit 0
