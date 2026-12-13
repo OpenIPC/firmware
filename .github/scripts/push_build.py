@@ -42,12 +42,15 @@ ATTEMPTS = 5
 FIRST_DELAY = 5  # seconds, doubling
 
 # openipc.<board>-<storage>-<edition>.tgz: the platform is <board>-<edition>,
-# the same name size_report.py and kconfig_graph.py give their files.
-FIRMWARE_ASSET_RE = re.compile(r"^openipc\.([^.]+?)-(nor|nand|emmc|sd)-([a-z0-9]+)\.tgz$")
-# OpenIPC/builder's compound devices publish <matrix platform>-<storage>.tgz,
-# and their size report is sizes.<matrix platform>.json, so the platform is
-# the name before the storage suffix.
-DEVICE_ASSET_RE = re.compile(r"^(?!openipc\.)([A-Za-z0-9._-]+?)-(nor|nand|emmc|sd)\.tgz$")
+# the same name size_report.py and kconfig_graph.py give their files. A board
+# on the split NOR layout publishes only openipc.<board>-nor-<edition>-split.tgz,
+# and it is the same platform.
+FIRMWARE_ASSET_RE = re.compile(r"^openipc\.([^.]+?)-(nor|nand|emmc|sd)-([a-z0-9]+)(?:-split)?\.tgz$")
+# OpenIPC/builder's compound devices publish <matrix platform>-<storage>.tgz
+# (and <matrix platform>-nor-split.tgz on the split layout), and their size
+# report is sizes.<matrix platform>.json, so the platform is the name before
+# the storage suffix.
+DEVICE_ASSET_RE = re.compile(r"^(?!openipc\.)([A-Za-z0-9._-]+?)-(nor|nand|emmc|sd)(?:-split)?\.tgz$")
 SIDECAR_RE = re.compile(r"^(sizes|kconfig-graph|kconfig-help)\.(.+)\.json$")
 
 

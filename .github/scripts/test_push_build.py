@@ -191,6 +191,17 @@ class Platforms(unittest.TestCase):
         self.assertEqual(plats["gk7205v200_lite_hisilicon-ipc-a"]["sizes"]["flash_mb"], 8)
         self.assertEqual(plats["t31-lite"]["sizes"]["flash_mb"], 16)
 
+    def test_a_split_only_board_is_listed_without_reports(self):
+        plats = push_build.collect_platforms(None, self.assets(
+            "openipc.xm530-nor-lite-split.tgz", "gk7205v200_lite_hisilicon-ipc-a-nor-split.tgz"))
+        self.assertEqual([p["name"] for p in plats], ["gk7205v200_lite_hisilicon-ipc-a", "xm530-lite"])
+
+    def test_plain_and_split_archives_are_one_platform(self):
+        plats = push_build.collect_platforms(None, self.assets(
+            "openipc.ssc338q-nor-lite.tgz", "openipc.ssc338q-nor-lite-split.tgz",
+            "ssc338q_fpv_emax-wyvern-link-nor.tgz", "ssc338q_fpv_emax-wyvern-link-nor-split.tgz"))
+        self.assertEqual([p["name"] for p in plats], ["ssc338q-lite", "ssc338q_fpv_emax-wyvern-link"])
+
     def test_a_report_and_its_tarball_are_one_platform(self):
         with tempfile.TemporaryDirectory() as t:
             reports = Path(t)
