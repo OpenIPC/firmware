@@ -5020,7 +5020,8 @@ manifest_lists_build() {
 # Every build the fetched manifest lists for this camera, newest first.
 # [platform [installed platform [limit]]]: the camera's own by default.
 manifest_builds() {
-	local p="${1:-$(manifest_platform)}" q="${2-$(get_system_platform)}" lim="${3:-0}"
+	local p="${1:-$(manifest_platform)}" q="${2-$(get_system_platform)}" lim="${3-}"
+	case "$lim" in 0) return 0 ;; esac
 	# Pre-filter with grep -F so BusyBox awk does not split all 11k+ manifest lines on slow CPUs.
 	{
 		if [ -n "$q" ] && [ "$q" != "$p" ]; then
@@ -5031,7 +5032,7 @@ manifest_builds() {
 	} | awk -v p="$p" -v q="$q" -v f="$(pkg_flash)" -v lim="$lim" '
 		($2==p || ($2==q && q!="")) && ($3==f || (f=="nor" && $3=="nor_split")) && !seen[$1]++ {
 			print $1
-			if (lim + 0 > 0 && ++n >= lim + 0) exit
+			if (lim != "" && lim + 0 > 0 && ++n >= lim + 0) exit
 		}'
 }
 

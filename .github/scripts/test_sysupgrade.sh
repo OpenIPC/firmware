@@ -6413,6 +6413,12 @@ if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc" &
 else
     bad "--list-builds=2 failed: rc=$RC out='$OUT'"
 fi
+run -z --list-builds=0
+if [ "$RC" -eq 0 ] && ! printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc"; then
+    ok "--list-builds=0 returns no builds"
+else
+    bad "--list-builds=0 failed: rc=$RC out='$OUT'"
+fi
 rm -f "$SB/manifest.flat"
 manifest_reset
 
