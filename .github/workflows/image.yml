@@ -285,14 +285,14 @@ jobs:
             }
 
             # A SigmaStar build on the split layout ships the split package
-            # alone; its full image is then the split one. Ultimate and the
-            # infinity6e parts (ssc30kd, ssc30kq, ssc338q) are 16 MiB, the
-            # other lite builds 8 MiB.
+            # alone; its full image is then the split one. Ultimate builds are
+            # 16 MiB (the infinity6e parts, ssc30kd, ssc30kq and ssc338q, build
+            # nothing else), lite builds 8 MiB.
             split_failed=
             for soc in $SIGMASTAR $ALLWINNER; do
               for variant in lite ultimate; do
                 if [ -z "$(firmware_url $soc $variant)" ] && [ -n "$(firmware_url $soc $variant nor_split)" ]; then
-                  case $soc/$variant in ssc30kd/*|ssc30kq/*|ssc338q/*|*/ultimate) nor=16384 ;; *) nor=8192 ;; esac
+                  case $variant in ultimate) nor=16384 ;; *) nor=8192 ;; esac
                   create_split u-boot-$soc-nor.bin $soc $variant $soc $nor || split_failed=1
                 else
                   create $soc $soc $variant

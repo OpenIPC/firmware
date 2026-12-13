@@ -21,17 +21,12 @@ BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github.com/openipc/linux/archive/$(OPENIPC_KERNEL).tar.gz"
 BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/rv1126.generic.config"
-# OpenIPC U-Boot (openipc-rockchip) loads zImage + rv1109-38x38-v10-spi-nand.dtb as
-# /boot/fitImage inside the UBIFS rootfs (board/rv1126/nand-fit.its). One
-# devicetree for the Longse RV1109 38x38 SPI NAND boards: the sensor is
-# detected at boot, all over MIPI CSI-2, and the Ethernet PHY is found by
-# scanning MDIO. Detected: imx415, imx335, imx307, imx378, gc2053, gc2093,
-# imx347, os04a10, ov4689, gc4c33; rockchip-osdrv-rv1126 has an IQ file for
-# each, and with no BR2_OPENIPC_SNS_MODEL all of them are installed.
+# OpenIPC U-Boot (openipc-rockchip) loads zImage + rv1109-38-v10-spi-nand.dtb as
+# /boot/fitImage inside the UBIFS rootfs (board/rv1126/nand-fit.its).
 BR2_LINUX_KERNEL_ZIMAGE=y
 BR2_LINUX_KERNEL_XZ=y
 BR2_LINUX_KERNEL_DTS_SUPPORT=y
-BR2_LINUX_KERNEL_INTREE_DTS_NAME="rv1109-38x38-v10-spi-nand"
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="rv1109-38-v10-spi-nand"
 
 # Filesystem
 BR2_PACKAGE_BUSYBOX_CONFIG="$(BR2_EXTERNAL)/package/busybox/busybox.config"
@@ -50,9 +45,10 @@ BR2_TARGET_ROOTFS_UBIFS_LEBSIZE=0x1f000
 
 # OpenIPC
 BR2_OPENIPC_SOC_VENDOR="rockchip"
-BR2_OPENIPC_SOC_MODEL="rv1109"
+BR2_OPENIPC_SOC_MODEL="rv1126"
 BR2_OPENIPC_SOC_FAMILY="rv1126"
-BR2_OPENIPC_VARIANT="lite"
+BR2_OPENIPC_VARIANT="ultimate"
+BR2_OPENIPC_MAJESTIC="ultimate"
 BR2_OPENIPC_FLASH_SIZE="8"
 
 # Packages
@@ -73,6 +69,8 @@ BR2_PACKAGE_LIBOGG_OPENIPC=y
 BR2_PACKAGE_MAJESTIC_FONTS=y
 BR2_PACKAGE_MAJESTIC_WEBUI=y
 BR2_PACKAGE_MAJESTIC=y
+BR2_PACKAGE_LAME_OPENIPC=y
+BR2_PACKAGE_UACME_OPENIPC=y
 BR2_PACKAGE_MBEDTLS_OPENIPC=y
 BR2_PACKAGE_MOTORS=y
 BR2_PACKAGE_OPUS_OPENIPC=y

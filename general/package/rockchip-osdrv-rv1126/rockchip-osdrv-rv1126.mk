@@ -18,11 +18,11 @@ ROCKCHIP_OSDRV_RV1126_LICENSE = PROPRIETARY, LGPL-2.1+, MIT
 # like every osdrv package's.
 #
 # IQ files, which rkaiq picks by the devicetree's module and lens names:
-# imx335_MTV4-IR-E-P_40IRC-4MP-F16 from that camera (rv1109_emmc_lite);
+# imx335_MTV4-IR-E-P_40IRC-4MP-F16 from that camera (rv1109_emmc_ultimate);
 # imx307_MTV4-IR-E-P_40IRC-4MP-F16 (the Longse RV1109 IMX307 board),
 # imx378_A12N01B_48IRC-12M-F18 and gc4c33_PCORW0009A_40IRC-4M (the AI-camera
 # devicetree rv1126_lite used to build) and imx415_YT10092_IR0147-28IRC-8M-F20
-# (rv1126_lite's 38x38 SPI NAND board, e.g. the Ebaina EB-RV1126-BC-191) from
+# (rv1126_ultimate's 38x38 SPI NAND board, e.g. the Ebaina EB-RV1126-BC-191) from
 # Rockchip's camera_engine_rkaiq v1.0x67.3 iqfiles/; and from the same
 # iqfiles/, for the other sensors the 38x38 SPI NAND devicetrees detect,
 # gc2053_CMK-OT1726-PG1_29IR-2MP-F25, gc2093_YT-RV1109-2-V1_40IR-2MP-F20,
@@ -33,7 +33,7 @@ ROCKCHIP_OSDRV_RV1126_LICENSE = PROPRIETARY, LGPL-2.1+, MIT
 # rockit dlopen()s librga.so and libv4l2.so by those unversioned names, so
 # both links are installed: without librga.so the encoder crashes at start,
 # without libv4l2.so the capture fails.
-# Each IQ file is about 2 MB, and rv1109_emmc_lite's root is a fixed 32M
+# Each IQ file is about 2 MB, and rv1109_emmc_ultimate's root is a fixed 32M
 # ext4 that they do not all fit in beside the rest. A defconfig that names
 # its sensor (BR2_OPENIPC_SNS_MODEL) gets that sensor's file only; one that
 # does not gets them all.

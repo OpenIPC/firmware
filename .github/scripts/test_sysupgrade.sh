@@ -291,6 +291,10 @@ if [ "$head" = "1" ] && [ "$w" = "1" ]; then
     # url_exists: the status alone. A -split package exists only where the
     # release publishes one (STUB_SPLIT_PUBLISHED); everything else does.
     # Each -split probe is noted, so a test can count them.
+    # STUB_LITE_GONE: a release that no longer carries lite for the SoC.
+    case "${STUB_LITE_GONE:-}:$url" in
+    1:*-lite.tgz|1:*-lite-split.tgz) printf 404; exit 0 ;;
+    esac
     case "$url" in
     *-split.tgz) echo "$url" >> "${FLASH_LOG%/*}/split-probes"
                  [ -n "${STUB_SPLIT_PUBLISHED:-}" ] && printf 200 || printf 404 ;;
@@ -715,6 +719,7 @@ run() {
         STUB_ISIZE="${STUB_ISIZE:-}" \
         STUB_RANGE_IGNORED="${STUB_RANGE_IGNORED:-}" \
         STUB_SPLIT_PUBLISHED="${STUB_SPLIT_PUBLISHED:-}" \
+        STUB_LITE_GONE="${STUB_LITE_GONE:-}" \
         STUB_SETENV_LIE="${STUB_SETENV_LIE:-}" \
         STUB_BIND_RC="${STUB_BIND_RC:-0}" \
         UNPACK_RESERVE_KB="${UNPACK_RESERVE_KB:-512}" \
@@ -1389,6 +1394,29 @@ default_url_is "$F/openipc.ssc338q-nor-lite.tgz"   set_platform ssc338q_lite
 default_url_is "$F/openipc.ssc338q-nor-ultimate.tgz" set_platform ssc338q_ultimate ultimate
 default_url_is "$B/openipc.ssc338q-nor-fpv.tgz"    set_platform ssc338q_fpv fpv
 default_url_is "https://mirror.example/x.tgz" eval 'set_platform ssc338q_lite_acme-cam1; STUB_UPGRADE=https://mirror.example/x.tgz'
+# A SoC built ultimate-only (the glibc boards) publishes no lite: a camera
+# still on lite moves to ultimate, the split package included, and one whose
+# release still carries lite stays on it (above).
+default_url_is "$F/openipc.ssc338q-nor-ultimate.tgz" eval 'set_platform ssc338q_lite; STUB_LITE_GONE=1'
+default_url_is "$F/openipc.ssr621q-nor-ultimate-split.tgz" \
+    eval 'set_platform ssr621q_lite; STUB_SOC=ssr621q; STUB_LITE_GONE=1; STUB_SPLIT_PUBLISHED=1'
+unset STUB_LITE_GONE STUB_SPLIT_PUBLISHED
+# The same through a channel: its build has ultimate and no lite, and the
+# newest-build fallback must not hand back the last build that had lite.
+printf '@channel nightly nightly-2\nnightly-2 ssc338q_ultimate nor %s\nnightly-1 ssc338q_lite nor %s\n' \
+    "$F/openipc.ssc338q-nor-ultimate.tgz" "$F/openipc.ssc338q-nor-lite.tgz" > "$SB/manifest.flat"
+reset_env; set_meminfo 8192; STUB_DL_BYTES=8691055
+set_platform ssc338q_lite
+RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
+run -z -k -r --channel=nightly
+if printf '%s' "$OUT" | grep -qF "Resolved nightly-2 for ssc338q_ultimate" &&
+    printf '%s' "$OUT" | grep -qF "Download from $F/openipc.ssc338q-nor-ultimate.tgz" && nothing_wrote; then
+    ok "lite camera, channel build with ultimate only: moves to ultimate"
+else
+    bad "lite camera, channel build with ultimate only: rc=$RC out='$OUT'"
+fi
+unset RUN_ENV
+rm -f "$SB/manifest.flat"
 
 # Whatever the URL, the rootfs itself says what it was built as. A camera on a
 # device profile takes only an image for the same device.

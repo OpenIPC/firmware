@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.99
+scr_version=1.0.100
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2901,6 +2901,14 @@ download_firmware() {
 			[ -z "$build_id" ] && die "Unknown channel/build"
 			platform=$(manifest_platform)
 			url=$(resolve_url "$build_id" "$platform" "$(pkg_flash)")
+			# A build with ultimate and no lite for this camera's SoC has
+			# retired lite there (default_upgrade_url says why), and the
+			# newest-build fallback below would hand back the last lite.
+			if [ -z "$url" ] && [ "${platform%_lite}" != "$platform" ]; then
+				url=$(resolve_url "$build_id" "${platform%_lite}_ultimate" "$(pkg_flash)")
+				[ -n "$url" ] && platform=${platform%_lite}_ultimate &&
+					echo_c 33 "$build_id has no lite image for $model; moving to ultimate"
+			fi
 			# A channel names the newest build, and not every board is in
 			# every build: ci-matrix.py's WEEKLY_BOARDS are built on Sunday's
 			# nightly only, so on the other six days the channel's build has
@@ -4821,6 +4829,18 @@ default_upgrade_url() {
 	# Wherever the archive lives: a board built split-only (hi3516ev300,
 	# hi3518ev300, hi3516cv6xx) publishes -split for dev and glibc too.
 	u=$(nor_split_url "$u")
+	# A stock lite the release no longer carries: the boards on a glibc
+	# toolchain (16 MB NOR, NAND, eMMC) are built ultimate-only, so a camera
+	# still on their lite takes ultimate, the one image its SoC has. Asked of
+	# the release rather than of a list of SoCs, and only once lite is gone.
+	if [ "$repo" = firmware ] && [ "$osr" = lite ] && ! url_exists "$u"; then
+		local w="https://github.com/OpenIPC/firmware/releases/download/latest/openipc.$model-$(pkg_flash)-ultimate.tgz"
+		w=$(nor_split_url "$w")
+		url_exists "$w" && {
+			echo_c 33 "No lite image is published for $model any more; moving to ultimate" >&2
+			u=$w
+		}
+	fi
 	echo "$u"
 }
 
