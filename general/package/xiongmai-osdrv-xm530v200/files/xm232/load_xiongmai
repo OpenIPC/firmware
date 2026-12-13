@@ -16,6 +16,11 @@ if [ -z "$MEM_OS" ] || [ "$MEM_OS" -ge "$MEM_ALL" ]; then
 fi
 MEM_START=$(printf "0x%03x00000" $((0x800 + MEM_OS)))
 MEM_LEN=$(printf "0x%03x00000" $((MEM_ALL - MEM_OS)))
+# The MMZ stops where OpenIPC's U-Boot keeps the end of the DDR (bootcount=, ramoops.)
+for a in $(tr ' ' '\n' </proc/cmdline | sed -n 's/^\(bootcount\|ramoops\.mem_address\)=0x\([0-9a-fA-F]\{1,8\}\)$/\2/p'); do
+	[ $((0x$a)) -gt $((MEM_START)) ] && [ $((0x$a)) -lt $((MEM_START + MEM_LEN)) ] &&
+		MEM_LEN=$(printf "0x%x" $((0x$a - MEM_START)))
+done
 echo MEM_START="$MEM_START" MEM_LEN="$MEM_LEN"
 
 # The SD card's power pad differs between boards; sdio_pdn in the U-Boot
