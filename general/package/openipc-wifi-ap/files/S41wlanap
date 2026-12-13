@@ -45,6 +45,7 @@ AP_STATE_FILE=$RUN_DIR/state
 AP_PASS_FILE=/etc/wlanap.pass
 PENDING_FILE=/etc/wlanap.pending
 NETAPPLY_PENDING=/tmp/netapply.pending
+WLAN_LOCK=/var/run/wlan0.lock
 SHADOW=/etc/shadow
 
 POLL=5
@@ -116,6 +117,33 @@ claimed() {
 
 has_creds() {
 	[ -n "$env_wlanssid" ] || [ -s /etc/wlan.conf ]
+}
+
+# Shared with qrscan.sh so QR Wi-Fi trials (from pre-supplicant teardown
+# through post-failure restore or credential handoff) and watcher-driven
+# interface transitions never overlap.
+wlan_trylock() {
+	command -v flock >/dev/null 2>&1 || return 0
+	mkdir -p "${WLAN_LOCK%/*}" 2>/dev/null || true
+	exec 9>"$WLAN_LOCK" 2>/dev/null || return 0
+	if flock -n 9 2>/dev/null; then
+		return 0
+	fi
+	exec 9>&-
+	return 1
+}
+
+wlan_unlock() {
+	exec 9>&- 2>/dev/null || true
+}
+
+sta_ifup() {
+	ifup "$STA_IFACE" 9>&- >/dev/null 2>&1 || true
+}
+
+watch_sleep() {
+	wlan_unlock
+	sleep "$POLL"
 }
 
 eth0_carrier() {
@@ -299,7 +327,7 @@ ap_stop() {
 }
 
 sta_stop() {
-	ifdown -f "$STA_IFACE" >/dev/null 2>&1 || true
+	ifdown -f "$STA_IFACE" 9>&- >/dev/null 2>&1 || true
 	kill_by_pidfile "/var/run/udhcpc.$STA_IFACE.pid" udhcpc ""
 	# S40network/interfaces.d/wlan0 launches wpa_supplicant without a pidfile.
 	for p in /proc/[0-9]*; do
@@ -395,7 +423,7 @@ ap_start() {
 		} > "$AP_WPA_CONF"
 	)
 
-	if ! wpa_supplicant -B -i "$AP_IFACE" -D nl80211 -c "$AP_WPA_CONF" -P "$AP_WPA_PID" >/dev/null 2>&1; then
+	if ! wpa_supplicant -B -i "$AP_IFACE" -D nl80211 -c "$AP_WPA_CONF" -P "$AP_WPA_PID" 9>&- >/dev/null 2>&1; then
 		ap_stop
 		return 1
 	fi
@@ -432,7 +460,7 @@ ap_start() {
 	: > "$AP_LEASES"
 	# OpenIPC's BusyBox disables CONFIG_FEATURE_PIDFILE, so run udhcpd in the
 	# foreground under our own background job and record $! explicitly.
-	udhcpd -f "$AP_DHCP_CONF" </dev/null >/dev/null 2>&1 &
+	udhcpd -f "$AP_DHCP_CONF" </dev/null 9>&- >/dev/null 2>&1 &
 	echo $! > "$AP_DHCP_PID"
 	sleep 1
 	if ! ap_dhcp_running; then
@@ -489,7 +517,7 @@ watch_stop() {
 
 watch() {
 	trap '' HUP
-	trap 'ap_stop; rm -f "$WATCHER"; exit 0' TERM INT
+	trap 'ap_stop; wlan_unlock; rm -f "$WATCHER"; exit 0' TERM INT
 	echo $$ > "$WATCHER"
 
 	refresh_env
@@ -508,7 +536,7 @@ watch() {
 	deferred=0
 
 	while :; do
-		if [ -e "$NETAPPLY_PENDING" ]; then
+		if [ -e "$NETAPPLY_PENDING" ] || ! wlan_trylock; then
 			was_netapply=1
 			sleep "$POLL"
 			continue
@@ -536,11 +564,11 @@ watch() {
 			ap_any_running && ap_stop
 			if [ "$mode" = off ]; then
 				rm -f "$PENDING_FILE"
-				[ "$was_sta_ap" = 1 ] && has_creds && ifup "$STA_IFACE" >/dev/null 2>&1 || true
+				[ "$was_sta_ap" = 1 ] && has_creds && sta_ifup
 				rm -f "$WATCHER"
 				exit 0
 			fi
-			sleep "$POLL"
+			watch_sleep
 			continue
 		fi
 
@@ -567,7 +595,7 @@ watch() {
 							exit 0
 						fi
 					fi
-					sleep "$POLL"
+					watch_sleep
 					continue
 				fi
 				say "STA connected; onboarding complete"
@@ -586,12 +614,13 @@ watch() {
 						claim_s=0
 						ap_is_open=$open_ap
 					else
-						say "$AP_IFACE failed to restart setup AP; stopping"
+						say "$AP_IFACE failed to restart setup AP; restoring STA and stopping"
+						[ "$AP_IFACE" = "$STA_IFACE" ] && has_creds && sta_ifup
 						rm -f "$WATCHER"
 						exit 0
 					fi
 				fi
-				sleep "$POLL"
+				watch_sleep
 				continue
 			fi
 
@@ -606,7 +635,7 @@ watch() {
 					rm -f "$WATCHER"
 					exit 0
 				fi
-				sleep "$POLL"
+				watch_sleep
 				continue
 			fi
 
@@ -617,7 +646,7 @@ watch() {
 					# killall stopped the AP supplicant (and clean up orphan udhcpd).
 					if [ "$had_creds" = 0 ]; then
 						had_creds=1
-						ifup "$STA_IFACE" >/dev/null 2>&1 || true
+						sta_ifup
 					fi
 					if ! ap_running; then
 						if [ -e "$PENDING_FILE" ] || ! claimed; then
@@ -641,10 +670,10 @@ watch() {
 					if ! ap_has_clients; then
 						say "Wi-Fi configured; probing STA on $STA_IFACE"
 						ap_stop
-						ifup "$STA_IFACE" >/dev/null 2>&1 || true
+						sta_ifup
 						setup_probing=1
 						probe_s=0
-						sleep "$POLL"
+						watch_sleep
 						continue
 					fi
 				else
@@ -652,10 +681,10 @@ watch() {
 					# give STA one chance before restarting setup AP.
 					if [ -e "$PENDING_FILE" ]; then
 						ap_any_running && ap_stop
-						ifup "$STA_IFACE" >/dev/null 2>&1 || true
+						sta_ifup
 						setup_probing=1
 						probe_s=0
-						sleep "$POLL"
+						watch_sleep
 						continue
 					fi
 					ap_any_running && ap_stop
@@ -671,10 +700,10 @@ watch() {
 						if has_creds && [ "$AP_IFACE" = "$STA_IFACE" ]; then
 							say "open setup AP grace expired; probing STA on $STA_IFACE"
 							ap_stop
-							ifup "$STA_IFACE" >/dev/null 2>&1 || true
+							sta_ifup
 							setup_probing=1
 							probe_s=0
-							sleep "$POLL"
+							watch_sleep
 							continue
 						fi
 						say "open setup AP grace expired after claim; stopping"
@@ -707,11 +736,12 @@ watch() {
 					ap_is_open=$open_ap
 				else
 					say "$AP_IFACE failed to start setup AP; stopping"
+					[ "$AP_IFACE" = "$STA_IFACE" ] && has_creds && sta_ifup
 					rm -f "$WATCHER"
 					exit 0
 				fi
 			fi
-			sleep "$POLL"
+			watch_sleep
 			continue
 		fi
 
@@ -751,7 +781,7 @@ watch() {
 					exit 0
 				fi
 			fi
-			sleep "$POLL"
+			watch_sleep
 			continue
 		fi
 
@@ -759,7 +789,7 @@ watch() {
 			# Concurrent mode: wlan0 handles STA independently; wlan1 serves AP.
 			if [ "$had_creds" = 0 ]; then
 				had_creds=1
-				sta_connected || ifup "$STA_IFACE" >/dev/null 2>&1 || true
+				sta_connected || sta_ifup
 			fi
 			if [ "$mode" = always ]; then
 				if ! ap_running; then
@@ -811,7 +841,7 @@ watch() {
 					fi
 				fi
 			fi
-			sleep "$POLL"
+			watch_sleep
 			continue
 		fi
 
@@ -845,7 +875,7 @@ watch() {
 						deferred=0
 					else
 						say "$AP_IFACE does not support AP mode; restoring STA and stopping"
-						ifup "$STA_IFACE" >/dev/null 2>&1 || true
+						sta_ifup
 						rm -f "$WATCHER"
 						exit 0
 					fi
@@ -856,21 +886,21 @@ watch() {
 			if ! ap_running; then
 				say "AP stopped unexpectedly; restoring STA"
 				ap_stop
-				ifup "$STA_IFACE" >/dev/null 2>&1 || true
+				sta_ifup
 				state=probing
 				down_s=0
 				ap_s=0
 				deferred=0
-				sleep "$POLL"
+				watch_sleep
 				continue
 			fi
 			if eth0_carrier && ! ap_has_clients; then
 				say "eth0 link up; leaving fallback AP for STA"
 				ap_stop
-				ifup "$STA_IFACE" >/dev/null 2>&1 || true
+				sta_ifup
 				state=sta
 				down_s=0
-				sleep "$POLL"
+				watch_sleep
 				continue
 			fi
 			ap_s=$((ap_s + POLL))
@@ -883,7 +913,7 @@ watch() {
 				else
 					say "retrying saved Wi-Fi"
 					ap_stop
-					ifup "$STA_IFACE" >/dev/null 2>&1 || true
+					sta_ifup
 					state=probing
 					down_s=0
 					ap_s=0
@@ -892,7 +922,7 @@ watch() {
 			fi
 			;;
 		esac
-		sleep "$POLL"
+		watch_sleep
 	done
 }
 
