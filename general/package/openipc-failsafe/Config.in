@@ -23,7 +23,12 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  XM510, whose 3.0 kernel has no pstore ramoops), names it on the
 	  command line, and whose load_xiongmai stops the zone there; their
 	  3.10 kernels have no pmsg zone, so S03pmsglog keeps no system log
-	  there).
+	  there; Allwinner V83x and V851s, whose U-Boot keeps 36 KiB past
+	  Linux's mem= -- at the DDR's end, below the E907's memory on
+	  V851s -- and names them on the command line; and Grain Media, whose
+	  U-Boot keeps the counter in the DDR's last page, with 32 KiB of
+	  ramoops below it on GM8126, which the kernels reserve themselves:
+	  GM8135/GM8136 the page bootcount= names, GM8126 in its tree).
 
 	  Ships five pieces, none of which touch flash:
 
