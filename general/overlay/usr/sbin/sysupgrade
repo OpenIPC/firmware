@@ -2902,6 +2902,33 @@ watchdog_keep() {
 		# moment between the two, this keeper dies and the run is no worse off
 		# than it was before there was one.
 		if ! wd_holder=$(watchdog_owner); then
+			# Reopening is not neutral on every driver. Fullhan's fh_wdt
+			# (MODE_DISCRETE on all V200 boards) sets the hardware timeout to
+			# 2 s on every open() and only lengthens it on WDIOC_SETTIMEOUT,
+			# which a shell cannot issue; in response mode that is a reset
+			# about 4 s after the last ping. Pinged every 3 s from here, an
+			# erase that held the CPU stretched the gap past it and the camera
+			# reset mid-erase (fh8856v200: rootfs block 2/77, kernel 6/23).
+			# busybox watchdog sets the timeout right after its open and pings
+			# every second. It is ended with SIGKILL, never TERM: TERM makes it
+			# disable the card and write the magic close, and the dog must stay
+			# armed for the reason given above.
+			if busybox --list 2>&3 | grep -qx watchdog; then
+				busybox watchdog -F -T 300 -t 1 "$WDOG" 2>&3 &
+				wd_pid=$!
+				sleep 1
+				kill -0 "$wd_pid" 2>&3 || continue
+				echo_c 33 "\nWatchdog: its owner is gone; busybox watchdog (pid $wd_pid) pets $WDOG until the reboot."
+				while :; do
+					if [ -f "$WDOG_RELEASE" ] || ! flasher_alive "$flasher"; then
+						kill -9 "$wd_pid" 2>&3
+						return 0
+					fi
+					kill -0 "$wd_pid" 2>&3 || break
+					sleep 1
+				done
+				continue
+			fi
 			# The owner's files can outlive its fds for a moment as it exits:
 			# an open refused then is tried again, not the end of the keeper.
 			command exec 9>"$WDOG" 2>&3 || { sleep 1; continue; }
@@ -2910,7 +2937,7 @@ watchdog_keep() {
 				[ -f "$WDOG_RELEASE" ] && return 0
 				flasher_alive "$flasher" || return 0
 				printf 1 >&9
-				sleep 3
+				sleep 1
 			done
 		fi
 		sleep 1
