@@ -2,16 +2,18 @@ config BR2_PACKAGE_NVTNPU_MODELS
 	bool "nvtnpu-models"
 	default n
 	# the engine's driver: kdrv_ai.ko of novatek-osdrv-nt9856x (the
-	# cameras), or open_kdrv_ai of opennovatek (NA51103's NVRs)
+	# cameras), or open_kdrv_ai of opennovatek (NA51103's NVRs, NA51068's
+	# DVRs)
 	depends on BR2_PACKAGE_NOVATEK_OSDRV_NT9856X || \
 		(BR2_PACKAGE_OPENNOVATEK && BR2_PACKAGE_VIGIL)
 	help
 	  YOLOv8n object detector compiled for the CNN engine of the
 	  NT9856x (NT98562, NT98566), for majestic's object detection,
-	  and of NA51103 (NT98331, NT98332), for vigil's own detection
-	  of the cameras (Alarm > Recorder events): with vigil the
-	  object detector is installed in /usr/share/vigil/models, and the
-	  plate model too where VIGIL_PLATES asks for it.
+	  and of NA51103 (NT98331, NT98332) and NA51068 (NT98321, NT98323),
+	  for vigil's own detection of the cameras (Alarm > Recorder
+	  events): with vigil the object detector is installed in
+	  /usr/share/vigil/models, and the plate model too where
+	  VIGIL_PLATES asks for it.
 	  Eight classes: person, bicycle, car, motorcycle, bus, truck, cat
 	  and dog (majestic reports them as human, vehicle and animal), and
 	  the licence-plate models majestic reads plates with (lpr.enabled):
