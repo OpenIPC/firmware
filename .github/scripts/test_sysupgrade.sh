@@ -1401,21 +1401,32 @@ default_url_is "$F/openipc.ssc338q-nor-ultimate.tgz" eval 'set_platform ssc338q_
 default_url_is "$F/openipc.ssr621q-nor-ultimate-split.tgz" \
     eval 'set_platform ssr621q_lite; STUB_SOC=ssr621q; STUB_LITE_GONE=1; STUB_SPLIT_PUBLISHED=1'
 unset STUB_LITE_GONE STUB_SPLIT_PUBLISHED
-# The same through a channel: its build has ultimate and no lite, and the
-# newest-build fallback must not hand back the last build that had lite.
+# The same through a channel. Retirement is read from `latest`, where a board
+# whose build failed keeps its previous image: one channel build without lite
+# is a failed build, and the camera stays on lite.
+channel_case() { # <want-build> <want-platform> <title> [STUB_LITE_GONE]
+    reset_env; set_meminfo 8192; STUB_DL_BYTES=8691055
+    set_platform ssc338q_lite
+    STUB_LITE_GONE=${4:-}
+    RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
+    run -z -k -r --channel=nightly
+    if printf '%s' "$OUT" | grep -qF "Resolved $1 for $2" &&
+        printf '%s' "$OUT" | grep -qF "Download from $F/openipc.ssc338q-nor-${2#ssc338q_}.tgz" && nothing_wrote; then
+        ok "lite camera, $3"
+    else
+        bad "lite camera, $3: rc=$RC out='$OUT'"
+    fi
+    unset RUN_ENV STUB_LITE_GONE
+}
 printf '@channel nightly nightly-2\nnightly-2 ssc338q_ultimate nor %s\nnightly-1 ssc338q_lite nor %s\n' \
     "$F/openipc.ssc338q-nor-ultimate.tgz" "$F/openipc.ssc338q-nor-lite.tgz" > "$SB/manifest.flat"
-reset_env; set_meminfo 8192; STUB_DL_BYTES=8691055
-set_platform ssc338q_lite
-RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
-run -z -k -r --channel=nightly
-if printf '%s' "$OUT" | grep -qF "Resolved nightly-2 for ssc338q_ultimate" &&
-    printf '%s' "$OUT" | grep -qF "Download from $F/openipc.ssc338q-nor-ultimate.tgz" && nothing_wrote; then
-    ok "lite camera, channel build with ultimate only: moves to ultimate"
-else
-    bad "lite camera, channel build with ultimate only: rc=$RC out='$OUT'"
-fi
-unset RUN_ENV
+channel_case nightly-2 ssc338q_ultimate "lite retired, channel build with ultimate: moves to ultimate" 1
+channel_case nightly-1 ssc338q_lite "lite still on latest, channel build without it: stays on lite"
+# The channel's build without this board at all: the newest build with ultimate,
+# not the last one with lite.
+printf '@channel nightly nightly-3\nnightly-3 gk7205v200_lite nor %s\nnightly-2 ssc338q_ultimate nor %s\nnightly-1 ssc338q_lite nor %s\n' \
+    "$F/openipc.gk7205v200-nor-lite.tgz" "$F/openipc.ssc338q-nor-ultimate.tgz" "$F/openipc.ssc338q-nor-lite.tgz" > "$SB/manifest.flat"
+channel_case nightly-2 ssc338q_ultimate "lite retired, channel build without the board: newest ultimate" 1
 rm -f "$SB/manifest.flat"
 
 # Whatever the URL, the rootfs itself says what it was built as. A camera on a
