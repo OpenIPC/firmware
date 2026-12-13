@@ -28,7 +28,10 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  V851s -- and names them on the command line; and Grain Media, whose
 	  U-Boot keeps the counter in the DDR's last page, with 32 KiB of
 	  ramoops below it on GM8126, which the kernels reserve themselves:
-	  GM8135/GM8136 the page bootcount= names, GM8126 in its tree).
+	  GM8135/GM8136 the page bootcount= names, GM8126 in its tree; and
+	  Axera, whose U-Boot keeps the counter in the last page of Linux's
+	  memory and reserves it in the kernel's tree as bootcount@<addr>,
+	  with ramoops below it where the tree has none).
 
 	  Ships five pieces, none of which touch flash:
 
