@@ -17,7 +17,7 @@ ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 mkdir -p "$T/bin" "$T/etc" "$T/rom" "$T/run"
-for a in start-stop-daemon pidof timeout flock; do ln -s "$BB" "$T/bin/$a"; done
+for a in start-stop-daemon pidof timeout flock tr; do ln -s "$BB" "$T/bin/$a"; done
 # ntpd: -q sleeps ONESHOT s and exits (the one-shot); otherwise writes its
 # arguments to $T/args.<pid> and waits (the daemon)
 cat > "$T/ntpd.c" <<'EOF'
@@ -52,7 +52,8 @@ grep -q "$T/bin/ntp-peers" "$T/S49ntpd" || { echo "FAIL S49ntpd has no ntp-peers
 printf 'server 0.pool.ntp.org iburst\nserver 1.pool.ntp.org iburst\n' > "$T/rom/ntp.conf"
 cp "$T/rom/ntp.conf" "$T/etc/ntp.conf"
 export T PATH="$T/bin:$PATH" NTP_CONF="$T/etc/ntp.conf" NTP_ROM_CONF="$T/rom/ntp.conf" \
-	NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_DHCP_LOCK="$T/run/ntp-dhcp.lock" NTP_ACTIVE="$T/run/ntp.active"
+	NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_DHCP_LOCK="$T/run/ntp-dhcp.lock" NTP_ACTIVE="$T/run/ntp.active" \
+	NTP_DHCP_PENDING="$T/run/ntp-dhcp.pending"
 
 # a killed ntpd stays visible to pidof until it is reaped; count live ones
 daemon() { for p in $(pidof ntpd); do [ -e "$T/args.$p" ] && ! grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null && echo "$p"; done; }
@@ -186,6 +187,37 @@ d8=$(daemon)
 	ok "S49ntpd start after that: the current servers" || bad "recovered: '$(peers_of)'"
 ONESHOT=0.2 event renew 192.0.2.163
 [ "$(daemon)" = "$d8" ] && ok "then a renew with the same list: no restart" || bad "after recovery: $(daemon) (was $d8)"
+# 17. two interfaces: eth0's restart for a new server, and 0.3 s later
+#     wlan0's lease with its one-shot (2 s), which S49ntpd's start takes for
+#     the daemon: the restart waits it out and starts again; one daemon on
+#     both interfaces' servers
+rm -f "$T"/run/ntp.dhcp.d/*; ntpsrv=192.0.2.161 interface=wlan0 ntp-peers dhcp
+stopall; sh "$T/S49ntpd" start >/dev/null 2>&1; sleep 0.5
+ntpsrv=192.0.2.7 interface=eth0 "$T/hook" renew; sleep 0.3
+ONESHOT=2 event bound 192.0.2.161; sleep 6
+[ "$(count)" = 1 ] && [ "$(peers_of)" = "-p 192.0.2.7 -p 192.0.2.161 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	[ ! -e "$NTP_DHCP_PENDING" ] &&
+	ok "eth0 restart meets wlan0's one-shot: one daemon on both servers" || bad "dual overlap: $(count) '$(peers_of)'"
+# 18. boot with two interfaces: wlan0's one-shot runs while eth0's lease
+#     comes in, before S49ntpd: the one-shot is not taken for a daemon to
+#     restart, so the hook starts none
+stopall; rm -f "$T"/run/ntp.dhcp.d/* "$NTP_ACTIVE"
+ONESHOT=2 timeout -k 2 10 ntpd -q -N -n & sleep 0.3
+ntpsrv=192.0.2.7 interface=eth0 "$T/hook" bound; wait; sleep 3
+[ -z "$(daemon)" ] && ok "boot, another interface's one-shot running: the hook starts no daemon" || bad "boot dual: $(daemon)"
+# 19. S49ntpd stop is the owner's: later leases, changed or not, start none
+sh "$T/S49ntpd" start >/dev/null 2>&1; sleep 0.5
+sh "$T/S49ntpd" stop >/dev/null 2>&1
+IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.8; sleep 1
+IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.8; sleep 1
+[ -z "$(daemon)" ] && [ ! -e "$NTP_DHCP_PENDING" ] && ok "after S49ntpd stop: leases start no daemon" || bad "stopped: $(daemon)"
+# 20. a restart of the hook that ended without a daemon (PENDING left, as
+#     after its attempts): the next lease finishes it, even with an
+#     unchanged list
+: > "$NTP_DHCP_PENDING"
+IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.8; sleep 2
+[ "$(count)" = 1 ] && [ "$(peers_of)" = "-p 192.0.2.8 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] && [ ! -e "$NTP_DHCP_PENDING" ] &&
+	ok "unfinished restart of the hook: the next lease starts the daemon" || bad "pending: $(count) '$(peers_of)'"
 # 11. without the package: S49ntpd starts ntpd on ntp.conf as before
 for p in $(pidof ntpd); do kill "$p"; done; sleep 0.5
 sed "s#$T/bin/ntp-peers#/nonexistent/ntp-peers#g" "$T/S49ntpd" > "$T/S49ntpd.nopkg"
