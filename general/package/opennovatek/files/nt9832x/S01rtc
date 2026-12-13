@@ -1,0 +1,52 @@
+#!/bin/sh
+#
+# A battery-backed BM8563 (PCF8563-compatible) on I2C 0 at 0x51, as the
+# AHB8008R-LME-NVT (NT98321) has. The board's device tree has no node for
+# it, so the kernel's rtc-pcf8563 is given the device here, and the clock is
+# read from it: the kernel's own read at boot (RTC_HCTOSYS) ran before the
+# device existed. Before S02fakehwclock, which reads and writes rtc0 too
+# (its restore is forward-only, its saves write the clock back with
+# hwclock -w, after an NTP sync and at shutdown). A board without the chip,
+# or a kernel without the driver, is left alone.
+
+BUS=0
+ADDR=0x51
+DEV=/sys/bus/i2c/devices/$BUS-00${ADDR#0x}
+
+# the rtc device the pcf8563 became
+rtc_dev() {
+	for r in "$DEV"/rtc/rtc*; do
+		[ -e "$r" ] && echo "/dev/${r##*/}" && return 0
+	done
+	return 1
+}
+
+start() {
+	[ -d /sys/bus/i2c/drivers/rtc-pcf8563 ] || return 0
+	if [ ! -e "$DEV" ]; then
+		# the chip answers: its control/status 2 register reads back
+		i2cget -f -y "$BUS" "$ADDR" 0x01 > /dev/null 2>&1 || return 0
+		echo pcf8563 "$ADDR" > /sys/bus/i2c/devices/i2c-$BUS/new_device || return 1
+	fi
+	rtc=$(rtc_dev) || {
+		echo "rtc: pcf8563 at $BUS-$ADDR did not register" >&2
+		return 1
+	}
+	if hwclock -s -u -f "$rtc" 2> /dev/null; then
+		echo "rtc: system clock set from $rtc: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
+	else
+		echo "rtc: $rtc has no valid time (battery low or never set)"
+	fi
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		;;
+	*)
+		echo "Usage: $0 {start|stop}"
+		exit 1
+		;;
+esac

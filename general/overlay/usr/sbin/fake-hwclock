@@ -143,6 +143,11 @@ do_ntp_event() {
 	case "$1" in
 		step | stratum)
 			do_save
+			# A synced clock is right even when it is behind the checkpoint
+			# (a battery RTC that ran fast, a clock stepped back): do_save
+			# keeps the checkpoint forward-only and skips the RTC then, so
+			# the RTC is written here regardless.
+			[ -e /dev/rtc0 ] && hwclock -w -u -f /dev/rtc0 2> /dev/null
 			;;
 		periodic)
 			do_save periodic
