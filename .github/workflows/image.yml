@@ -287,7 +287,9 @@ jobs:
             # A SigmaStar build on the split layout ships the split package
             # alone; its full image is then the split one. Ultimate and the
             # infinity6e parts (ssc30kd, ssc30kq, ssc338q) are 16 MiB, the
-            # other lite builds 8 MiB.
+            # other lite builds 8 MiB. The infinity6e parts build ultimate
+            # only now, but a dispatch for an older dated release still
+            # assembles their lite images.
             split_failed=
             for soc in $SIGMASTAR $ALLWINNER; do
               for variant in lite ultimate; do

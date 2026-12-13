@@ -197,8 +197,8 @@ repack:
 ifeq ($(BR2_PACKAGE_OPENIPC_NFS_ROOT),y)
 # The kernel the board's U-Boot boots, by the build's configuration rather
 # than by what a reused output directory holds: the vendor U-Boot's Android
-# boot image (rv1109_emmc_lite), the FIT (zImage + devicetree) of a board
-# that builds no uImage (rv1109_lite, rv1126_lite), or the uImage.
+# boot image (rv1109_emmc_ultimate), the FIT (zImage + devicetree) of a board
+# that builds no uImage (rv1109_ultimate, rv1126_ultimate), or the uImage.
 ifeq ($(BR2_LINUX_KERNEL_IMAGE_NAME),"zboot.img")
 	@$(call PREPARE_REPACK,zboot.img,16384,,,nfs-root)
 else ifneq ($(and $(BR2_LINUX_KERNEL_ZIMAGE),$(BR2_LINUX_KERNEL_DTS_SUPPORT),$(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/board/$(subst ",,$(BR2_OPENIPC_SOC_FAMILY))/nand-fit.its)),)
@@ -298,7 +298,7 @@ endif
 # An eMMC board (rk35xx) also gets the two files U-Boot's recovery writes to
 # the eMMC: the kernel FIT and the ext4 rootfs (board's post-image.sh). Not
 # the vendor-boot eMMC board below, whose output directory can still hold a
-# NAND build's fitImage.<soc> (rv1109_lite, the same SoC model).
+# NAND build's fitImage.<soc> (rv1109_ultimate, the same SoC model).
 ifeq ($(findstring post-image-emmc,$(BR2_ROOTFS_POST_IMAGE_SCRIPT)),)
 ifneq ($(wildcard $(TARGET)/images/fitImage.$(subst ",,$(BR2_OPENIPC_SOC_MODEL))),)
 	@$(call CHECK_SIZE,fitImage.$(BR2_OPENIPC_SOC_MODEL),32768)

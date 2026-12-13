@@ -41,14 +41,14 @@ jobs:
           ssc325_lite
           ssc335_lite
           ssc377_lite
-          ssc338q_lite
+          ssc338q_ultimate
 
           # Hisilicon
           hi3516av100_lite
           hi3516cv100_lite
           hi3516cv200_lite
           hi3516cv300_lite
-          hi3516cv500_lite
+          hi3516cv500_ultimate
           hi3516cv6xx_ultimate
           # aarch64 musl toolchain, built from a decoupled toolchain-only
           # config (see configs/hi3519dv500_toolchain_defconfig).
@@ -60,10 +60,10 @@ jobs:
           # The hisilicon-hi3521a toolchain, from its Cortex-A9 board: the
           # family's A7s (Hi3521A, Hi3520DV300) run A9 code, but the Hi3531A's
           # A9 has no VFPv4, and an A7-built libm and libgcc_s use its FMA.
-          hi3531a_lite
+          hi3531a_ultimate
           hi3536cv100_lite
-          hi3536dv100_lite
-          hi3536v100_lite
+          hi3536dv100_ultimate
+          hi3536v100_ultimate
 
           # Goke
           gk7102_lite
@@ -102,8 +102,8 @@ jobs:
           nt98323_lite
 
           # Rockchip
-          rv1106_lite
-          rv1126_lite
+          rv1106_ultimate
+          rv1126_ultimate
           # aarch64 musl, 6.1 headers, for rk3588_lite and rk3568_lite.
           rk35xx_toolchain
 

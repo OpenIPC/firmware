@@ -54,8 +54,7 @@ ALL_BOARDS = [
     # from this family. As for the AK3918AV100 parts, they are published so
     # that owners of these cameras can be the first to run them.
     "msc313e_lite", "msc316dc_lite", "msc316dm_lite",
-    # Sigmastar [I2M]
-    "ssr621q_lite",
+    # Sigmastar [I2M]: ultimate, below
     # Sigmastar [I6]
     "ssc325_lite", "ssc325de_lite",
     # Sigmastar [I6B]
@@ -63,8 +62,7 @@ ALL_BOARDS = [
     # Sigmastar [I6C]
     "ssc377_lite", "ssc377d_lite", "ssc377de_lite", "ssc377qe_lite",
     "ssc378de_lite", "ssc378qe_lite",
-    # Sigmastar [I6E]
-    "ssc30kd_lite", "ssc30kq_lite", "ssc338q_lite",
+    # Sigmastar [I6E]: ultimate only, below
     # Ingenic
     "t10_lite", "t20_lite", "t21_lite", "t30_lite", "t23_lite", "t31_lite", "t40_lite",
     "t41_lite",
@@ -77,7 +75,7 @@ ALL_BOARDS = [
     # Hisilicon [HI3516CV300]
     "hi3516cv300_lite", "hi3516cv300_neo", "hi3516ev100_lite",
     # Hisilicon [HI3516CV500]
-    "hi3516av300_lite", "hi3516av300_neo", "hi3516cv500_lite", "hi3516dv300_lite",
+    "hi3516av300_ultimate", "hi3516av300_neo", "hi3516cv500_ultimate", "hi3516dv300_ultimate",
     # Hisilicon [HI3516CV6XX]
     "hi3516cv6xx_lite", "hi3516cv6xx_ultimate",
     # Hisilicon [HI3519DV500]
@@ -88,11 +86,11 @@ ALL_BOARDS = [
     # Hisilicon [HI3519V101]
     "hi3516av200_lite", "hi3516av200_neo", "hi3519v101_lite",
     # Hisilicon [HI3521A]
-    "hi3520dv300_lite", "hi3521a_lite", "hi3531a_lite",
+    "hi3520dv300_ultimate", "hi3521a_ultimate", "hi3531a_ultimate",
     # Hisilicon [misc]
     "hi3520dv200_lite", "hi3520dv200_neo", "hi3521v100_lite", "hi3535_lite",
-    "hi3536cv100_lite", "hi3536dv100_lite",
-    "hi3536v100_lite",
+    "hi3536cv100_lite", "hi3536dv100_ultimate",
+    "hi3536v100_ultimate",
     # Hisilicon [HI3521DV100]
     "hi3520dv400_lite", "hi3521dv100_lite",
     # Goke [GK710X]
@@ -141,7 +139,7 @@ ALL_BOARDS = [
     "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
     "nt98331_lite", "nt98332_lite",
     # Rockchip
-    "rv1103_lite", "rv1106_lite", "rv1109_lite", "rv1109_emmc_lite", "rv1126_lite",
+    "rv1103_ultimate", "rv1106_ultimate", "rv1109_ultimate", "rv1109_emmc_ultimate", "rv1126_ultimate",
     # rk3588_lite and rk3568_lite (Orange Pi 5 Plus, NanoPi R5C) are in
     # WEEKLY_BOARDS
     # Xiongmai
@@ -156,7 +154,7 @@ ALL_BOARDS = [
     # WEEKLY_BOARDS
     # Ultimate
     "ssc333_ultimate", "ssc335_ultimate", "ssc335de_ultimate", "ssc337_ultimate",
-    "ssc337de_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc377d_ultimate",
+    "ssc337de_ultimate", "ssr621q_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc377d_ultimate",
     "ssc378de_ultimate",
     "t20_ultimate", "t21_ultimate", "t31_ultimate", "t40_ultimate", "t41_ultimate",
     "hi3516av100_ultimate", "hi3516dv100_ultimate", "hi3518ev200_ultimate",
@@ -298,10 +296,10 @@ SMOKE_BOARDS = [
     "hi3516av300_neo",        # the neo variant, and the gnueabi toolchain
     "hi3519dv500_ultimate",   # the only aarch64 board
     "gk7205v200_lite",        # Goke
-    "ssc338q_lite",           # SigmaStar
+    "ssc338q_ultimate",       # SigmaStar, and the SigmaStar NOR+NAND image
     "t31_lite",               # Ingenic, the only mips
-    "rv1126_lite",            # Rockchip, and UBI with no squashfs
-    "rv1109_emmc_lite",       # Rockchip eMMC, the nightly boards' only ext4 rootfs
+    "rv1126_ultimate",        # Rockchip, and UBI with no squashfs
+    "rv1109_emmc_ultimate",   # Rockchip eMMC, the nightly boards' only ext4 rootfs
                               # (Buildroot's EXT2 option; ax630c/rk3568/rk3588 are weekly)
     "gm8136_lite",            # GrainMedia, the only uclibc toolchain
     "nt98566_lite",           # Novatek
@@ -1115,9 +1113,9 @@ def self_test():
         (["general/package/uclibc-compat/src/uclibc-compat-static.c"],
          5, "reached via .mk _DEPENDENCIES"),
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
-         26, "reached via Config.in select"),
+         23, "reached via Config.in select"),
         # Shared packages narrow too, just barely.
-        (["general/package/majestic/majestic.mk"], 123, "majestic is nearly everywhere"),
+        (["general/package/majestic/majestic.mk"], 120, "majestic is nearly everywhere"),
         # Board configs and kernel configs.
         (["br-ext-chip-goke/configs/gk7205v200_lite_defconfig"], 1, "one defconfig"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/hi3516ev300.generic.config"],
@@ -1225,7 +1223,7 @@ def self_test():
         (["LICENSES/vendor.txt"], full, "LICENSES/ is not the licence file"),
         (["READMEgenerator.c"], full, "README prefix is not a readme"),
         (["general/package/majestic/README.md"],
-         123, "markdown inside a package is that package"),
+         120, "markdown inside a package is that package"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/NOTES.md"],
          8, "markdown inside a board dir is that family"),
         (["general/scripts/pr_compliance_checklist.yaml"],

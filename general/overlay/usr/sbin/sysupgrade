@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.99
+scr_version=1.0.100
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2900,6 +2900,15 @@ download_firmware() {
 			[ -n "$channel" ] && build_id=$(resolve_channel "$channel")
 			[ -z "$build_id" ] && die "Unknown channel/build"
 			platform=$(manifest_platform)
+			# A lite camera whose SoC no longer has lite takes ultimate from
+			# every build, the newest-build fallback below included: keyed on
+			# lite, that would hand back the last lite build.
+			local retired=
+			if [ "${platform%_lite}" != "$platform" ] && retired_lite_url >/dev/null; then
+				platform=${platform%_lite}_ultimate
+				retired=1
+				echo_c 33 "No lite image is published for $model any more; moving to ultimate"
+			fi
 			url=$(resolve_url "$build_id" "$platform" "$(pkg_flash)")
 			# A channel names the newest build, and not every board is in
 			# every build: ci-matrix.py's WEEKLY_BOARDS are built on Sunday's
@@ -2909,7 +2918,12 @@ download_firmware() {
 			# camera's newest image, so it takes the newest build that has
 			# one. --build names one build, and stays exactly that build.
 			if [ -z "$url" ] && [ -n "$channel" ]; then
-				local newest=$(manifest_builds | head -1)
+				local newest
+				if [ -n "$retired" ]; then
+					newest=$(manifest_builds "$platform" "" | head -1)
+				else
+					newest=$(manifest_builds | head -1)
+				fi
 				if [ -n "$newest" ]; then
 					echo "$build_id has no $platform image; its newest is $newest"
 					build_id=$newest
@@ -4796,6 +4810,21 @@ get_system_platform() {
 	grep '^BUILD_PLATFORM=' "$1/etc/os-release" 2>/dev/null | head -1 | cut -d= -f2
 }
 
+# The ultimate package's URL, when this stock lite camera's SoC no longer has
+# lite: the boards on a glibc toolchain (16 MB NOR, NAND, eMMC) are built
+# ultimate-only, and `latest` carries ultimate and no lite for them. Asked of
+# `latest` rather than of one build or a list of SoCs: a board whose build
+# fails keeps its previous image there, so a failed nightly -- a channel build
+# missing lite -- does not read as retirement.
+retired_lite_url() {
+	local f="https://github.com/OpenIPC/firmware/releases/download/latest/openipc.$model-$(pkg_flash)" u
+	u=$(nor_split_url "$f-lite.tgz")
+	url_exists "$u" && return 1
+	u=$(nor_split_url "$f-ultimate.tgz")
+	url_exists "$u" || return 1
+	echo "$u"
+}
+
 # Where a plain -k/-r fetches from when the U-Boot env names nothing. A builder
 # per-device image (<soc>_<variant>_<device>) is published under its full
 # platform, ${BUILD_PLATFORM}-nor.tgz, and keying on the variant alone sent it
@@ -4805,7 +4834,7 @@ get_system_platform() {
 # lost or never-written env lands here. Verbatim platform, not the aliased
 # $model: it is the name builder published under.
 default_upgrade_url() {
-	local plat osr repo=builder
+	local plat osr w repo=builder
 	plat=$(get_system_platform)
 	case "$plat" in
 		*_*_*)
@@ -4821,6 +4850,11 @@ default_upgrade_url() {
 	# Wherever the archive lives: a board built split-only (hi3516ev300,
 	# hi3518ev300, hi3516cv6xx) publishes -split for dev and glibc too.
 	u=$(nor_split_url "$u")
+	# A stock lite its SoC no longer has (retired_lite_url): ultimate.
+	if [ "$repo" = firmware ] && [ "$osr" = lite ] && w=$(retired_lite_url); then
+		echo_c 33 "No lite image is published for $model any more; moving to ultimate" >&2
+		u=$w
+	fi
 	echo "$u"
 }
 
@@ -4983,8 +5017,9 @@ manifest_lists_build() {
 }
 
 # Every build the fetched manifest lists for this camera, newest first.
+# [platform [installed platform]]: the camera's own by default.
 manifest_builds() {
-	awk -v p="$(manifest_platform)" -v q="$(get_system_platform)" -v f="$(pkg_flash)" \
+	awk -v p="${1:-$(manifest_platform)}" -v q="${2-$(get_system_platform)}" -v f="$(pkg_flash)" \
 		'($2==p || ($2==q && q!="")) && ($3==f || (f=="nor" && $3=="nor_split")) && !seen[$1]++ { print $1 }' "$MANIFEST_CACHE"
 }
 
