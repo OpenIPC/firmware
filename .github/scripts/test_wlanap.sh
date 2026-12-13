@@ -564,6 +564,85 @@ else
     bad "single-iface setup retry did not restore STA on ap_start failure"; cat "$LOG" 2>/dev/null || true
 fi
 
+# Case 20 (wlanap=always onboarding): unclaimed, no creds -> open setup AP,
+# and eth0 carrier does not stop it (eth0 may be a NAT'd 4G uplink, not proof
+# the camera is reachable).
+reset_state
+set_unclaimed
+echo "always" > "$SB/env/wlanap"
+echo 1 > "$SB/sys/class/net/eth0/carrier"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid" && grep -q "key_mgmt=NONE" "$RUN/wpa_ap.conf"; then
+    sleep 1
+    if [ -f "$RUN/udhcpd_ap.pid" ] && [ -f "$RUN/wpa_ap.pid" ] && \
+       ! grep -q "eth0 link up" "$LOG" 2>/dev/null; then
+        ok "always onboarding: unclaimed no-creds open setup AP survives eth0 carrier"
+    else
+        bad "always onboarding: eth0 carrier stopped the open setup AP"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "always onboarding: unclaimed no-creds did not start open setup AP"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 21 (wlanap=always): claimed camera without creds and without the marker
+# is not onboarding -> managed WPA2-PSK AP straight away, no open AP, watcher alive
+reset_state
+set_claimed
+echo "always" > "$SB/env/wlanap"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 8 test -f "$RUN/udhcpd_ap.pid" && grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && \
+   [ ! -f "$SB/etc/wlanap.pending" ] && [ -f "$SB/run/wlanap-watch.pid" ] && \
+   ! grep -q "key_mgmt=NONE" "$RUN/wpa_ap.conf" && ! grep -q "setup AP started" "$LOG" 2>/dev/null; then
+    ok "always: claimed camera without creds or marker serves WPA2-PSK directly"
+else
+    bad "always: claimed no-creds no-marker camera did not go straight to WPA2-PSK"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 22 (wlanap=always): claimed camera without creds but with the marker ->
+# open setup AP ends at the claim grace, marker cleared, managed WPA2-PSK takes
+# over, watcher stays alive
+reset_state
+set_claimed
+echo "always" > "$SB/env/wlanap"
+touch "$SB/etc/wlanap.pending"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 test -f "$RUN/udhcpd_ap.pid" && grep -q "key_mgmt=NONE" "$RUN/wpa_ap.conf"; then
+    if wait_for 12 grep -q "grace expired; switching to managed" "$LOG" && \
+       wait_for 10 grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && \
+       [ -f "$SB/run/wlanap-watch.pid" ] && [ ! -f "$SB/etc/wlanap.pending" ]; then
+        ok "always: marker camera hands off from open AP to WPA2-PSK at grace, watcher alive"
+    else
+        bad "always: marker camera did not hand off from open AP to WPA2-PSK"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "always: claimed camera with marker did not start open setup AP"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 23 (wlanap=always): STA connects during onboarding -> watcher stays alive
+# (hands over to managed), and the secured AP comes back when the STA is lost
+reset_state
+set_claimed
+echo "always" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+touch "$SB/etc/wlanap.pending"
+touch "$SB/sta_will_connect"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 grep -q "STA connected; onboarding complete" "$LOG" && \
+   [ -f "$SB/run/wlanap-watch.pid" ] && [ ! -f "$SB/etc/wlanap.pending" ]; then
+    ok "always: STA connect during onboarding keeps the watcher alive"
+else
+    bad "always: watcher exited or hung on STA connect during onboarding"; cat "$LOG" 2>/dev/null || true
+fi
+echo 0 > "$SB/sys/class/net/wlan0/carrier"
+rm -f "$SB/sta_ip"
+if wait_for 12 grep -q "starting fallback AP" "$LOG" && \
+   wait_for 6 grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && \
+   [ -f "$SB/run/wlanap-watch.pid" ]; then
+    ok "always: secured AP returns on STA loss after onboarding"
+else
+    bad "always: secured AP did not return on STA loss"; cat "$LOG" 2>/dev/null || true
+fi
+
 reset_state
 [ "$fail" -eq 0 ] || exit 1
 echo "ALL PASS"
