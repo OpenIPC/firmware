@@ -82,20 +82,17 @@ ONESHOT=2 event renew 192.0.2.2 192.0.2.3; sleep 1
 d2=$(daemon)
 [ -n "$d2" ] && [ "$d2" != "$d1" ] && [ "$(peers_of)" = "-p 192.0.2.2 -p 192.0.2.3 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
 	ok "renew, changed list: a new daemon with the new servers" || bad "changed: '$(daemon)' '$(peers_of)'"
-# 4. the lease is lost: list removed and the daemon restarted at once
-#    without the obsolete servers (on ntp.conf); a second loss event
-#    changes nothing more
+# 4. the lease is lost: list removed, the daemon is not restarted (a new
+#    lease's one-shot may follow at once); a second loss event neither
 event deconfig
-d2b=$(daemon)
-[ ! -e "$NTP_DHCP" ] && [ -n "$d2b" ] && [ "$d2b" != "$d2" ] && [ -z "$(peers_of)" ] &&
-	ok "deconfig: list removed, daemon restarted without the lease's servers" || bad "deconfig: $(daemon) '$(peers_of)'"
+[ ! -e "$NTP_DHCP" ] && [ "$(daemon)" = "$d2" ] &&
+	ok "deconfig: list removed, daemon left alone" || bad "deconfig: $(daemon) (was $d2) list $(cat "$NTP_DHCP" 2>/dev/null)"
 event leasefail
-[ "$(daemon)" = "$d2b" ] && ok "leasefail after deconfig: nothing left to change, no restart" || bad "leasefail: $(daemon) (was $d2b)"
-# 5. the lease back: restarted with its servers again
+[ "$(daemon)" = "$d2" ] && ok "leasefail after deconfig: no restart" || bad "leasefail: $(daemon) (was $d2)"
+# 5. the same lease back: the daemon already has its servers
 event bound 192.0.2.2 192.0.2.3
-d2=$(daemon)
-[ -n "$d2" ] && [ "$d2" != "$d2b" ] && [ "$(peers_of)" = "-p 192.0.2.2 -p 192.0.2.3 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
-	ok "lease regained: restarted with its servers" || bad "regained: '$(peers_of)'"
+[ "$(daemon)" = "$d2" ] && [ "$(peers_of)" = "-p 192.0.2.2 -p 192.0.2.3 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "lease regained with the same servers: daemon left alone" || bad "regained: $(daemon) '$(peers_of)'"
 event renew 192.0.2.2 192.0.2.3
 [ "$(daemon)" = "$d2" ] && ok "renew with the same list: no restart" || bad "same renew: $(daemon) (was $d2)"
 # 6. renew without option 42: restarted on ntp.conf
@@ -120,13 +117,16 @@ t0=$(date +%s%N); ntpsrv="192.0.2.5" interface=wlan0 "$T/hook" renew; t1=$(date 
 [ $(( (t1 - t0) / 1000000 )) -lt 1000 ] && ok "hook returns at once" || bad "hook took $(( (t1 - t0) / 1000000 )) ms"
 sleep 2; [ -n "$(daemon)" ] && ok "and a daemon runs after the restart" || bad "no daemon after restart"
 # 12. dual mode: wlan0 loses its lease while eth0's servers are in use:
-#     eth0's list stays; the daemon is restarted on eth0's servers only
+#     eth0's list stays, wlan0's goes; the daemon drops wlan0's servers at
+#     eth0's next lease event
 sleep 1; IFACE=eth0 event bound 192.0.2.7; sleep 1
 d4=$(daemon)
 IFACE=wlan0 event leasefail; sleep 1
-[ -n "$(daemon)" ] && [ "$(daemon)" != "$d4" ] && [ -e "$T/run/ntp.dhcp.d/eth0" ] &&
-	[ "$(peers_of)" = "-p 192.0.2.7 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
-	ok "dual: a leasefail on wlan0 keeps eth0's servers, drops wlan0's at once" || bad "dual: $(daemon) '$(peers_of)'"
+[ "$(daemon)" = "$d4" ] && [ -e "$T/run/ntp.dhcp.d/eth0" ] && [ ! -e "$NTP_DHCP" ] &&
+	ok "dual: a leasefail on wlan0 keeps eth0's list, removes wlan0's, no restart" || bad "dual: $(daemon) (was $d4)"
+IFACE=eth0 event renew 192.0.2.7
+[ -n "$(daemon)" ] && [ "$(daemon)" != "$d4" ] && [ "$(peers_of)" = "-p 192.0.2.7 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "dual: eth0's renew restarts the daemon without wlan0's servers" || bad "dual renew: $(daemon) '$(peers_of)'"
 # 13. both interfaces renew at the same moment with new lists: the two
 #     background restarts end with exactly one daemon on the merged peers
 IFACE=eth0 ntpsrv="192.0.2.21" interface=eth0 "$T/hook" renew &
@@ -135,15 +135,57 @@ wait; sleep 3
 n=0; for p in $(daemon); do n=$((n + 1)); done
 [ "$n" = 1 ] && [ "$(peers_of)" = "-p 192.0.2.21 -p 192.0.2.22 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
 	ok "simultaneous renews: one daemon, eth0 then wlan0 servers" || bad "simultaneous: $n daemons '$(peers_of)'"
-# 14. wlan0 loses its lease while eth0 keeps its own: the daemon stops
-#     using wlan0's servers at once, not at the next lease event
+# 14. wlan0 loses its lease while eth0 keeps its own: no restart then;
+#     eth0's next renew drops wlan0's servers; the one after changes nothing
 d5=$(daemon)
 IFACE=wlan0 event leasefail; sleep 1
-[ -n "$(daemon)" ] && [ "$(daemon)" != "$d5" ] && [ "$(peers_of)" = "-p 192.0.2.21 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
-	ok "leasefail on wlan0: restarted at once without wlan0's servers" || bad "after leasefail: '$(peers_of)'"
-d6=$(daemon)
+[ "$(daemon)" = "$d5" ] && ok "leasefail on wlan0: no restart" || bad "after leasefail: $(daemon) (was $d5)"
 IFACE=eth0 event renew 192.0.2.21
-[ "$(daemon)" = "$d6" ] && ok "then eth0 renews with the same list: no restart" || bad "eth0 renew: $(daemon) (was $d6)"
+d6=$(daemon)
+[ -n "$d6" ] && [ "$d6" != "$d5" ] && [ "$(peers_of)" = "-p 192.0.2.21 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "then eth0 renews: restarted without wlan0's servers" || bad "eth0 renew: '$(peers_of)'"
+IFACE=eth0 event renew 192.0.2.21
+[ "$(daemon)" = "$d6" ] && ok "and renews again with the same list: no restart" || bad "eth0 renew 2: $(daemon) (was $d6)"
+# 15. timing as on the camera (CP3, 2026-12-13): udhcpc sends deconfig and
+#     less than a second later the new lease, whose one-shot ntpd -q (10 s
+#     there, unreachable pool; 2 s here) has the daemon's name. A restart
+#     started on deconfig met it: S49ntpd's start took the one-shot for the
+#     daemon ("already running"), and once it exited no ntpd was left.
+stopall() { for p in $(pidof ntpd); do kill "$p"; done; sleep 0.5; }
+cycle() { ntpsrv= interface=wlan0 "$T/hook" deconfig; sleep 0.3; ONESHOT=2 event bound "$@"; sleep 2; }
+count() { n=0; for p in $(daemon); do n=$((n + 1)); done; echo $n; }
+stopall; rm -f "$T"/run/ntp.dhcp.d/* "$NTP_ACTIVE"
+# boot without option 42: no list, the hook starts nothing, ntpd on ntp.conf
+event deconfig; event bound
+[ ! -e "$NTP_DHCP" ] && [ -z "$(daemon)" ] && ok "boot without option 42: no list, no daemon from the hook" || bad "boot no 42: $(daemon)"
+sh "$T/S49ntpd" start >/dev/null 2>&1; sleep 0.5
+[ -n "$(daemon)" ] && [ -z "$(peers_of)" ] && ok "boot without option 42: S49ntpd starts ntpd on ntp.conf" || bad "boot no 42 start: '$(peers_of)'"
+# the first lease only after S49ntpd (the CP3 cold boot): restarted with it
+ONESHOT=2 event bound 192.0.2.161; sleep 2
+[ "$(count)" = 1 ] && [ "$(peers_of)" = "-p 192.0.2.161 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "lease after S49ntpd: one daemon with its server" || bad "late lease: $(count) '$(peers_of)'"
+d7=$(daemon)
+cycle 192.0.2.161
+[ "$(count)" = 1 ] && [ "$(daemon)" = "$d7" ] &&
+	ok "deconfig and the same lease at once: the daemon survives" || bad "same-lease cycle: $(count) daemons, active '$(cat "$NTP_ACTIVE")'"
+cycle 192.0.2.162
+[ "$(count)" = 1 ] && [ "$(peers_of)" = "-p 192.0.2.162 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "deconfig and a changed lease at once: one daemon with the new server" || bad "changed cycle: $(count) '$(peers_of)'"
+cycle
+[ "$(count)" = 1 ] && [ -z "$(peers_of)" ] &&
+	ok "deconfig and a lease without option 42 at once: one daemon on ntp.conf" || bad "no-42 cycle: $(count) '$(peers_of)'"
+# 16. the daemon gone for another reason: lease events start none (an
+#     owner's S49ntpd stop stays); S49ntpd start brings it back with the
+#     current servers, and the next same-list renew leaves it alone
+stopall
+ONESHOT=0.2 event renew 192.0.2.163
+[ -z "$(daemon)" ] && ok "daemon gone: a changed lease starts none" || bad "gone: $(daemon)"
+sh "$T/S49ntpd" start >/dev/null 2>&1; sleep 0.5
+d8=$(daemon)
+[ -n "$d8" ] && [ "$(peers_of)" = "-p 192.0.2.163 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "S49ntpd start after that: the current servers" || bad "recovered: '$(peers_of)'"
+ONESHOT=0.2 event renew 192.0.2.163
+[ "$(daemon)" = "$d8" ] && ok "then a renew with the same list: no restart" || bad "after recovery: $(daemon) (was $d8)"
 # 11. without the package: S49ntpd starts ntpd on ntp.conf as before
 for p in $(pidof ntpd); do kill "$p"; done; sleep 0.5
 sed "s#$T/bin/ntp-peers#/nonexistent/ntp-peers#g" "$T/S49ntpd" > "$T/S49ntpd.nopkg"

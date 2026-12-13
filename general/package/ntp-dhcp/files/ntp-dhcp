@@ -1,20 +1,22 @@
 #!/bin/sh
 # udhcpc lease events to ntp-peers (ntp-dhcp package): the NTP servers of
 # DHCP option 42. default.script runs its drop-ins after its own case, so
-# after its one-shot ntpd -q has exited: a restart started here cannot meet
-# the one-shot (which S49ntpd would otherwise take for its daemon). At boot
-# no daemon runs yet; S49ntpd starts it with the stored servers.
+# after its one-shot ntpd -q has exited. S49ntpd finds its daemon by the
+# name ntpd, which the one-shot has too: a restart must not overlap one.
+# At boot no daemon runs yet; S49ntpd starts it with the stored servers.
 case "$1" in
 bound | renew) ntp-peers dhcp ;;
-# this interface's servers only; a daemon still using them is restarted
-# below without them, other interfaces' servers stay
-deconfig | leasefail | nak) ntp-peers clear ;;
+# Only this interface's servers are removed; a running daemon keeps them
+# until the next lease. No restart here: udhcpc sends deconfig right before
+# a new lease, whose one-shot would meet a restart started now.
+deconfig | leasefail | nak) ntp-peers clear; exit 0 ;;
 *) exit 0 ;;
 esac
 # A running daemon took its peers when it started. Checked and restarted
 # in the background under one lock: two interfaces renewing at the same
 # moment would otherwise restart it twice at once and leave two daemons;
-# the second one in finds the peers unchanged.
+# the second one in finds the peers unchanged. The comparison is with what
+# the daemon was started with, so servers of a lost lease go here too.
 (
 	flock 9
 	if pidof ntpd >/dev/null && ntp-peers changed; then
