@@ -63,8 +63,8 @@
 #define REG_FLIP	0x3007
 #define REG_FLIP_VSTART	0x3111	/* vertical window start, +1 on vflip */
 #define REG_FLIP_VEND	0x3113	/* vertical window end, +1 on vflip */
-#define REG_FLIP_HSTART	0x3115	/* horizontal window start, -1 on mirror */
-#define REG_FLIP_HEND	0x3117	/* horizontal window end, -1 on mirror */
+#define REG_FLIP_HSTART	0x3115	/* horizontal window start, +1 on mirror */
+#define REG_FLIP_HEND	0x3117	/* horizontal window end, +1 on mirror */
 #define REG_EXP_H	0x3100
 #define REG_EXP_L	0x3101
 #define REG_AGAIN	0x3102	/* (stage << 5) | fine, 1x = 0x00 */
@@ -147,6 +147,10 @@ struct mis4001_priv {
 	u32 vts;
 	u32 hts;
 	int flip_state;		/* ABI-encoded: bit0 FLIP (vert), bit1 MIRROR */
+	u8 flip_vstart;		/* post-init 0x3111, vendor set_flip base */
+	u8 flip_vend;		/* post-init 0x3113 */
+	u8 flip_hstart;		/* post-init 0x3115 */
+	u8 flip_hend;		/* post-init 0x3117 */
 	bool running;		/* the init sequence is written, hw is up */
 	/*
 	 * init_para is replaced by the AK_SENSOR_SET_INIT ioctl, consumed
@@ -253,32 +257,35 @@ static int mis4001_stream(struct mis4001_priv *priv, int on)
  * controls is in the ak_sensor_abi.h encoding: bit0 FLIP = vertical,
  * bit1 MIRROR = horizontal (sc5336.c reads it the same way).  The sensor's
  * REG_FLIP 0x3007 is the other way round - bit0 mirror, bit1 vflip - per
- * the public ingenic mis4001 driver (sensor_set_vflip, "2'b01:mirror,
- * 2'b10:filp"), whose state table this one follows byte for byte: its
- * bit0 shifts the horizontal window pair 0x3115/0x3117 (16, 2575 - 2560
- * pixels apart), bit1 the vertical pair 0x3111/0x3113 (252, 1693 - 1441
- * lines apart).  So the ABI bits are swapped below, just before they
- * reach the register and the tables; a 0 or a 3 (both directions or
- * neither) passes through unchanged.
+ * the public ingenic mis4001 driver; the ABI bits are swapped below, just
+ * before they reach the register.
+ *
+ * The window registers follow the vendor sensor_mis4001.ko (core_s_ctrl,
+ * the 0x3004 path): it starts from the values the applied init sequence
+ * left in the sensor and adds +1 to the pair of the flipped axis - bit0
+ * to the vertical pair 0x3111/0x3113, bit1 to the horizontal pair
+ * 0x3115/0x3117 - and writes 0x3007 = (flip<<1)|mirror last.  The base
+ * is cached at init; until then the power-on values stand in.
  */
 static int mis4001_set_flip(struct mis4001_priv *priv, int state)
 {
-	static const u8 vstart[4] = { 0xfc, 0xfc, 0xfd, 0xfd };	/* 0x3111 */
-	static const u8 vend[4]   = { 0x9d, 0x9d, 0x9e, 0x9e };	/* 0x3113 */
-	static const u8 hstart[4] = { 0x10, 0x0f, 0x10, 0x0f };	/* 0x3115 */
-	static const u8 hend[4]   = { 0x0f, 0x0e, 0x0f, 0x0e };	/* 0x3117 */
-	int reg, ret;
+	int flip, mirror, reg, ret;
 
 	if (state < 0 || state > 3)
 		state = 0;
 	priv->flip_state = state;
-	/* ABI bit0 (FLIP, vertical) = sensor bit1, ABI bit1 (MIRROR) = sensor bit0 */
-	reg = ((state & 1) << 1) | ((state >> 1) & 1);
-	ret  = mis4001_write(priv->client, REG_FLIP, reg);
-	ret += mis4001_write(priv->client, REG_FLIP_VSTART, vstart[reg]);
-	ret += mis4001_write(priv->client, REG_FLIP_VEND, vend[reg]);
-	ret += mis4001_write(priv->client, REG_FLIP_HSTART, hstart[reg]);
-	ret += mis4001_write(priv->client, REG_FLIP_HEND, hend[reg]);
+	flip = state & 1;		/* ABI bit0 (FLIP, vertical) = sensor bit1 */
+	mirror = (state >> 1) & 1;	/* ABI bit1 (MIRROR) = sensor bit0 */
+	reg = (flip << 1) | mirror;
+	ret  = mis4001_write(priv->client, REG_FLIP_VSTART,
+			     priv->flip_vstart + flip);
+	ret += mis4001_write(priv->client, REG_FLIP_VEND,
+			     priv->flip_vend + flip);
+	ret += mis4001_write(priv->client, REG_FLIP_HSTART,
+			     priv->flip_hstart + mirror);
+	ret += mis4001_write(priv->client, REG_FLIP_HEND,
+			     priv->flip_hend + mirror);
+	ret += mis4001_write(priv->client, REG_FLIP, reg);
 	return ret;
 }
 
@@ -383,6 +390,20 @@ static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 		return -EINVAL;
 	}
 	mutex_unlock(&priv->init_lock);
+
+	/* the vendor flip starts from the window values the applied
+	 * sequence left in the sensor (sensor_mis4001.ko caches them to
+	 * priv+0x154..0x157 right after init); read them back now, the
+	 * probe-time defaults below only stand in for a flip that arrives
+	 * before the first init */
+	if (!mis4001_read(priv->client, REG_FLIP_VSTART, &tmp))
+		priv->flip_vstart = tmp;
+	if (!mis4001_read(priv->client, REG_FLIP_VEND, &tmp))
+		priv->flip_vend = tmp;
+	if (!mis4001_read(priv->client, REG_FLIP_HSTART, &tmp))
+		priv->flip_hstart = tmp;
+	if (!mis4001_read(priv->client, REG_FLIP_HEND, &tmp))
+		priv->flip_hend = tmp;
 
 	/* latch the frame timing the sequence left in the sensor.  VTS is
 	 * published only when both bytes read: a half-read value would
@@ -1079,6 +1100,13 @@ static int mis4001_probe(struct i2c_client *client,
 	if (!priv)
 		return -ENOMEM;
 	mutex_init(&priv->init_lock);
+	/* the flip window base, the values the sensor comes up with
+	 * (power-on state: 0x3007=03, windows one above the mode-1 table
+	 * base) until the post-init read in sen_init refreshes them */
+	priv->flip_vstart = 0xfd;
+	priv->flip_vend   = 0x9e;
+	priv->flip_hstart = 0x11;
+	priv->flip_hend   = 0x10;
 
 	/* "reset-gpio" / "pwdn-gpio", the properties the vendor DTs carry.
 	 * Both configured as outputs right away - reset deasserted, pwdn
