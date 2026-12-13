@@ -11,7 +11,8 @@
 # line, bootcount=0x<addr>, where it keeps the word outside the kernel's memory
 # or has the kernel reserve it by an argument -- the only way on a kernel with
 # no device tree, and on one whose counter moves with the DRAM size (SigmaStar).
-# Else it is the reserved-memory region the board DTS names bootcount@<addr>,
+# Else it is the reserved-memory region the device tree names bootcount@<addr>
+# (the board DTS's, or one U-Boot moved to the end of the DRAM: Novatek),
 # or, on a kernel with no device tree that keeps the word itself, the page it
 # names "bootcount" in /proc/iomem. A board with none of them is a safe no-op: nothing is written into another
 # platform's physical memory -- the reason this ships as its own package keyed
@@ -22,6 +23,20 @@
 # so a caller that must know the counter was actually reset -- S99bootok on a
 # healthy boot -- can report it instead of silently drifting toward failsafe.
 command -v devmem >/dev/null 2>&1 || exit 0
+
+# Only a word that holds U-Boot's counter is cleared: its upper half is the
+# magic 0xb001, the lower the count. A word already cleared, or one that is
+# something else -- an address from a bootloader that means another thing by
+# it -- is left alone.
+clear_at() {
+	word=$(devmem "0x$1" 32 2>/dev/null) || return 1
+	case "$word" in
+		0x[bB]001????) ;;
+		*) return 0 ;;
+	esac
+	devmem "0x$1" 32 0 2>/dev/null
+}
+
 for arg in $(cat /proc/cmdline 2>/dev/null); do
 	case "$arg" in
 		bootcount=0x*)
@@ -32,23 +47,21 @@ for arg in $(cat /proc/cmdline 2>/dev/null); do
 				*[048cC]) ;;
 				*) continue ;;
 			esac
-			# Only a word that holds U-Boot's counter is cleared: its upper
-			# half is the magic 0xb001, the lower the count. A word already
-			# cleared, or one that is something else -- an address from a
-			# bootloader that means another thing by it -- is left alone.
-			word=$(devmem "0x$addr" 32 2>/dev/null) || exit 1
-			case "$word" in
-				0x[bB]001????) ;;
-				*) exit 0 ;;
-			esac
-			devmem "0x$addr" 32 0 2>/dev/null
+			clear_at "$addr"
 			exit $?
 			;;
 	esac
 done
+# The node's unit address is the word's: a bootloader that moves the counter
+# with the DRAM size (Novatek: to the end of the DRAM it finds) renames the
+# node with its reg.
 for node in /sys/firmware/devicetree/base/reserved-memory/bootcount@*; do
 	[ -e "$node" ] || continue
-	devmem "0x${node##*bootcount@}" 32 0 2>/dev/null
+	addr=${node##*bootcount@}
+	case "$addr" in
+		"" | *[!0-9a-fA-F]*) continue ;;
+	esac
+	clear_at "$addr"
 	exit $?
 done
 # A kernel with no device tree that keeps U-Boot's word itself (the HiSilicon
@@ -60,12 +73,7 @@ while read -r range sep name; do
 	case "$addr" in
 		"" | *[!0-9a-fA-F]*) continue ;;
 	esac
-	word=$(devmem "0x$addr" 32 2>/dev/null) || exit 1
-	case "$word" in
-		0x[bB]001????) ;;
-		*) exit 0 ;;
-	esac
-	devmem "0x$addr" 32 0 2>/dev/null
+	clear_at "$addr"
 	exit $?
 done </proc/iomem 2>/dev/null
 exit 0
