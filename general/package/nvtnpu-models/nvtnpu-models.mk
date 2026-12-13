@@ -30,9 +30,11 @@ NVTNPU_MODELS_SOURCE = yolov8n.nvtm
 # What each class channel is to majestic, and the model's labels and input;
 # majestic reads it beside the model.
 # majestic's (the NT9856x cameras) also: the manifest and the plates'; a
-# recorder takes the object detector alone
+# recorder the object detector alone, and the plates' where VIGIL_PLATES asks
 ifeq ($(BR2_PACKAGE_NOVATEK_OSDRV_NT9856X),y)
 NVTNPU_MODELS_EXTRA_DOWNLOADS = yolov8n.json $(NVTNPU_MODELS_LPR)
+else ifeq ($(BR2_PACKAGE_NVTNPU_MODELS_VIGIL_PLATES),y)
+NVTNPU_MODELS_EXTRA_DOWNLOADS = $(NVTNPU_MODELS_LPR)
 endif
 NVTNPU_MODELS_LICENSE = AGPL-3.0
 
@@ -51,10 +53,24 @@ define NVTNPU_MODELS_INSTALL_MAJESTIC
 endef
 endif
 
-# vigil's (NA51103 NVRs, Alarm > Recorder events): the object detector only
+# vigil's (NA51103 NVRs, Alarm > Recorder events): the object detector, and
+# with VIGIL_PLATES the plate model; vigil reads the latest whole set there.
+# Every plate file this package can install is removed first, either way, so
+# an image built again with the option off carries none from before.
+NVTNPU_MODELS_LPR_ALL = lpr_spotter.nvtm lpr_stn.nvtm lpr_stn_head.bin lpr_rec.nvtm lpr_dec.bin \
+	lpr_spotter.json lpr_recognizer.json \
+	lpr-spotter-v13b.nvtm lpr-spotter-v13b.json lpr-world-v2.json lpr-world-v2-stn.nvtm \
+	lpr-world-v2-stn_head.bin lpr-world-v2-rec.nvtm lpr-world-v2-dec.bin lpr-world-v2-region.bin
 ifeq ($(BR2_PACKAGE_VIGIL),y)
+ifeq ($(BR2_PACKAGE_NVTNPU_MODELS_VIGIL_PLATES),y)
+define NVTNPU_MODELS_INSTALL_VIGIL_PLATES
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/share/vigil/models $(addprefix $(@D)/,$(NVTNPU_MODELS_LPR))
+endef
+endif
 define NVTNPU_MODELS_INSTALL_VIGIL
 	$(INSTALL) -m 644 -D $(@D)/yolov8n.nvtm $(TARGET_DIR)/usr/share/vigil/models/yolov8n.nvtm
+	rm -f $(addprefix $(TARGET_DIR)/usr/share/vigil/models/,$(NVTNPU_MODELS_LPR_ALL))
+	$(NVTNPU_MODELS_INSTALL_VIGIL_PLATES)
 endef
 endif
 

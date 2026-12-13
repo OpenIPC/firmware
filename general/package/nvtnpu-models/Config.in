@@ -9,8 +9,9 @@ config BR2_PACKAGE_NVTNPU_MODELS
 	  YOLOv8n object detector compiled for the CNN engine of the
 	  NT9856x (NT98562, NT98566), for majestic's object detection,
 	  and of NA51103 (NT98331, NT98332), for vigil's own detection
-	  of the cameras (Alarm > Recorder events): with vigil only the
-	  object detector is installed, in /usr/share/vigil/models.
+	  of the cameras (Alarm > Recorder events): with vigil the
+	  object detector is installed in /usr/share/vigil/models, and the
+	  plate model too where VIGIL_PLATES asks for it.
 	  Eight classes: person, bicycle, car, motorcycle, bus, truck, cat
 	  and dog (majestic reports them as human, vehicle and animal), and
 	  the licence-plate models majestic reads plates with (lpr.enabled):
@@ -23,12 +24,27 @@ config BR2_PACKAGE_NVTNPU_MODELS
 
 if BR2_PACKAGE_NVTNPU_MODELS
 
+config BR2_PACKAGE_NVTNPU_MODELS_VIGIL_PLATES
+	bool "vigil: the licence-plate model in the image"
+	# NA51103 only: the NA51068 recorders (NT98321, NT98323) load no AI
+	# engine for these networks
+	depends on BR2_PACKAGE_VIGIL && BR2_PACKAGE_OPENNOVATEK
+	depends on BR2_OPENIPC_SOC_FAMILY = "na51103"
+	help
+	  Also installs the licence-plate model chosen below in
+	  /usr/share/vigil/models, for vigil reading the plates of the
+	  vehicles its own detection finds (cameras[].rec_plates). Only
+	  for an image with room: lpr-world-v2 is 6.9 MB compressed, the
+	  first models 3.9 MB, and neither fits beside the detector on a
+	  16 MB NOR (nt98332_lite). Without it vigil also finds the model
+	  in vigil-models beside its recording directory, on the disk.
+
 choice
 	prompt "Licence-plate model"
 	default BR2_PACKAGE_NVTNPU_MODELS_LPR_RU
 	help
 	  Which licence-plate model majestic reads plates with
-	  (lpr.enabled).
+	  (lpr.enabled), and vigil with VIGIL_PLATES.
 
 config BR2_PACKAGE_NVTNPU_MODELS_LPR_RU
 	bool "Russian and Soviet-era plates (the first models)"
@@ -43,7 +59,7 @@ config BR2_PACKAGE_NVTNPU_MODELS_LPR_WORLD
 	  French, Polish, Spanish, Italian and Chinese plates, and each
 	  one's country. 6.6 MB compressed: the NAND images take it,
 	  a NOR image has no room for it. Needs majestic that reads
-	  named model sets (lpr.model).
+	  named model sets (lpr.model); vigil reads either.
 
 endchoice
 
