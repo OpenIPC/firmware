@@ -54,16 +54,22 @@ endef
 endif
 
 # vigil's (NA51103 NVRs, Alarm > Recorder events): the object detector, and
-# with VIGIL_PLATES the plate model; vigil reads the latest whole set there
+# with VIGIL_PLATES the plate model; vigil reads the latest whole set there.
+# Every plate file this package can install is removed first, either way, so
+# an image built again with the option off carries none from before.
+NVTNPU_MODELS_LPR_ALL = lpr_spotter.nvtm lpr_stn.nvtm lpr_stn_head.bin lpr_rec.nvtm lpr_dec.bin \
+	lpr_spotter.json lpr_recognizer.json \
+	lpr-spotter-v13b.nvtm lpr-spotter-v13b.json lpr-world-v2.json lpr-world-v2-stn.nvtm \
+	lpr-world-v2-stn_head.bin lpr-world-v2-rec.nvtm lpr-world-v2-dec.bin lpr-world-v2-region.bin
 ifeq ($(BR2_PACKAGE_VIGIL),y)
 ifeq ($(BR2_PACKAGE_NVTNPU_MODELS_VIGIL_PLATES),y)
 define NVTNPU_MODELS_INSTALL_VIGIL_PLATES
-	rm -f $(TARGET_DIR)/usr/share/vigil/models/lpr_* $(TARGET_DIR)/usr/share/vigil/models/lpr-*
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/share/vigil/models $(addprefix $(@D)/,$(NVTNPU_MODELS_LPR))
 endef
 endif
 define NVTNPU_MODELS_INSTALL_VIGIL
 	$(INSTALL) -m 644 -D $(@D)/yolov8n.nvtm $(TARGET_DIR)/usr/share/vigil/models/yolov8n.nvtm
+	rm -f $(addprefix $(TARGET_DIR)/usr/share/vigil/models/,$(NVTNPU_MODELS_LPR_ALL))
 	$(NVTNPU_MODELS_INSTALL_VIGIL_PLATES)
 endef
 endif

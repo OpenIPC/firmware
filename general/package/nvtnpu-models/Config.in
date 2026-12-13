@@ -26,7 +26,10 @@ if BR2_PACKAGE_NVTNPU_MODELS
 
 config BR2_PACKAGE_NVTNPU_MODELS_VIGIL_PLATES
 	bool "vigil: the licence-plate model in the image"
-	depends on BR2_PACKAGE_VIGIL
+	# NA51103 only: the NA51068 recorders (NT98321, NT98323) load no AI
+	# engine for these networks
+	depends on BR2_PACKAGE_VIGIL && BR2_PACKAGE_OPENNOVATEK
+	depends on BR2_OPENIPC_SOC_FAMILY = "na51103"
 	help
 	  Also installs the licence-plate model chosen below in
 	  /usr/share/vigil/models, for vigil reading the plates of the
