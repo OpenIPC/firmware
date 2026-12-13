@@ -48,6 +48,9 @@ BR2_TARGET_ROOTFS_SQUASHFS=y
 BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
 
 # Packages
+# Install only this board's sensor from axera-osdrv-ax620e (the package
+# otherwise installs every sensor it carries).
+BR2_OPENIPC_SNS_MODEL="sc450ai"
 BR2_PACKAGE_AXERA_OSDRV_AX620E=y
 BR2_PACKAGE_DROPBEAR_OPENIPC=y
 BR2_PACKAGE_IPCTOOL=y

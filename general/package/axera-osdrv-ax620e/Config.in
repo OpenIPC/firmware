@@ -6,8 +6,14 @@ config BR2_PACKAGE_AXERA_OSDRV_AX620E
 	  crypto build from source as part of the axera-ax620e kernel
 	  branch; the ISP 3A (ax_proton.ko), NPU (ax_npu.ko) and the rest of
 	  the vendor codec stack are closed binaries shipped in this
-	  package at kernel 5.15.73's vermagic. See this package's README
-	  for provenance.
+	  package at kernel 5.15.73's vermagic, from the stock Xiongmai
+	  IVG-A6 firmware.
+
+	  Sensor libraries and ISP tuning in files/sensor are installed for
+	  the board's BR2_OPENIPC_SNS_MODEL: SC450AI (ax620e_lite) from the
+	  same stock firmware, and SC850SL (ax630c_lite, the Sipeed MaixCAM2)
+	  from the public Axera AX620E BSP SDK (libsns_sc850sl.so) with its
+	  SDR tuning from the MaixCAM2 SDK (sc850sl_sdr.bin).
 
 config BR2_PACKAGE_AXERA_OSDRV_AX620E_AI_ISP
 	bool "AI-ISP model"
