@@ -51,7 +51,8 @@ define NVTNPU_MODELS_INSTALL_MAJESTIC
 endef
 endif
 
-# vigil's (NA51103 NVRs, Alarm > Recorder events): the object detector only
+# vigil's (NA51103 NVRs, NA51068 DVRs, Alarm > Recorder events): the object
+# detector only
 ifeq ($(BR2_PACKAGE_VIGIL),y)
 define NVTNPU_MODELS_INSTALL_VIGIL
 	$(INSTALL) -m 644 -D $(@D)/yolov8n.nvtm $(TARGET_DIR)/usr/share/vigil/models/yolov8n.nvtm

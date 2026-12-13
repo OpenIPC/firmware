@@ -5,7 +5,8 @@
 # as the vendor modules were loaded here before: the display (LCD310 on
 # HDMI and VGA, LCD210 on CVBS), video processing, JPEG and H.264/H.265
 # encode and decode, OSD, 2D and audio, with the open audio codecs (AAC,
-# G.711) and the IR receiver. The capture (vcap316, fvideo) and the
+# G.711), the IR receiver and the AI engines (CNN, NUE2: vigil's recorder
+# detection). The capture (vcap316, fvideo) and the
 # deinterlacer (dei321_drv, kflow_di) of a DVR are on the image but not
 # loaded: they need the board's analog decoders.
 #
@@ -50,6 +51,7 @@ usr_proc
 vpd quiet=0 max_channels=8
 ddr_arb
 kdrv_irdet
+kdrv_ai
 "
 
 # The modules' names in /proc/modules: kbuild turns - into _.
