@@ -97,7 +97,7 @@ index 2a61a5d6f0..2edb872cc6 100644
 +			name[0] = 0;
 +			if (sscanf(dev, "mtd%d: %x %x \"%64[^\"]\"", &i, &es, &ee, name)) {
 +				snprintf(dev, sizeof dev, "/dev/mtd%d", i);
-+				int devfd = open(dev, O_RDWR);
++				int devfd = open(dev, O_RDONLY);
 +				if (devfd < 0)
 +					continue;
 +
