@@ -27,4 +27,18 @@ define GRAINMEDIA_OSDRV_GM8136_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(GRAINMEDIA_OSDRV_GM8136_PKGDIR)/files/lib/*.so
 endef
 
+# Kept in the tree, left out of the image: load_grainmedia never inserts the
+# LCD controller (flcd200-*), PWM timer or power monitor drivers, and nothing
+# runs the SDK's sample encoders; majestic encodes. About 320 KB of squashfs on
+# gm8135_lite, which sat at its 5120 KB cap. A target-finalize hook on the
+# merged $(TARGET_DIR), as hisilicon-opensdk prunes cv6xx lite, so an output
+# directory built before this still loses them; depmod runs again after.
+define GRAINMEDIA_OSDRV_GM8136_PRUNE
+	rm -f $(addprefix $(TARGET_DIR)/lib/modules/3.3.0/grainmedia/, \
+		flcd200-common.ko flcd200-pip.ko ftpwmtmr010.ko pmonitor.ko)
+	rm -f $(TARGET_DIR)/usr/bin/encode_with_osd_v1 $(TARGET_DIR)/usr/bin/encode_with_snapshot
+	$(LINUX_RUN_DEPMOD)
+endef
+GRAINMEDIA_OSDRV_GM8136_TARGET_FINALIZE_HOOKS += GRAINMEDIA_OSDRV_GM8136_PRUNE
+
 $(eval $(generic-package))
