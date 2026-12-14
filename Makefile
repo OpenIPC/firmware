@@ -242,44 +242,44 @@ ifneq ($(filter "sigmastar",$(BR2_OPENIPC_SOC_VENDOR)),)
 	@$(call PREPARE_REPACK,,,rootfs.ubi,24576,nand)
 else ifneq ($(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/board/$(subst ",,$(BR2_OPENIPC_SOC_FAMILY))/nand-fit.its),)
 # FIT NAND (board/<family>/nand-fit.its): the kernel lives inside the UBIFS
-# rootfs (/boot, see external.mk), so the package carries what sysupgrade
-# writes -- rootfs.ubifs -- plus rootfs.ubi for a fresh install, and fitImage
-# as the SoC witness sysupgrade reads beside a UBIFS rootfs. No volume bounds
-# either image: sysupgrade sizes the volumes to them. rootfs.ubi is the whole
-# UBI image a fresh install loads into RAM at 0x42000000 and writes from there,
-# so it is held to the 24M the installer stages (openipc.org's 0x1800000),
-# which still clears the relocated U-Boot at the top of a 64M part
-# (hi3516ev200).
+# rootfs (/boot, see external.mk), so the package carries rootfs.ubifs -- what
+# sysupgrade writes, and what OpenIPC U-Boot's fwupd (`run ur`) writes into
+# the rootfs volume, creating the volumes on an empty flash -- and fitImage as
+# the SoC witness sysupgrade reads beside a UBIFS rootfs. The whole UBI image
+# (rootfs.ubi) is not shipped: openipc.org builds one from rootfs.ubifs for a
+# programmer. No volume bounds the image: sysupgrade and U-Boot size the
+# volumes to it. U-Boot loads it into RAM at its baseaddr (0x42000000 on the
+# HiSilicon/Goke parts) and writes it from there, so it is held to the 24M that
+# clears the relocated U-Boot at the top of a 64M part (hi3516ev200).
 #
 # gk7205v500 is held to 32M instead: its ultimate build carries the NPU's
-# object detectors (xmnpu-models, 22 MB, NAND only), which take rootfs.ubi to
-# about 29.5M. Its parts have 128M of DDR, so the image still clears U-Boot,
-# but a fresh install has to stage at least 0x1E00000 for it -- the 0x1800000
-# above would truncate it. sysupgrade writes rootfs.ubifs and is unaffected.
+# object detectors (xmnpu-models, 22 MB, NAND only). Its parts have 128M of
+# DDR, so the image still clears U-Boot.
 #
 # rv1126 (RV1126, RV1109) is held to 40M: rockchip-rknpu's NPU runtime and
 # driver (6 MB), rknpu-models' detector (2.7 MB) and its plate model of nine
-# countries (lpr-world-v2) take rootfs.ubi past 32M. Its U-Boot stages a fresh
-# install at 0x01000000 of at least 256M of DDR (512M on the boards OpenIPC
-# builds for), so 40M there ends at 56M, far below U-Boot at the top.
+# countries (lpr-world-v2). Its U-Boot loads at 0x01000000 of at least 256M of
+# DDR (512M on the boards OpenIPC builds for), so 40M there ends at 56M, far
+# below U-Boot at the top.
 ifneq ($(filter "rv1126",$(BR2_OPENIPC_SOC_FAMILY)),)
-	@$(call CHECK_SIZE,rootfs.ubi,40960)
+	@$(call CHECK_SIZE,rootfs.ubifs,40960)
 else ifneq ($(filter "gk7205v500",$(BR2_OPENIPC_SOC_FAMILY)),)
-	@$(call CHECK_SIZE,rootfs.ubi,32768)
+	@$(call CHECK_SIZE,rootfs.ubifs,32768)
 else
-	@$(call CHECK_SIZE,rootfs.ubi,24576)
+	@$(call CHECK_SIZE,rootfs.ubifs,24576)
 endif
 	@$(call REPACK_NAND_FIT)
 else ifneq ($(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/board/$(subst ",,$(BR2_OPENIPC_SOC_FAMILY))/ubinize-nand.cfg),)
-# nt9856x is held to 32M: the NT98566 ultimate image's NPU models, its plate
-# model of nine countries (lpr-world-v2) among them, take rootfs.ubi to about
-# 27M. Its U-Boot stages an image at 0x01000000 and loads the kernel at
+# UBIFS NAND without FIT (board/<family>/ubinize-nand.cfg): the same, the
+# kernel inside the rootfs as /boot/uImage. nt9856x is held to 32M: the
+# NT98566 ultimate image's NPU models, its plate model of nine countries
+# (lpr-world-v2) among them, take rootfs.ubifs past 24M. Its U-Boot stages an image at 0x01000000 and loads the kernel at
 # 0x03100000, so 32M there ends at 0x03000000, below the kernel. Every other
 # family stays at the 24M the installer stages.
 ifneq ($(filter "nt9856x",$(BR2_OPENIPC_SOC_FAMILY)),)
-	@$(call CHECK_SIZE,rootfs.ubi,32768)
+	@$(call CHECK_SIZE,rootfs.ubifs,32768)
 else
-	@$(call CHECK_SIZE,rootfs.ubi,24576)
+	@$(call CHECK_SIZE,rootfs.ubifs,24576)
 endif
 	@$(call REPACK_NAND_UBIFS)
 else
@@ -545,10 +545,10 @@ define REPACK_EMMC
 	rm -f $(TARGET)/images/*.md5sum
 endef
 
-# The FIT NAND package: three images, so not REPACK_FIRMWARE's two. Copies
+# The FIT NAND package: fitImage and rootfs.ubifs. Copies
 # rather than renames -- rootfs.ubifs stays where buildroot left it, and the
 # NOR package built from the same tree does not share any of these names.
-NAND_FIT_IMAGES = fitImage rootfs.ubifs rootfs.ubi
+NAND_FIT_IMAGES = fitImage rootfs.ubifs
 define REPACK_NAND_FIT
 	cd $(TARGET)/images && for f in $(NAND_FIT_IMAGES); do \
 		cp -f $$f $$f.$(BR2_OPENIPC_SOC_MODEL) && \
@@ -564,7 +564,7 @@ endef
 # e.g. Novatek openipc-novatek U-Boot whose fwupd writes rootfs.ubifs.<soc>).
 # When a NOR+NAND ultimate build also ran REPACK_FIRMWARE, uImage has already
 # been renamed to uImage.<soc>, so copy only when the unsuffixed file exists.
-NAND_UBIFS_IMAGES = uImage rootfs.ubifs rootfs.ubi
+NAND_UBIFS_IMAGES = uImage rootfs.ubifs
 define REPACK_NAND_UBIFS
 	cd $(TARGET)/images && for f in $(NAND_UBIFS_IMAGES); do \
 		if [ -f $$f ]; then cp -f $$f $$f.$(BR2_OPENIPC_SOC_MODEL); fi && \
