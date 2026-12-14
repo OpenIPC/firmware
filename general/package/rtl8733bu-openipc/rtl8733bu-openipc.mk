@@ -13,6 +13,9 @@ else
 	RTL8733BU_OPENIPC_VERSION = rtl8733bu
 endif
 
+# Board-specific power rail and load order for this driver live in
+# general/overlay/etc/wireless/usb; the oQo ICF001 (GPIO 98 rail, ak_hcd on
+# USB) is the rtl8733bu-oqo-icf001 arm added in OpenIPC/firmware#3229.
 RTL8733BU_OPENIPC_LICENSE = GPL-2.0
 RTL8733BU_OPENIPC_LICENSE_FILES = COPYING
 
