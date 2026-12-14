@@ -10,6 +10,9 @@
 # max_pattern_width twice, as the stock loader passes it (the last wins).
 # XmE2prom, which the stock loader also loads, is optional (?): these
 # boards keep their ID in the SPI NOR and most fit no EEPROM.
+# kdrv_dei and dei_motion are not the stock loader's: the deinterlacer, idle
+# on an NVR, measures the cameras' motion for vigil's detection gate
+# (/dev/dei_motion; a look only when something moves).
 #
 #   load_novatek -i   insert the modules
 #   load_novatek -r   remove them
@@ -63,6 +66,8 @@ kdrv_age
 kflow_gfx
 kdrv_ai
 kflow_ai
+kdrv_dei
+dei_motion
 gs max_channels=16 preset_frame_width=0 preset_frame_height=0
 usr_proc
 vpd quiet=1 max_channels=16
