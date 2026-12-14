@@ -5,17 +5,30 @@
 # runs where default.script runs its drop-ins: after the one-shot ntpd -q
 # has exited.
 set -u
-# The suite finds and stops ntpd by name, as S49ntpd does: in a PID
-# namespace of its own it sees only its stand-ins. Without one it refuses
-# to run beside another ntpd rather than stop it. The suite does not run as
-# the namespace's init: a shell there reaps its orphans.
-if [ -z "${NTP_TEST_NS:-}" ] && unshare -rpf --mount-proc true 2>/dev/null; then
-	NTP_TEST_NS=1 exec unshare -rpf --mount-proc sh -c 'sh "$0" "$@"; exit $?' "$0" "$@"
-fi
-if [ -n "$(pidof ntpd 2>/dev/null)" ]; then
-	echo "an ntpd runs here and no PID namespace is available: not run"
+# The suite stops ntpd by name, as S49ntpd does, and S49ntpd removes
+# /var/run/ntpd.pid. So it runs only in a PID namespace with a /proc of its
+# own and a mount namespace with tmpfs over /run and /var/run; where it
+# cannot have them it runs nothing. Unprivileged with a user namespace,
+# else as root. It does not run as the namespace's init: a shell there
+# reaps the orphans.
+if [ -z "${NTP_TEST_NS:-}" ]; then
+	hostns=$(readlink /proc/self/ns/pid)
+	for u in "unshare -rpfm --mount-proc" "unshare -pfm --mount-proc"; do
+		$u true 2>/dev/null || continue
+		# shellcheck disable=SC2093 # on failure, the next way
+		NTP_TEST_NS=$hostns exec $u sh -c 'sh "$0" "$@"; exit $?' "$0" "$@"
+	done
+	echo "no PID and mount namespace available: not run"
 	exit 1
 fi
+read -r self _ < /proc/self/stat
+if [ "$(readlink /proc/self/ns/pid)" = "$NTP_TEST_NS" ] || [ "$self" != "$$" ]; then
+	echo "no PID namespace with its own /proc: not run"
+	exit 1
+fi
+for d in /run /var/run; do
+	[ -L "$d" ] || mount -t tmpfs tmpfs "$d" || { echo "no tmpfs over $d: not run"; exit 1; }
+done
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 PKG=$ROOT/general/package/ntp-dhcp/files
 HOOK=${HOOK:-$PKG/ntp-dhcp}
@@ -33,7 +46,8 @@ for a in pidof timeout flock tr; do ln -s "$BB" "$T/bin/$a"; done
 printf '#!/bin/sh\n[ -e "$T/ssd_delay" ] && sleep "$(cat "$T/ssd_delay")"\nexec "%s" start-stop-daemon "$@"\n' "$BB" > "$T/bin/start-stop-daemon"
 printf '#!/bin/sh\necho "$*" >> "$T/log"\n' > "$T/bin/logger"
 chmod +x "$T/bin/start-stop-daemon" "$T/bin/logger"
-# ntpd: -q sleeps ONESHOT s and exits (the one-shot); otherwise writes its
+# ntpd: -q sleeps ONESHOT s and exits (the one-shot; with REEXEC it then
+# becomes sleep REEXEC under the same pid); otherwise writes its
 # arguments to $T/args.<pid> and waits (the daemon), or with $T/nostart
 # exits at once (a daemon that fails)
 cat > "$T/ntpd.c" <<'EOF'
@@ -49,6 +63,8 @@ int main(int argc, char **argv) {
 			double s = atof(getenv("ONESHOT") ? getenv("ONESHOT") : "0.2");
 			struct timespec t = { (time_t)s, (long)((s - (time_t)s) * 1e9) };
 			nanosleep(&t, 0);
+			/* REEXEC: the pid goes on as another program */
+			if (getenv("REEXEC")) execlp("sleep", "sleep", getenv("REEXEC"), (char *)0);
 			return 0;
 		}
 	snprintf(path, sizeof(path), "%s/nostart", getenv("T"));
@@ -224,41 +240,111 @@ sh "$T/S49ntpd" stop >/dev/null 2>&1
 IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.8; sleep 1
 IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.8; sleep 1
 [ -z "$(daemon)" ] && ok "after S49ntpd stop: leases start no daemon" || bad "stopped: $(daemon)"
+# From here every case starts from a clean state of its own (fresh): an
+# earlier failure cannot decide its result. Preconditions are checked and
+# reported as failures of their own.
+fresh() {
+	sh "$T/S49ntpd" stop >/dev/null 2>&1; stopall
+	rm -f "$T"/run/ntp.dhcp.d/* "$T"/run/ntp.dhcp.d/.[!.]* "$NTP_ACTIVE" "$T/ssd_delay" "$T/nostart" "$T/hold"
+	: > "$T/log"
+	[ -n "${1:-}" ] || return 0
+	ntpsrv="$1" interface=eth0 ntp-peers dhcp
+	sh "$T/S49ntpd" start >/dev/null 2>&1; sleep 0.5
+	[ "$(count)" = 1 ] && [ "$(peers_of)" = "-p $1 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] ||
+		bad "precondition: no daemon on $1 ('$(peers_of)')"
+}
+on() { [ "$(count)" = 1 ] && [ "$(peers_of)" = "-p $1 -p 0.pool.ntp.org -p 1.pool.ntp.org" ]; }
+# a stand-in for a restart that holds the lock until $T/hold goes
+hold() { touch "$T/hold"; ( flock 9; while [ -e "$T/hold" ]; do sleep 0.1; done ) 9>"$NTP_DHCP_LOCK" & sleep 0.3; }
+lockfree() { ( flock -n 9 ) 9>"$NTP_DHCP_LOCK"; }
+
 # 20. boot: S49ntpd starts while a late lease's one-shot runs and takes it
 #     for the daemon; that lease's hook, after the one-shot, starts it
-rm -f "$T"/run/ntp.dhcp.d/*
+fresh
 ONESHOT=2 timeout -k 2 10 ntpd -q -N -n & sleep 0.3
 sh "$T/S49ntpd" start >/dev/null 2>&1; wait
-[ -z "$(daemon)" ] && ntpsrv=192.0.2.8 interface=eth0 "$T/hook" bound; sleep 2
-[ "$(count)" = 1 ] && [ "$(peers_of)" = "-p 192.0.2.8 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
-	ok "S49ntpd start fooled by a one-shot: the lease's hook starts the daemon" || bad "fooled start: $(count) '$(peers_of)'"
-# 21. a redundant S49ntpd start between a stored lease and the hook's check
-#     does not hide the change: the daemon's own arguments are compared
-d9=$(daemon)
-ntpsrv=192.0.2.9 interface=eth0 ntp-peers dhcp
-sh "$T/S49ntpd" start >/dev/null 2>&1
-IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.9; sleep 1
-[ -n "$d9" ] && [ "$(count)" = 1 ] && [ "$(daemon)" != "$d9" ] && [ "$(peers_of)" = "-p 192.0.2.9 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+[ -z "$(daemon)" ] || bad "precondition: S49ntpd start not fooled by the one-shot"
+ntpsrv=192.0.2.8 interface=eth0 "$T/hook" bound; sleep 2
+on 192.0.2.8 && ok "S49ntpd start fooled by a one-shot: the lease's hook starts the daemon" || bad "fooled start: $(count) '$(peers_of)'"
+# 21. (finding 5) a redundant S49ntpd start between a stored lease and the
+#     hook's check does not hide the change: the daemon's own arguments are
+#     compared, not what the redundant start recorded
+fresh 192.0.2.30
+d=$(daemon)
+ntpsrv=192.0.2.31 interface=eth0 ntp-peers dhcp
+sh "$T/S49ntpd" start >/dev/null 2>&1; sleep 0.5
+[ "$(daemon)" = "$d" ] && grep -q 192.0.2.31 "$NTP_ACTIVE" || bad "precondition: the redundant start changed the daemon or did not record"
+IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.31; sleep 1
+on 192.0.2.31 && [ "$(daemon)" != "$d" ] &&
 	ok "redundant start before the hook: restarted with the new servers" || bad "redundant start: '$(peers_of)'"
-# 22. a lease stored while S49ntpd start has chosen its peers and not yet
-#     started ntpd: the hook waits for the start, then restarts
-stopall; sh "$T/S49ntpd" stop >/dev/null 2>&1
+# 22. (finding 6) a lease stored while S49ntpd start has chosen its peers
+#     and not yet started ntpd: the hook waits for the start, then restarts
+fresh
 echo 1 > "$T/ssd_delay"
 sh "$T/S49ntpd" start >/dev/null 2>&1 & sleep 0.3
 ntpsrv=192.0.2.10 interface=eth0 "$T/hook" renew; wait; rm -f "$T/ssd_delay"; sleep 3
-[ "$(count)" = 1 ] && [ "$(peers_of)" = "-p 192.0.2.10 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
-	ok "lease during S49ntpd start: one daemon with the new servers" || bad "start race: $(count) '$(peers_of)'"
-# 23. ntpd fails to start: the hook gives up after its attempts and logs it
-: > "$T/log"; touch "$T/nostart"
-ntpsrv=192.0.2.11 interface=eth0 "$T/hook" renew; sleep 28
-[ -z "$(daemon)" ] && grep -q "ntpd did not start" "$T/log" &&
+on 192.0.2.10 && ok "lease during S49ntpd start: one daemon with the new servers" || bad "start race: $(count) '$(peers_of)'"
+# 23. (finding 10) ntpd fails to start: the hook gives up after its attempts
+#     and logs it once
+fresh 192.0.2.11
+touch "$T/nostart"
+ntpsrv=192.0.2.12 interface=eth0 "$T/hook" renew; sleep 28
+[ -z "$(daemon)" ] && [ "$(grep -c "ntpd did not start" "$T/log")" = 1 ] && lockfree &&
 	ok "restart that cannot start ntpd: one log line" || bad "no start: '$(daemon)' log '$(cat "$T/log")'"
-# 24. S49ntpd stop while the hook is still trying: the stop holds, no log
-: > "$T/log"
+# 24. (finding 8) S49ntpd stop while the hook is still trying: the stop
+#     waits for it, holds, and nothing is logged
+fresh 192.0.2.11
+touch "$T/nostart"
 ntpsrv=192.0.2.12 interface=eth0 "$T/hook" renew; sleep 3
 sh "$T/S49ntpd" stop >/dev/null 2>&1; rm -f "$T/nostart"; sleep 8
 [ -z "$(daemon)" ] && [ ! -s "$T/log" ] && ! ntp-peers wanted &&
 	ok "stop during the hook's attempts: ntpd stays stopped" || bad "stop race: '$(daemon)' log '$(cat "$T/log")'"
+# 25. (finding 8) a restart queued behind the lock and a stop queued with
+#     it: whichever runs first, no ntpd once both are done
+fresh 192.0.2.40
+hold
+ntpsrv=192.0.2.41 interface=eth0 "$T/hook" renew
+sh "$T/S49ntpd" stop >/dev/null 2>&1 & s=$!
+sleep 0.5; rm -f "$T/hold"; wait $s; sleep 6
+[ -z "$(daemon)" ] && ! ntp-peers wanted && lockfree &&
+	ok "restart and stop queued together: ntpd stopped afterwards" || bad "queued: '$(daemon)'"
+# 26. a stop after which a lease arrives: no restart, no start
+fresh 192.0.2.42
+sh "$T/S49ntpd" stop >/dev/null 2>&1
+IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.43; sleep 2
+[ -z "$(daemon)" ] && ok "lease after a completed stop: ntpd stays stopped" || bad "after stop: '$(daemon)'"
+# 27. a restart stuck holding the lock does not hold up a stop (sysupgrade):
+#     the stop goes on after NTP_DHCP_WAIT, and the stuck restart, when it
+#     goes on, is refused its start
+fresh 192.0.2.44
+hold
+t0=$(date +%s); NTP_DHCP_WAIT=2 sh "$T/S49ntpd" stop >/dev/null 2>&1; t1=$(date +%s)
+[ $((t1 - t0)) -le 5 ] && [ -z "$(daemon)" ] && grep -q "going on without it" "$T/log" &&
+	ok "stuck restart: the stop goes on after its wait, logged" || bad "stuck: $((t1 - t0)) s '$(daemon)' log '$(cat "$T/log")'"
+NTP_DHCP_LOCKED=1 sh "$T/S49ntpd" start >/dev/null 2>&1; sleep 1
+[ -z "$(daemon)" ] && ok "the stuck restart going on after the stop: no start" || bad "stuck start: '$(daemon)'"
+rm -f "$T/hold"; sleep 0.5
+# 28. a one-shot that turns zombie while the restart waits for it: no wait
+#     on the zombie
+fresh 192.0.2.45; stopall
+ONESHOT=1 sh -c 'ntpd -q -N -n & exec sleep 20' & z=$!
+sleep 0.3; ntpsrv=192.0.2.45 interface=eth0 "$T/hook" renew; sleep 4
+on 192.0.2.45 && ok "one-shot turned zombie: the daemon starts at once" || bad "zombie: $(count) '$(peers_of)'"
+kill $z 2>/dev/null; wait $z 2>/dev/null
+# 29. a one-shot whose pid goes on as another program: not waited for
+fresh 192.0.2.46; stopall
+ONESHOT=1 REEXEC=20 ntpd -q -N -n & r=$!
+sleep 0.3; ntpsrv=192.0.2.46 interface=eth0 "$T/hook" renew; sleep 4
+on 192.0.2.46 && ok "pid of a one-shot reused: the daemon starts at once" || bad "pid reuse: $(count) '$(peers_of)'"
+kill $r 2>/dev/null; wait $r 2>/dev/null
+# 30. a one-shot that does not end: each wait for it is bounded; the hook
+#     gives up, logs once and frees the lock
+fresh 192.0.2.47; stopall
+ONESHOT=120 ntpd -q -N -n & q=$!
+sleep 0.3; NTP_DHCP_ONESHOT_WAIT=2 ntpsrv=192.0.2.47 interface=eth0 "$T/hook" renew; sleep 34
+lockfree && [ "$(grep -c "ntpd did not start" "$T/log")" = 1 ] &&
+	ok "one-shot that never ends: bounded, one log line" || bad "endless one-shot: lock $(lockfree && echo free || echo held) log '$(cat "$T/log")'"
+kill $q 2>/dev/null; wait $q 2>/dev/null
 # 11. without the package: S49ntpd starts ntpd on ntp.conf as before
 for p in $(pidof ntpd); do kill "$p"; done; sleep 0.5
 sed "s#$T/bin/ntp-peers#/nonexistent/ntp-peers#g" "$T/S49ntpd" > "$T/S49ntpd.nopkg"
@@ -266,5 +352,5 @@ sh "$T/S49ntpd.nopkg" start >/dev/null 2>&1; sleep 0.5
 [ -n "$(daemon)" ] && [ -z "$(peers_of)" ] && ok "without the package: ntpd on ntp.conf" || bad "nopkg: '$(args)'"
 
 for p in $(pidof ntpd); do kill "$p" 2>/dev/null; done; sleep 0.3
-rm -rf "$T"
+rm -f "$T/hold"; rm -rf "$T"
 [ "$fails" -eq 0 ] && echo "All ntp-dhcp lifecycle checks passed." || { echo "$fails ntp-dhcp lifecycle check(s) failed"; exit 1; }

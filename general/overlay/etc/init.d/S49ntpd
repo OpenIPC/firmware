@@ -85,8 +85,12 @@ start() {
 }
 
 stop() {
+	# the ntp-dhcp package runs the stop under its lock
+	if [ -x /usr/sbin/ntp-peers ] && [ -z "${NTP_DHCP_LOCKED:-}" ]; then
+		ntp-peers stop sh "$0" stop
+		return
+	fi
 	echo -n "Stopping $DAEMON: "
-	[ -x /usr/sbin/ntp-peers ] && ntp-peers stop
 	start-stop-daemon -K -q -x "$DAEMON"
 	i=0
 	while running && [ $i -lt 10 ]; do

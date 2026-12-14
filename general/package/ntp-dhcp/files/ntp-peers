@@ -5,19 +5,25 @@
 #   ntp-peers launch CMD...
 #                     run CMD with those arguments appended (S49ntpd start:
 #                     its start-stop-daemon line) and mark ntpd as wanted
-#   ntp-peers stop    mark ntpd as no longer wanted (S49ntpd stop)
+#   ntp-peers stop CMD...
+#                     mark ntpd as not wanted and run CMD (S49ntpd stop)
 #   ntp-peers wanted  exit 0 if S49ntpd started ntpd and has not stopped it
 #   ntp-peers running exit 0 if the ntpd daemon runs (not a one-shot -q)
 #   ntp-peers changed exit 0 if the peers now differ from the running
 #                     daemon's (read from its command line), or none runs
+#   ntp-peers appear  wait up to 5 s for the daemon, while it is wanted
+#   ntp-peers settle  wait up to 15 s for one-shots to end, while wanted
 #   ntp-peers dhcp    store the servers of the current lease on $interface
 #                     ($ntpsrv and $interface, set by udhcpc; option 42); exit
 #                     0 if that interface's list changed, 1 if it did not
 #   ntp-peers clear   forget that interface's servers; exit 0 if there were any
 #
-# launch and stop take the lock the udhcpc hook holds while it restarts
-# ntpd (not when the hook itself calls S49ntpd: NTP_DHCP_LOCKED), so a start
-# or a stop never runs in the middle of a restart for a new lease.
+# The udhcpc hook restarts ntpd under a lock. launch and stop take it too,
+# so a start or a stop never runs in the middle of a restart; they wait for
+# it at most 20 s, so a stuck restart cannot hold up a stop (sysupgrade).
+# The hook marks the calls it makes itself with NTP_DHCP_LOCKED: they do
+# not lock, never mark ntpd as wanted, and launch refuses when it is not:
+# after a stop, no restart in progress or queued starts ntpd again.
 #
 # Each interface keeps its own list, as default.script keeps a resolv.conf
 # fragment per interface: in dual mode a leasefail on wlan0 must not take
@@ -44,6 +50,8 @@ ROM_CONF=${NTP_ROM_CONF:-/rom/etc/ntp.conf}
 DHCP_D=${NTP_DHCP_D:-/run/ntp.dhcp.d}
 ACTIVE=${NTP_ACTIVE:-/run/ntp.active}
 LOCK=${NTP_DHCP_LOCK:-/run/ntp-dhcp.lock}
+WAIT=${NTP_DHCP_WAIT:-20}
+ONESHOT_WAIT=${NTP_DHCP_ONESHOT_WAIT:-15}
 MAX=4
 
 # A dotted IPv4 address and nothing else. The value comes off the network and
@@ -116,7 +124,8 @@ clear() {
 
 # The daemon: an ntpd without -q. default.script's one-shot ntpd -q has the
 # same name, so pidof alone cannot tell them apart. Sets $cmd to its command
-# line.
+# line. A zombie has an empty one and counts as neither; every call reads
+# /proc afresh, so a pid taken over by another program is not mistaken.
 running() {
 	for p in $(pidof ntpd); do
 		cmd=$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)
@@ -126,6 +135,14 @@ running() {
 		esac
 	done
 	return 1
+}
+
+quiet() {
+	for p in $(pidof ntpd); do
+		case " $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)" in
+			*" -q "*) return 1 ;;
+		esac
+	done
 }
 
 # the -p arguments the running daemon was started with
@@ -140,26 +157,53 @@ current() {
 	echo ${out# }
 }
 
+# upto S TEST: wait until TEST holds, at most S seconds and while wanted
+upto() {
+	s=$1
+	shift
+	while ! "$@"; do
+		[ "$s" -gt 0 ] && [ -e "$ACTIVE" ] || return 1
+		sleep 1
+		s=$((s - 1))
+	done
+}
+
 locked() {
 	if [ -n "${NTP_DHCP_LOCKED:-}" ]; then
 		"$@"
-	else
-		( flock 9 && "$@" ) 9>"$LOCK"
+		return
 	fi
+	(
+		i=0
+		until flock -n 9; do
+			if [ $i -ge $((WAIT * 5)) ]; then
+				logger -t ntp-dhcp "a restart holds the lock; going on without it"
+				break
+			fi
+			sleep 0.2
+			i=$((i + 1))
+		done
+		export NTP_DHCP_LOCKED=1
+		"$@"
+	) 9>"$LOCK"
 }
 
 # ACTIVE marks ntpd as wanted; it holds the peers of the last start, for
 # reading only: what runs is taken from the daemon itself.
 launch() {
 	p=$(peers)
-	echo "$p" > "$ACTIVE" 2>/dev/null
-	# the daemon gets neither the lock nor the hook's marker
+	if [ -n "${NTP_DHCP_LOCKED:-}" ] && [ -z "${admin:-}" ]; then
+		[ -e "$ACTIVE" ] || return 3
+	else
+		echo "$p" > "$ACTIVE" 2>/dev/null
+	fi
+	# the daemon gets neither the lock nor the marker
 	( unset NTP_DHCP_LOCKED; "$@" $p 9>&- )
 	rc=$?
 	# a start forks the daemon: hold the lock until it is there, so a
 	# lease stored meanwhile is compared with it (the hook waits itself)
 	i=0
-	[ -n "${NTP_DHCP_LOCKED:-}" ] && i=50
+	[ -n "${admin:-}" ] || i=50
 	while [ $rc = 0 ] && ! running && [ $i -lt 50 ]; do
 		sleep 0.1
 		i=$((i + 1))
@@ -167,7 +211,10 @@ launch() {
 	return $rc
 }
 
-unwant() { rm -f "$ACTIVE"; }
+halt() {
+	rm -f "$ACTIVE"
+	"$@" 9>&-
+}
 
 # This interface's list. The name comes from udhcpc; one that is not a
 # plain interface name is not used as a file name.
@@ -176,15 +223,20 @@ case ${interface:-} in
 	*) DHCP="$DHCP_D/$interface" ;;
 esac
 
+# called by S49ntpd, not by the hook: the administrator's start or stop
+[ -n "${NTP_DHCP_LOCKED:-}" ] || admin=1
+
 case "$1" in
 	"") peers ;;
 	launch) shift; locked launch "$@" ;;
-	# at once, so a restart in progress sees it, and again under the lock
-	stop) unwant; locked unwant ;;
+	# the marker goes at once, so a restart in progress gives up early
+	stop) shift; [ -n "${admin:-}" ] && rm -f "$ACTIVE"; locked halt "$@" ;;
 	wanted) [ -e "$ACTIVE" ] ;;
 	running) running ;;
 	changed) ! running || [ "$(peers)" != "$(current)" ] ;;
+	appear) upto 5 running ;;
+	settle) upto "$ONESHOT_WAIT" quiet ;;
 	dhcp) store ;;
 	clear) clear ;;
-	*) echo "Usage: $0 [launch CMD...|stop|wanted|running|changed|dhcp|clear]" >&2; exit 2 ;;
+	*) echo "Usage: $0 [launch CMD...|stop CMD...|wanted|running|changed|appear|settle|dhcp|clear]" >&2; exit 2 ;;
 esac

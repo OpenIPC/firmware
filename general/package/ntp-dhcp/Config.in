@@ -5,14 +5,15 @@ config BR2_PACKAGE_NTP_DHCP
 	  2132 section 8.3), so the time servers of a network can be set
 	  or changed centrally, like addresses and DNS.
 
-	  udhcpc asks for option 42, and a udhcpc hook stores the valid
-	  IPv4 addresses it gets under /run, one list per interface. While
-	  S49ntpd has ntpd started, the hook restarts it when the servers
-	  change and starts it again when it is gone; losing an interface's
-	  lease removes its list, and a running ntpd drops those servers
-	  at the next lease. S49ntpd starts ntpd with those servers first
-	  and the image's ntp.conf servers as fallback. An /etc/ntp.conf that the owner has changed always
-	  wins: ntpd reads it and the lease's servers are not used.
+	  udhcpc asks for option 42 by default. A udhcpc hook stores the
+	  valid IPv4 addresses it gets under /run, one list per interface.
+	  While S49ntpd has ntpd started, the hook restarts it when the
+	  servers change and starts it again when it is gone; losing an
+	  interface's lease removes its list, and a running ntpd drops
+	  those servers at the next lease. S49ntpd starts ntpd with those
+	  servers first and the image's ntp.conf servers as fallback. An
+	  /etc/ntp.conf that the owner has changed always wins: ntpd
+	  reads it and the lease's servers are not used.
 	  Networks without option 42 behave as without this package.
 
 	  Leaving the package out is the off switch.

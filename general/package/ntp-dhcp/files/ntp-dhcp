@@ -12,22 +12,17 @@ bound | renew) ntp-peers dhcp ;;
 deconfig | leasefail | nak) ntp-peers clear; exit 0 ;;
 *) exit 0 ;;
 esac
-# Wait for the one-shots: S49ntpd finds its daemon by the name ntpd, which
-# the one-shot ntpd -q has too, so a start during one reports "already
-# running" and starts nothing. They end within their timeout.
-oneshots_gone() {
-	for p in $(pidof ntpd); do
-		case " $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)" in
-		*" -q "*) while [ -e /proc/$p ]; do sleep 1; done ;;
-		esac
-	done
-}
+# S49ntpd finds its daemon by the name ntpd, which default.script's one-shot
+# ntpd -q has too: a start during one reports "already running" and starts
+# nothing. The restart therefore checks for the daemon and starts again once
+# the one-shots have ended (settle; they end within their timeout).
+#
 # While S49ntpd wants ntpd (started, not stopped): restart the daemon when
 # its servers differ from the stored ones, which also drops a lost lease's
 # servers, and start it when it is missing (lost to a one-shot, or gone).
 # Under one lock with S49ntpd's start and stop, in the background:
 # concurrent events of several interfaces run one after the other, and the
-# last one in finds nothing to do.
+# last one in finds nothing to do. Every wait ends when a stop comes.
 (
 	flock 9
 	export NTP_DHCP_LOCKED=1
@@ -37,23 +32,19 @@ oneshots_gone() {
 		# without the lock's descriptor: the new daemon must not hold it
 		/etc/init.d/S49ntpd restart 9>&-
 	else
-		oneshots_gone
+		ntp-peers settle
 		/etc/init.d/S49ntpd start 9>&-
 	fi
 	n=0
-	while :; do
-		# a start forks the daemon in the background: give it time to
-		# appear before starting again, or there would be two
-		i=0
-		while ! ntp-peers running && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
-		ntp-peers running && exit 0
-		# a stop meanwhile is the owner's
-		[ $n -lt 3 ] && ntp-peers wanted || break
-		oneshots_gone
+	while ntp-peers wanted; do
+		ntp-peers appear && exit 0
+		if [ $n -ge 3 ]; then
+			logger -t ntp-dhcp "ntpd did not start; the next lease event tries again"
+			exit 0
+		fi
+		ntp-peers settle
 		/etc/init.d/S49ntpd start 9>&-
 		n=$((n + 1))
 	done
-	ntp-peers wanted &&
-		logger -t ntp-dhcp "ntpd did not start; the next lease event tries again"
 ) 9>"${NTP_DHCP_LOCK:-/run/ntp-dhcp.lock}" >/dev/null 2>&1 &
 exit 0
