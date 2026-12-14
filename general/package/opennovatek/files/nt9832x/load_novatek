@@ -18,6 +18,7 @@ KO=/lib/modules/$(uname -r)/novatek
 # in for them in the tests)
 PROC_MODULES=${PROC_MODULES:-/proc/modules}
 DUMPLOG=${DUMPLOG:-/proc/videograph/dumplog}
+DRAM_INFO=${DRAM_INFO:-/proc/nvt_drv_sys/dram_info}
 
 MODULES="
 kwrap
@@ -93,6 +94,23 @@ insert_ko() {
 	}
 }
 
+# The DDR arbiter's priorities, once open_ddr_arb is in: the CPU (master 5)
+# high, as the SDK's vg_boot.sh sets it, and the display (master 1: LCD310,
+# LCD210) high, statically and dynamically; vg_boot.sh gives the display
+# only the dynamic one, which alone changed little here. Left as they were,
+# every master but the CPU low: on an NT98321 at 1920x1080@60 with the
+# recorder's detection on nine cameras, LCD310's underrun status (INT_STS
+# bit 4) was up in 44 of every 100 looks 10 ms apart and its owner saw the
+# picture tear; with the display high, in under 1 of 100, as with
+# detection off. The SDK's grant counts made it worse: left as they are.
+arb_priorities() {
+	loaded ddr_arb || return 0
+	for cmd in "pri 5 0" "pri 1 0" "dynamic_pri 1 2"; do
+		echo "w $cmd" >>"$DRAM_INFO" 2>/dev/null ||
+			logger -s -p daemon.err -t novatek "DDR arbiter: w $cmd refused"
+	done
+}
+
 # In the reverse order; the status is 1 if a module stays loaded.
 remove_ko() {
 	echo "$MODULES" | sed '1!G;h;$!d' | {
@@ -113,6 +131,9 @@ remove_ko() {
 case "$1" in
 -i)
 	insert_ko
+	rc=$?
+	arb_priorities
+	exit $rc
 	;;
 -r)
 	remove_ko
