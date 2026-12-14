@@ -2034,7 +2034,8 @@ fetch_manifest() {
 
 # resolve_channel <nightly|latest>  -> echoes a build_id
 resolve_channel() {
-	awk -v c="$1" '$1=="@channel" && $2==c { print $3; exit }' "$MANIFEST_CACHE"
+	grep -F '@channel' "$MANIFEST_CACHE" 2>/dev/null |
+		awk -v c="$1" '$1=="@channel" && $2==c { print $3; exit }'
 }
 
 # resolve_url <build_id> <platform> <flash>  -> echoes a URL
@@ -2042,8 +2043,10 @@ resolve_channel() {
 # split NOR package (hi3516cv6xx, hi3519dv500) is found under nor_split.
 resolve_url() {
 	awk -v b="$1" -v p="$2" -v f="$3" '
-		$1==b && $2==p && $3==f { print $NF; found = 1; exit }
-		$1==b && $2==p && f=="nor" && $3=="nor_split" && split_url=="" { split_url = $NF }
+		index($0, p) && $1==b && $2==p {
+			if ($3==f) { print $NF; found = 1; exit }
+			if (f=="nor" && $3=="nor_split" && split_url=="") split_url = $NF
+		}
 		END { if (!found && split_url != "") print split_url }' "$MANIFEST_CACHE"
 }
 
@@ -2057,8 +2060,8 @@ resolve_url() {
 # network at all. Idempotent and a no-op for canonical models.
 resolve_model_alias() {
 	local m=""
-	[ -s "$MANIFEST_CACHE" ] && m=$(awk -v c="$model" \
-		'$1=="@alias" && $2==c { print $3; exit }' "$MANIFEST_CACHE")
+	[ -s "$MANIFEST_CACHE" ] && m=$(grep -F '@alias' "$MANIFEST_CACHE" 2>/dev/null |
+		awk -v c="$model" '$1=="@alias" && $2==c { print $3; exit }')
 	[ -z "$m" ] && case "$model" in
 		xm550)      m=xm530 ;;
 		gk7205v210) m=gk7205v200 ;;
@@ -2920,9 +2923,9 @@ download_firmware() {
 			if [ -z "$url" ] && [ -n "$channel" ]; then
 				local newest
 				if [ -n "$retired" ]; then
-					newest=$(manifest_builds "$platform" "" | head -1)
+					newest=$(manifest_builds "$platform" "" 1)
 				else
-					newest=$(manifest_builds | head -1)
+					newest=$(manifest_builds "" "$(get_system_platform)" 1)
 				fi
 				if [ -n "$newest" ]; then
 					echo "$build_id has no $platform image; its newest is $newest"
@@ -4972,8 +4975,8 @@ manifest_platform() {
 	[ -n "$p" ] || { echo "${model}_$(get_system_build)"; return 0; }
 	k="${model}_${p#*_}"
 	if [ "$k" != "$p" ] && [ -s "$MANIFEST_CACHE" ] &&
-		! awk -v k="$k" '$2==k { f = 1; exit } END { exit !f }' "$MANIFEST_CACHE" &&
-		awk -v k="$p" '$2==k { f = 1; exit } END { exit !f }' "$MANIFEST_CACHE"; then
+		! awk -v k="$k" 'index($0, k) && $2==k { f = 1; exit } END { exit !f }' "$MANIFEST_CACHE" &&
+		awk -v k="$p" 'index($0, k) && $2==k { f = 1; exit } END { exit !f }' "$MANIFEST_CACHE"; then
 		k=$p
 	fi
 	echo "$k"
@@ -5017,10 +5020,26 @@ manifest_lists_build() {
 }
 
 # Every build the fetched manifest lists for this camera, newest first.
-# [platform [installed platform]]: the camera's own by default.
+# [platform [installed platform [limit]]]: the camera's own by default.
 manifest_builds() {
-	awk -v p="${1:-$(manifest_platform)}" -v q="${2-$(get_system_platform)}" -v f="$(pkg_flash)" \
-		'($2==p || ($2==q && q!="")) && ($3==f || (f=="nor" && $3=="nor_split")) && !seen[$1]++ { print $1 }' "$MANIFEST_CACHE"
+	local p="${1:-$(manifest_platform)}" q="${2-$(get_system_platform)}" lim="${3-}"
+	case "$lim" in
+		"") ;;
+		*[!0-9]*) return 1 ;;
+		*) [ "$lim" -eq 0 ] && return 0 ;;
+	esac
+	# Pre-filter with grep -F so BusyBox awk does not split all 11k+ manifest lines on slow CPUs.
+	{
+		if [ -n "$q" ] && [ "$q" != "$p" ]; then
+			grep -F -e "$p" -e "$q" "$MANIFEST_CACHE" 2>/dev/null
+		else
+			grep -F "$p" "$MANIFEST_CACHE" 2>/dev/null
+		fi
+	} | awk -v p="$p" -v q="$q" -v f="$(pkg_flash)" -v lim="$lim" '
+		($2==p || ($2==q && q!="")) && ($3==f || (f=="nor" && $3=="nor_split")) && !seen[$1]++ {
+			print $1
+			if (lim != "" && lim + 0 > 0 && ++n >= lim + 0) exit
+		}'
 }
 
 # One field of the os-release under root $1, quotes dropped.
@@ -5508,9 +5527,18 @@ for i in "$@"; do
 			shift
 			;;
 
-		--list-builds*)
-			list_n="${i#--list-builds=}"
-			[ "$list_n" = "--list-builds" ] && list_n=20
+		--list-builds | --list-builds=*)
+			if [ "$i" = "--list-builds" ]; then
+				list_n=20
+			else
+				list_n="${i#--list-builds=}"
+				case "$list_n" in
+					"" | *[!0-9]*)
+						echo_c 31 "Invalid --list-builds limit: $list_n"
+						exit 1
+						;;
+				esac
+			fi
 			list_only=1
 			shift
 			;;
@@ -5672,7 +5700,7 @@ if [ "1" = "$list_only" ]; then
 	resolve_model_alias
 	platform=$(manifest_platform)
 	here=$(get_build_id)
-	builds=$(manifest_builds | head -n "${list_n:-20}")
+	builds=$(manifest_builds "$platform" "$(get_system_platform)" "${list_n:-20}")
 	if [ -z "$builds" ]; then
 		echo_c 33 "\nNo builds available for $platform yet."
 		echo "Manifest: $MANIFEST_URL"

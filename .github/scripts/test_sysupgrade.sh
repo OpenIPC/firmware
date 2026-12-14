@@ -6393,6 +6393,41 @@ else
     bad "mmz_stage_possible must check vendor zone before find (vendor=$msp_v find=$msp_f)"
 fi
 
+# --list-builds=N limit and whitespace-agnostic grep -F pre-filtering (tabs & spaces).
+reset_env; manifest_reset
+set_platform gk7205v200_lite
+printf '@alias\txm550\txm530\n@channel\tnightly\tnightly-20260712-ccccccc\nnightly-20260712-ccccccc\tgk7205v200_lite\tnor\t1\thttp://x/c.tgz\nnightly-20260711-bbbbbbb gk7205v200_lite nor 1 http://x/b.tgz\nnightly-20260601-aaaaaaa gk7205v200_lite nor 1 http://x/a.tgz\n' > "$SB/manifest.flat"
+RUN_ENV="STUB_MANIFEST=$SB/manifest.flat"
+run -z --list-builds=1
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc" &&
+    ! printf '%s' "$OUT" | grep -qF "nightly-20260711-bbbbbbb"; then
+    ok "--list-builds=1 stops at 1 match and handles tab-delimited manifest rows"
+else
+    bad "--list-builds=1 failed: rc=$RC out='$OUT'"
+fi
+run -z --list-builds=2
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc" &&
+    printf '%s' "$OUT" | grep -qF "nightly-20260711-bbbbbbb" &&
+    ! printf '%s' "$OUT" | grep -qF "nightly-20260601-aaaaaaa"; then
+    ok "--list-builds=2 stops at 2 matches"
+else
+    bad "--list-builds=2 failed: rc=$RC out='$OUT'"
+fi
+run -z --list-builds=0
+if [ "$RC" -eq 0 ] && ! printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc"; then
+    ok "--list-builds=0 returns no builds"
+else
+    bad "--list-builds=0 failed: rc=$RC out='$OUT'"
+fi
+run -z --list-builds=ten
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Invalid --list-builds limit"; then
+    ok "--list-builds=ten rejected with a clear error"
+else
+    bad "--list-builds=ten should fail: rc=$RC out='$OUT'"
+fi
+rm -f "$SB/manifest.flat"
+manifest_reset
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "All sysupgrade verification checks passed."
