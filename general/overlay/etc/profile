@@ -57,7 +57,8 @@ show_config() {
 show_fullname() {
 	soc=$(fw_printenv -n soc | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
 	sensor=$(fw_printenv -n sensor | tr 'A-Z' 'a-z' | sed -e 's/_.*$//' -e 's/[^a-z0-9]//g')
-	echo "${soc}${sensor:+-$sensor}"
+	sensor1=$(fw_printenv -n sensor1 2>/dev/null | tr 'A-Z' 'a-z' | sed -e 's/_.*$//' -e 's/[^a-z0-9]//g')
+	echo "${soc}${sensor:+-$sensor}${sensor:+${sensor1:+-$sensor1}}"
 }
 
 show_help() {
