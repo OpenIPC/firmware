@@ -6419,6 +6419,12 @@ if [ "$RC" -eq 0 ] && ! printf '%s' "$OUT" | grep -qF "nightly-20260712-ccccccc"
 else
     bad "--list-builds=0 failed: rc=$RC out='$OUT'"
 fi
+run -z --list-builds=ten
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Invalid --list-builds limit"; then
+    ok "--list-builds=ten rejected with a clear error"
+else
+    bad "--list-builds=ten should fail: rc=$RC out='$OUT'"
+fi
 rm -f "$SB/manifest.flat"
 manifest_reset
 
