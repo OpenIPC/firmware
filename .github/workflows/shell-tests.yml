@@ -430,14 +430,16 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq busybox-static
-      - run: sh .github/scripts/test_ntp_dhcp_lifecycle.sh
+      # As root: the suite needs a PID and mount namespace of its own and
+      # refuses to run without; the runner may not allow them unprivileged.
+      - run: sudo sh .github/scripts/test_ntp_dhcp_lifecycle.sh
       - name: Re-run against the stripped files that actually ship
         run: |
           s=general/scripts/strip-shell-comments.awk
           awk -f $s general/package/ntp-dhcp/files/ntp-dhcp > /tmp/ntp-dhcp.stripped
           awk -f $s general/package/ntp-dhcp/files/ntp-peers > /tmp/ntp-peers.stripped
           awk -f $s general/overlay/etc/init.d/S49ntpd > /tmp/S49ntpd.stripped
-          HOOK=/tmp/ntp-dhcp.stripped PEERS=/tmp/ntp-peers.stripped INIT=/tmp/S49ntpd.stripped \
+          sudo HOOK=/tmp/ntp-dhcp.stripped PEERS=/tmp/ntp-peers.stripped INIT=/tmp/S49ntpd.stripped \
             sh .github/scripts/test_ntp_dhcp_lifecycle.sh
 
   shell-tests-gate:
