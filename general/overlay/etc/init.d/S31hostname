@@ -6,6 +6,10 @@
 # the SoC and cannot see the sensor on Sigmastar). Set once, then frozen by the
 # /etc/hostname.auto marker: editing /etc/hostname afterwards is never clobbered.
 #
+# A camera with a second sensor (sensor1: the Xiongmai V200 two-lens boards,
+# a Hi3519DV500 with SENSOR1 fitted) carries both, <soc>-<sensor>-<sensor1>,
+# so two cameras that differ only in their second lens are told apart too.
+#
 # One exception: the env soc names the image, and an image that serves several
 # dies (xm530_lite on an XM550, hi3516cv6xx on a CV610) would name every one of
 # them after itself. Such an image lists the other dies as SOC_ALIASES in
@@ -32,12 +36,23 @@ die_alias() {
 	echo "$1"
 }
 
-start() {
-	[ -f "$MARK" ] && return 0
+# A sensor variable as a hostname label: lower case, the control-line suffix
+# (imx335_mipi) dropped.
+env_sensor() {
+	fw_printenv -n "$1" 2>/dev/null | tr 'A-Z' 'a-z' | sed -e 's/_.*$//' -e 's/[^a-z0-9]//g'
+}
 
+# The SoC and the sensors as the name is built from them.
+read_names() {
 	soc=$(fw_printenv -n soc 2>/dev/null | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
 	soc=$(die_alias "$soc")
-	sensor=$(fw_printenv -n sensor 2>/dev/null | tr 'A-Z' 'a-z' | sed -e 's/_.*$//' -e 's/[^a-z0-9]//g')
+	sensor=$(env_sensor sensor)
+	sensor1=$(env_sensor sensor1)
+}
+
+start() {
+	[ -f "$MARK" ] && return 0
+	read_names
 
 	# No SoC: keep the build default (openipc-<soc>), try again next boot.
 	[ -n "$soc" ] || return 0
@@ -45,13 +60,13 @@ start() {
 	# with the full name, so retry next boot once it has been written to env.
 	[ -n "$sensor" ] || return 0
 
-	name="$soc-$sensor"
+	name="$soc-$sensor${sensor1:+-$sensor1}"
 
 	# A user who already renamed the box wins: freeze without renaming, but keep
 	# /etc/hosts consistent with the name they chose.
 	cur=$(cat /etc/hostname 2>/dev/null)
 	case "$cur" in
-		openipc-*|"$soc"|"") ;;
+		openipc-*|"$soc"|"$soc-$sensor"|"") ;;
 		*) sync_hosts "$cur"; touch "$MARK"; return 0 ;;
 	esac
 
@@ -61,16 +76,34 @@ start() {
 	touch "$MARK"
 }
 
+# For a load_<vendor> that has just recorded a sensor, after this script ran
+# at S31: name the camera now rather than next boot. A name frozen before the
+# second sensor was known -- an owner who set sensor by hand reaches S31 with
+# sensor and without sensor1 -- is still exactly <soc>-<sensor>, and is
+# unfrozen; any other name is somebody's choice and stays.
+refresh() {
+	if [ -f "$MARK" ]; then
+		read_names
+		[ -n "$sensor1" ] && [ "$(cat /etc/hostname 2>/dev/null)" = "$soc-$sensor" ] || return 0
+		rm -f "$MARK"
+	fi
+	start
+}
+
 case "$1" in
 	start)
 		start
+		;;
+
+	refresh)
+		refresh
 		;;
 
 	stop)
 		;;
 
 	*)
-		echo "Usage: $0 {start}"
+		echo "Usage: $0 {start|refresh}"
 		exit 1
 		;;
 esac

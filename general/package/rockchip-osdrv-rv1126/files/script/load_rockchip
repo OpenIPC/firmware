@@ -25,3 +25,20 @@ if [ -e /dev/galcore ] && [ -w "$npu/userspace/set_freq" ]; then
 			logger -s -t load_rockchip "NPU: cannot ask for $top Hz"
 	fi
 fi
+
+# The Dashboard, the default hostname (S31hostname) and extutils read the
+# sensor out of the U-Boot environment, and nothing put it there on the
+# RV1126, whose sensor drivers are in the kernel and need no name from here.
+# Written only when missing, a value already there being the owner's, and a
+# failed probe is never stored, which would latch it (#2428); S31hostname ran
+# before this, so it is asked to name the camera now.
+if command -v fw_setenv >/dev/null 2>&1 &&
+	[ -z "$(fw_printenv -n sensor 2>/dev/null)" ]; then
+	sensor=$(ipcinfo --short-sensor 2>/dev/null)
+	case "$sensor" in
+		"" | unknown) ;;
+		*) fw_setenv sensor "$sensor" &&
+			logger -s -t load_rockchip "Writing $sensor to U-Boot ENV" &&
+			/etc/init.d/S31hostname refresh ;;
+	esac
+fi
