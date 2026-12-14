@@ -22,8 +22,15 @@
 # so a start or a stop never runs in the middle of a restart; they wait for
 # it at most 20 s, so a stuck restart cannot hold up a stop (sysupgrade).
 # The hook marks the calls it makes itself with NTP_DHCP_LOCKED: they do
-# not lock, never mark ntpd as wanted, and launch refuses when it is not:
-# after a stop, no restart in progress or queued starts ntpd again.
+# not lock and never mark ntpd as wanted.
+#
+# What keeps ntpd stopped after a stop, with or without that lock, is the
+# fence, a second lock held only for a few steps that never wait: a start
+# checks the marker and runs start-stop-daemon under it, and start-stop-
+# daemon -b returns only once the daemon has been exec'd (vfork). A stop
+# removes the marker, then stops ntpd under the fence. Any start either ran
+# before, and its daemon is stopped, or runs after, finds no marker and
+# starts nothing.
 #
 # Each interface keeps its own list, as default.script keeps a resolv.conf
 # fragment per interface: in dual mode a leasefail on wlan0 must not take
@@ -50,6 +57,7 @@ ROM_CONF=${NTP_ROM_CONF:-/rom/etc/ntp.conf}
 DHCP_D=${NTP_DHCP_D:-/run/ntp.dhcp.d}
 ACTIVE=${NTP_ACTIVE:-/run/ntp.active}
 LOCK=${NTP_DHCP_LOCK:-/run/ntp-dhcp.lock}
+FENCE=${NTP_DHCP_FENCE:-/run/ntp-dhcp.fence}
 WAIT=${NTP_DHCP_WAIT:-20}
 ONESHOT_WAIT=${NTP_DHCP_ONESHOT_WAIT:-15}
 MAX=4
@@ -177,7 +185,7 @@ locked() {
 		i=0
 		until flock -n 9; do
 			if [ $i -ge $((WAIT * 5)) ]; then
-				logger -t ntp-dhcp "a restart holds the lock; going on without it"
+				logger -t ntp-dhcp "a restart holds the lock; stopping without waiting for it"
 				break
 			fi
 			sleep 0.2
@@ -192,13 +200,17 @@ locked() {
 # reading only: what runs is taken from the daemon itself.
 launch() {
 	p=$(peers)
-	if [ -n "${NTP_DHCP_LOCKED:-}" ] && [ -z "${admin:-}" ]; then
-		[ -e "$ACTIVE" ] || return 3
-	else
-		echo "$p" > "$ACTIVE" 2>/dev/null
-	fi
-	# the daemon gets neither the lock nor the marker
-	( unset NTP_DHCP_LOCKED; "$@" $p 9>&- )
+	[ -z "${admin:-}" ] || echo "$p" > "$ACTIVE" 2>/dev/null
+	# the daemon gets neither lock nor the marker
+	(
+		flock 8
+		[ -e "$ACTIVE" ] || exit 3
+		unset NTP_DHCP_LOCKED
+		# not the subshell's last command: the shell would exec it, and
+		# 8>&- would then drop the fence before it ran
+		"$@" $p 8>&- 9>&-
+		exit $?
+	) 8>"$FENCE"
 	rc=$?
 	# a start forks the daemon: hold the lock until it is there, so a
 	# lease stored meanwhile is compared with it (the hook waits itself)
@@ -213,7 +225,11 @@ launch() {
 
 halt() {
 	rm -f "$ACTIVE"
-	"$@" 9>&-
+	(
+		flock 8 || exit
+		"$@" 8>&- 9>&-
+		exit $?
+	) 8>"$FENCE"
 }
 
 # This interface's list. The name comes from udhcpc; one that is not a

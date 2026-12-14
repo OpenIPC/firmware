@@ -42,8 +42,9 @@ bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 mkdir -p "$T/bin" "$T/etc" "$T/rom" "$T/run"
 for a in pidof timeout flock tr; do ln -s "$BB" "$T/bin/$a"; done
-# start-stop-daemon, held back SSD_DELAY s when that file exists
-printf '#!/bin/sh\n[ -e "$T/ssd_delay" ] && sleep "$(cat "$T/ssd_delay")"\nexec "%s" start-stop-daemon "$@"\n' "$BB" > "$T/bin/start-stop-daemon"
+# start-stop-daemon; a start (-S) is held back $(cat $T/ssd_delay) s when
+# that file exists, with $T/ssd_held there meanwhile
+printf '#!/bin/sh\ncase " $* " in *" -S "*) [ -e "$T/ssd_delay" ] && { : > "$T/ssd_held"; sleep "$(cat "$T/ssd_delay")"; rm -f "$T/ssd_held"; } ;; esac\nexec "%s" start-stop-daemon "$@"\n' "$BB" > "$T/bin/start-stop-daemon"
 printf '#!/bin/sh\necho "$*" >> "$T/log"\n' > "$T/bin/logger"
 chmod +x "$T/bin/start-stop-daemon" "$T/bin/logger"
 # ntpd: -q sleeps ONESHOT s and exits (the one-shot; with REEXEC it then
@@ -86,7 +87,7 @@ grep -q "$T/bin/ntp-peers" "$T/S49ntpd" || { echo "FAIL S49ntpd has no ntp-peers
 printf 'server 0.pool.ntp.org iburst\nserver 1.pool.ntp.org iburst\n' > "$T/rom/ntp.conf"
 cp "$T/rom/ntp.conf" "$T/etc/ntp.conf"
 export T PATH="$T/bin:$PATH" NTP_CONF="$T/etc/ntp.conf" NTP_ROM_CONF="$T/rom/ntp.conf" \
-	NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_DHCP_LOCK="$T/run/ntp-dhcp.lock" NTP_ACTIVE="$T/run/ntp.active"
+	NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_DHCP_LOCK="$T/run/ntp-dhcp.lock" NTP_DHCP_FENCE="$T/run/ntp-dhcp.fence" NTP_ACTIVE="$T/run/ntp.active"
 
 # a killed ntpd stays visible to pidof until it is reaped; count live ones
 daemon() { for p in $(pidof ntpd); do [ -e "$T/args.$p" ] && ! grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null && echo "$p"; done; }
@@ -319,10 +320,27 @@ IFACE=eth0 ONESHOT=0.2 event renew 192.0.2.43; sleep 2
 fresh 192.0.2.44
 hold
 t0=$(date +%s); NTP_DHCP_WAIT=2 sh "$T/S49ntpd" stop >/dev/null 2>&1; t1=$(date +%s)
-[ $((t1 - t0)) -le 5 ] && [ -z "$(daemon)" ] && grep -q "going on without it" "$T/log" &&
+[ $((t1 - t0)) -le 5 ] && [ -z "$(daemon)" ] && grep -q "stopping without waiting" "$T/log" &&
 	ok "stuck restart: the stop goes on after its wait, logged" || bad "stuck: $((t1 - t0)) s '$(daemon)' log '$(cat "$T/log")'"
 NTP_DHCP_LOCKED=1 sh "$T/S49ntpd" start >/dev/null 2>&1; sleep 1
 [ -z "$(daemon)" ] && ok "the stuck restart going on after the stop: no start" || bad "stuck start: '$(daemon)'"
+rm -f "$T/hold"; sleep 0.5
+# 31. the timeout path itself: a restart stuck holding the lock has checked
+#     the marker and is inside its start (held back 2 s) when the stop
+#     comes; the stop gives up waiting for the lock after 1 s, yet ntpd is
+#     not running once the stop returns, nor later
+fresh 192.0.2.48; stopall
+hold
+echo 2 > "$T/ssd_delay"
+NTP_DHCP_LOCKED=1 sh "$T/S49ntpd" start >/dev/null 2>&1 & w=$!
+# the start has passed its marker check and is in start-stop-daemon
+i=0; while [ ! -e "$T/ssd_held" ] && [ $i -lt 50 ]; do sleep 0.05; i=$((i + 1)); done
+[ -e "$T/ssd_held" ] || bad "precondition: the start never reached start-stop-daemon"
+NTP_DHCP_WAIT=1 sh "$T/S49ntpd" stop >/dev/null 2>&1
+a=$(count); wait $w; rm -f "$T/ssd_delay"; sleep 3
+[ "$a" = 0 ] && [ "$(count)" = 0 ] && ! ntp-peers wanted && grep -q "stopping without waiting" "$T/log" &&
+	ok "stop past its wait while a stuck restart starts ntpd: stopped, stays stopped" ||
+	bad "timeout path: at return $a, later $(count) daemon(s), log '$(cat "$T/log")'"
 rm -f "$T/hold"; sleep 0.5
 # 28. a one-shot that turns zombie while the restart waits for it: no wait
 #     on the zombie

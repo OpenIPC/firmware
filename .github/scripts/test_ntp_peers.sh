@@ -8,7 +8,7 @@ fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
 export NTP_CONF="$T/etc/ntp.conf" NTP_ROM_CONF="$T/rom/ntp.conf" NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_ACTIVE="$T/run/ntp.active" \
-	NTP_DHCP_LOCK="$T/lock"
+	NTP_DHCP_LOCK="$T/lock" NTP_DHCP_FENCE="$T/fence"
 reset() {
 	rm -rf "$T/etc" "$T/rom" "$T/run"; mkdir -p "$T/etc" "$T/rom" "$T/run"
 	printf 'server 0.pool.ntp.org iburst\nserver 1.pool.ntp.org iburst\n' > "$NTP_ROM_CONF"
