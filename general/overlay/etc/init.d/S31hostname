@@ -6,6 +6,10 @@
 # the SoC and cannot see the sensor on Sigmastar). Set once, then frozen by the
 # /etc/hostname.auto marker: editing /etc/hostname afterwards is never clobbered.
 #
+# A camera with a second sensor (sensor1: the Xiongmai V200 two-lens boards,
+# a Hi3519DV500 with SENSOR1 fitted) carries both, <soc>-<sensor>-<sensor1>,
+# so two cameras that differ only in their second lens are told apart too.
+#
 # One exception: the env soc names the image, and an image that serves several
 # dies (xm530_lite on an XM550, hi3516cv6xx on a CV610) would name every one of
 # them after itself. Such an image lists the other dies as SOC_ALIASES in
@@ -32,12 +36,19 @@ die_alias() {
 	echo "$1"
 }
 
+# A sensor variable as a hostname label: lower case, the control-line suffix
+# (imx335_mipi) dropped.
+env_sensor() {
+	fw_printenv -n "$1" 2>/dev/null | tr 'A-Z' 'a-z' | sed -e 's/_.*$//' -e 's/[^a-z0-9]//g'
+}
+
 start() {
 	[ -f "$MARK" ] && return 0
 
 	soc=$(fw_printenv -n soc 2>/dev/null | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
 	soc=$(die_alias "$soc")
-	sensor=$(fw_printenv -n sensor 2>/dev/null | tr 'A-Z' 'a-z' | sed -e 's/_.*$//' -e 's/[^a-z0-9]//g')
+	sensor=$(env_sensor sensor)
+	sensor1=$(env_sensor sensor1)
 
 	# No SoC: keep the build default (openipc-<soc>), try again next boot.
 	[ -n "$soc" ] || return 0
@@ -45,7 +56,7 @@ start() {
 	# with the full name, so retry next boot once it has been written to env.
 	[ -n "$sensor" ] || return 0
 
-	name="$soc-$sensor"
+	name="$soc-$sensor${sensor1:+-$sensor1}"
 
 	# A user who already renamed the box wins: freeze without renaming, but keep
 	# /etc/hosts consistent with the name they chose.
