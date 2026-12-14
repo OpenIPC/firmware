@@ -7,7 +7,8 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
-export NTP_CONF="$T/etc/ntp.conf" NTP_ROM_CONF="$T/rom/ntp.conf" NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_ACTIVE="$T/run/ntp.active"
+export NTP_CONF="$T/etc/ntp.conf" NTP_ROM_CONF="$T/rom/ntp.conf" NTP_DHCP_D="$T/run/ntp.dhcp.d" NTP_ACTIVE="$T/run/ntp.active" \
+	NTP_DHCP_LOCK="$T/lock"
 reset() {
 	rm -rf "$T/etc" "$T/rom" "$T/run"; mkdir -p "$T/etc" "$T/rom" "$T/run"
 	printf 'server 0.pool.ntp.org iburst\nserver 1.pool.ntp.org iburst\n' > "$NTP_ROM_CONF"
@@ -58,14 +59,21 @@ interface=wlan0 sh "$S" clear && bad "clear with nothing stored reported a chang
 reset; mkdir -p "$NTP_DHCP_D"; printf 'not-an-ip\n;rm -rf /\n' > "$NTP_DHCP"
 [ -z "$(peers)" ] && ok "a tampered store yields no peers" || bad "tampered: '$(peers)'"
 
-# start/changed: what the running daemon was started with
+# launch/stop: ntpd wanted or not; launch appends the peers to its command
 reset; dhcp "192.0.2.1"
-[ "$(sh "$S" start)" = "-p 192.0.2.1 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] && ok "start prints the peers" || bad "start"
-sh "$S" changed && bad "changed right after start" || ok "unchanged after start"
-dhcp "192.0.2.2"; sh "$S" changed && ok "a new lease list differs from the daemon's" || bad "changed not seen"
-sh "$S" start >/dev/null; interface=wlan0 sh "$S" clear; dhcp "192.0.2.2"
-sh "$S" changed && bad "lease lost and regained with the same list: changed" || ok "lost and regained with the same list: unchanged"
-rm -f "$NTP_ACTIVE"; reset; sh "$S" changed && bad "no daemon record, no peers: changed" || ok "no record and no peers: unchanged"
+sh "$S" launch sh -c 'echo "$*" > "$0"; exit 1' "$T/cmd"; rc=$?
+[ "$rc" = 1 ] && [ "$(cat "$T/cmd")" = "-p 192.0.2.1 -p 0.pool.ntp.org -p 1.pool.ntp.org" ] &&
+	ok "launch runs the command with the peers, its status kept" || bad "launch: rc $rc '$(cat "$T/cmd")'"
+sh "$S" wanted && ok "wanted after launch" || bad "not wanted after launch"
+sh "$S" stop; sh "$S" wanted && bad "wanted after stop" || ok "not wanted after stop"
+PATH="$T/nopidof:$PATH"; mkdir -p "$T/nopidof"; printf '#!/bin/sh\nexit 1\n' > "$T/nopidof/pidof"; chmod +x "$T/nopidof/pidof"
+sh "$S" changed && ok "no daemon: changed" || bad "no daemon reported unchanged"
+sh "$S" running && bad "running without a daemon" || ok "not running without a daemon"
+# a list being written, or left by an interrupted write, is not read
+reset; mkdir -p "$NTP_DHCP_D"; echo 192.0.2.77 > "$NTP_DHCP_D/.wlan0.123"
+[ -z "$(peers)" ] && ok "a staged list is not used" || bad "staged: '$(peers)'"
+dhcp "192.0.2.1"; [ "$(ls -A "$NTP_DHCP_D" | sort | tr '\n' ' ')" = ".wlan0.123 wlan0 " ] &&
+	ok "store leaves no staged file of its own" || bad "staged files: $(ls -A "$NTP_DHCP_D")"
 
 # one list per interface (dual mode)
 reset; dhcp "192.0.2.1" eth0; dhcp "192.0.2.2 192.0.2.1" wlan0

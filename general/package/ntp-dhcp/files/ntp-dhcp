@@ -2,29 +2,19 @@
 # udhcpc lease events to ntp-peers (ntp-dhcp package): the NTP servers of
 # DHCP option 42. default.script runs its drop-ins after its own case, so
 # after its one-shot ntpd -q has exited; another interface's one-shot may
-# still run. At boot no daemon runs yet; S49ntpd starts it with the stored
-# servers.
+# still run. At boot no daemon is wanted yet; S49ntpd starts it with the
+# stored servers.
 case "$1" in
 bound | renew) ntp-peers dhcp ;;
 # Only this interface's servers are removed; a running daemon keeps them
 # until the next lease. No restart here: udhcpc sends deconfig right before
-# a new lease, whose one-shot would meet a restart started now.
+# a new lease, and its one-shot would meet a restart started now.
 deconfig | leasefail | nak) ntp-peers clear; exit 0 ;;
 *) exit 0 ;;
 esac
-# S49ntpd finds its daemon by the name ntpd, which default.script's one-shot
-# ntpd -q has too: its start then reports "already running" and starts
-# nothing. Here the daemon is the ntpd without -q; the one-shots are waited
-# out (they end within their timeout) and the start repeated.
-daemon() {
-	for p in $(pidof ntpd); do
-		case " $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)" in
-		" " | *" -q "*) ;;
-		*) return 0 ;;
-		esac
-	done
-	return 1
-}
+# Wait for the one-shots: S49ntpd finds its daemon by the name ntpd, which
+# the one-shot ntpd -q has too, so a start during one reports "already
+# running" and starts nothing. They end within their timeout.
 oneshots_gone() {
 	for p in $(pidof ntpd); do
 		case " $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)" in
@@ -32,32 +22,38 @@ oneshots_gone() {
 		esac
 	done
 }
-# A running daemon took its peers when it started: restarted when they
-# changed, which also drops a lost lease's servers. Under one lock, in the
-# background: concurrent events of several interfaces run one after the
-# other, and the last one in finds the peers unchanged. PENDING marks a
-# restart of this hook that has not produced a daemon yet; the next lease
-# finishes it. Without it a missing daemon is left alone: S49ntpd stop.
-PENDING=${NTP_DHCP_PENDING:-/run/ntp-dhcp.pending}
+# While S49ntpd wants ntpd (started, not stopped): restart the daemon when
+# its servers differ from the stored ones, which also drops a lost lease's
+# servers, and start it when it is missing (lost to a one-shot, or gone).
+# Under one lock with S49ntpd's start and stop, in the background:
+# concurrent events of several interfaces run one after the other, and the
+# last one in finds nothing to do.
 (
 	flock 9
-	if [ -e "$PENDING" ] || { daemon && ntp-peers changed; }; then
-		: > "$PENDING"
+	export NTP_DHCP_LOCKED=1
+	ntp-peers wanted || exit 0
+	if ntp-peers running; then
+		ntp-peers changed || exit 0
 		# without the lock's descriptor: the new daemon must not hold it
 		/etc/init.d/S49ntpd restart 9>&-
-		n=0
-		while :; do
-			# a start forks the daemon in the background: give it time
-			# to appear before starting again, or there would be two
-			i=0
-			while ! daemon && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
-			daemon && break
-			[ $n -lt 3 ] || break
-			oneshots_gone
-			/etc/init.d/S49ntpd start 9>&-
-			n=$((n + 1))
-		done
-		daemon && rm -f "$PENDING"
+	else
+		oneshots_gone
+		/etc/init.d/S49ntpd start 9>&-
 	fi
+	n=0
+	while :; do
+		# a start forks the daemon in the background: give it time to
+		# appear before starting again, or there would be two
+		i=0
+		while ! ntp-peers running && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
+		ntp-peers running && exit 0
+		# a stop meanwhile is the owner's
+		[ $n -lt 3 ] && ntp-peers wanted || break
+		oneshots_gone
+		/etc/init.d/S49ntpd start 9>&-
+		n=$((n + 1))
+	done
+	ntp-peers wanted &&
+		logger -t ntp-dhcp "ntpd did not start; the next lease event tries again"
 ) 9>"${NTP_DHCP_LOCK:-/run/ntp-dhcp.lock}" >/dev/null 2>&1 &
 exit 0

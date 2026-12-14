@@ -2,14 +2,22 @@
 # ntp-peers - the NTP servers this camera uses, and the DHCP part of them.
 #
 #   ntp-peers         print the busybox ntpd peer arguments (may be empty)
-#   ntp-peers start   the same, and remember them as the running daemon's
-#                     (S49ntpd starts ntpd with this)
+#   ntp-peers launch CMD...
+#                     run CMD with those arguments appended (S49ntpd start:
+#                     its start-stop-daemon line) and mark ntpd as wanted
+#   ntp-peers stop    mark ntpd as no longer wanted (S49ntpd stop)
+#   ntp-peers wanted  exit 0 if S49ntpd started ntpd and has not stopped it
+#   ntp-peers running exit 0 if the ntpd daemon runs (not a one-shot -q)
 #   ntp-peers changed exit 0 if the peers now differ from the running
-#                     daemon's, 1 if not
+#                     daemon's (read from its command line), or none runs
 #   ntp-peers dhcp    store the servers of the current lease on $interface
 #                     ($ntpsrv and $interface, set by udhcpc; option 42); exit
 #                     0 if that interface's list changed, 1 if it did not
 #   ntp-peers clear   forget that interface's servers; exit 0 if there were any
+#
+# launch and stop take the lock the udhcpc hook holds while it restarts
+# ntpd (not when the hook itself calls S49ntpd: NTP_DHCP_LOCKED), so a start
+# or a stop never runs in the middle of a restart for a new lease.
 #
 # Each interface keeps its own list, as default.script keeps a resolv.conf
 # fragment per interface: in dual mode a leasefail on wlan0 must not take
@@ -35,6 +43,7 @@ CONF=${NTP_CONF:-/etc/ntp.conf}
 ROM_CONF=${NTP_ROM_CONF:-/rom/etc/ntp.conf}
 DHCP_D=${NTP_DHCP_D:-/run/ntp.dhcp.d}
 ACTIVE=${NTP_ACTIVE:-/run/ntp.active}
+LOCK=${NTP_DHCP_LOCK:-/run/ntp-dhcp.lock}
 MAX=4
 
 # A dotted IPv4 address and nothing else. The value comes off the network and
@@ -90,7 +99,8 @@ store() {
 	done
 	[ -n "$new" ] || { clear; return; }
 	mkdir -p "$DHCP_D" || return 1
-	tmp="$DHCP.$$"
+	# staged under a dot name: peers() reads only finished lists
+	tmp="$DHCP_D/.${DHCP##*/}.$$"
 	for s in $new; do echo "$s"; done > "$tmp" || { rm -f "$tmp"; return 1; }
 	if [ -f "$DHCP" ] && cmp -s "$tmp" "$DHCP"; then
 		rm -f "$tmp"
@@ -104,6 +114,61 @@ clear() {
 	rm -f "$DHCP"
 }
 
+# The daemon: an ntpd without -q. default.script's one-shot ntpd -q has the
+# same name, so pidof alone cannot tell them apart. Sets $cmd to its command
+# line.
+running() {
+	for p in $(pidof ntpd); do
+		cmd=$(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null)
+		case " $cmd" in
+			" " | *" -q "*) ;;
+			*) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# the -p arguments the running daemon was started with
+current() {
+	set -f
+	set -- $cmd
+	out=
+	while [ $# -gt 1 ]; do
+		[ "$1" = -p ] && { out="$out -p $2"; shift; }
+		shift
+	done
+	echo ${out# }
+}
+
+locked() {
+	if [ -n "${NTP_DHCP_LOCKED:-}" ]; then
+		"$@"
+	else
+		( flock 9 && "$@" ) 9>"$LOCK"
+	fi
+}
+
+# ACTIVE marks ntpd as wanted; it holds the peers of the last start, for
+# reading only: what runs is taken from the daemon itself.
+launch() {
+	p=$(peers)
+	echo "$p" > "$ACTIVE" 2>/dev/null
+	# the daemon gets neither the lock nor the hook's marker
+	( unset NTP_DHCP_LOCKED; "$@" $p 9>&- )
+	rc=$?
+	# a start forks the daemon: hold the lock until it is there, so a
+	# lease stored meanwhile is compared with it (the hook waits itself)
+	i=0
+	[ -n "${NTP_DHCP_LOCKED:-}" ] && i=50
+	while [ $rc = 0 ] && ! running && [ $i -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	return $rc
+}
+
+unwant() { rm -f "$ACTIVE"; }
+
 # This interface's list. The name comes from udhcpc; one that is not a
 # plain interface name is not used as a file name.
 case ${interface:-} in
@@ -113,15 +178,13 @@ esac
 
 case "$1" in
 	"") peers ;;
-	start)
-		p=$(peers)
-		echo "$p" > "$ACTIVE" 2>/dev/null
-		echo $p
-		;;
-	changed)
-		[ "$(peers)" != "$(cat "$ACTIVE" 2>/dev/null)" ]
-		;;
+	launch) shift; locked launch "$@" ;;
+	# at once, so a restart in progress sees it, and again under the lock
+	stop) unwant; locked unwant ;;
+	wanted) [ -e "$ACTIVE" ] ;;
+	running) running ;;
+	changed) ! running || [ "$(peers)" != "$(current)" ] ;;
 	dhcp) store ;;
 	clear) clear ;;
-	*) echo "Usage: $0 [start|changed|dhcp|clear]" >&2; exit 2 ;;
+	*) echo "Usage: $0 [launch CMD...|stop|wanted|running|changed|dhcp|clear]" >&2; exit 2 ;;
 esac
