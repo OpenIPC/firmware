@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.100
+scr_version=1.0.101
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2454,12 +2454,19 @@ mmz_free_region() {
 		# row whose range will not parse is a pool of unknown extent: refused.
 		bad=0
 		while read -r p; do
+			case "$p" in
+				*'Pool-'[0-9]*) ;;
+				*) continue ;;
+			esac
+			case "$p" in
+				*'[free]'*) continue ;;
+			esac
 			plo=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\1/p')
 			phi=$(echo "$p" | sed -n 's/.*Phy\[0x\([0-9A-Fa-f]*\)~0x\([0-9A-Fa-f]*\).*/\2/p')
 			[ -n "$plo" ] && [ -n "$phi" ] || { bad=1; break; }
 			[ "$((0x$plo))" -lt "$end" ] && [ "$((0x$phi))" -gt "$start" ] && bad=1
 		done <<EOF
-$(printf '%s\n' "$info" | grep 'Pool-[0-9]' | grep -v '\[free\]')
+$info
 EOF
 		[ "$bad" = 1 ] && return 1
 		echo "$start $((end - start))"

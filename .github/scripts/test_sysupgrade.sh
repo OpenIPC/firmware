@@ -6360,6 +6360,10 @@ cp "$HDAL_DIR/stopped" "$HDAL_DIR/dual_ddr"
 cp "$HDAL_DIR/stopped" "$HDAL_DIR/malformed"
 printf '   Pool-05: Phy[?~?], Vir[0x87000000~0x87100000] Size=0x00100000, vdoenc.o[0].max\n' >> "$HDAL_DIR/malformed"
 printf '   Pool-05: Phy[0x10000000~0x12000000], Vir[0x90000000~0x92000000] Size=0x02000000, ddr2 pool\n' >> "$HDAL_DIR/dual_ddr"
+cat > "$HDAL_DIR/all_free" <<'HDAL_EOF'
+DDR1: Phy[0x03000000~0x08000000], Vir[0x84000000~0x89000000] Size=0x05000000
+   Pool-00: Phy[0x03001800~0x07FFF800], Vir[0x84001800~0x88FFF800] Size=0x04FFE000, [free]
+HDAL_EOF
 
 mmz_fn=$(sed -n '/^mmz_free_region()/,/^}/p' "$SRC")
 hdal_out=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/stopped" dash -c "$mmz_fn; mmz_free_region" 3>/dev/null)
@@ -6382,6 +6386,10 @@ if HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/malformed" dash -c "$mm
 else
     ok "mmz_free_region refuses a Novatek map with a pool row it cannot parse"
 fi
+hdal_all_free=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$HDAL_DIR/all_free" dash -c "$mmz_fn; mmz_free_region" 3>/dev/null)
+[ "$hdal_all_free" = "50339840 83873792" ] \
+    && ok "mmz_free_region accepts a Novatek map where every pool is freed (only [free] row)" \
+    || bad "mmz_free_region failed on all-free Novatek map: [$hdal_all_free]"
 rm -rf "$HDAL_DIR"
 
 msp=$(awk '/^mmz_stage_possible\(\)/,/^}/' "$SRC")
