@@ -21,6 +21,8 @@ package's prebuilt modules are.
 | `kmod/sensor.ko` | `gk710x-linux/linux/kernel/drv/sensors/sensor/sensor.ko` | `f69f8aef41de083732fb9e9266c6dd5418f70c88390201f0404c426d89cfe1db` |
 | `sensor/gc1034_ex.ko` | `gk710x-linux/linux/kernel/drv/sensors/gc1034_ex/gc1034_ex.ko` | `05fe3c2caa0759198eeef6a96bf2409ea539eeba0829619b1d52a1eb5ffc1052` |
 | `sensor/sc1135_ex.ko` | `gk710x-linux/linux/kernel/drv/sensors/sc1135_ex/sc1135_ex.ko` | `84f286911d52f1ffb8212ce30136822ad8b135dedf98ec202a0cd4f57f614ef3` |
+| `sensor/ov9732_hw.bin` | `gk710x-linux/imageC/sensor_drv/bin/ov9732_hw.bin` | `0d5bf07d7378d0d9eb59961dce22d9e5a8c8b398cbe75f23dd3be4dcb3356083` |
+| `sensor/ov9732.bin` | `gk710x-linux/imageC/sensor_params/configs/sensors/ov9732.bin` | `8d3f392c521c0b7f2622387136e3abf8709f5ddd4e705104ab73e73aface8b65` |
 | `lib/libadi.so` | `gk710x-linux/adi/lib/uClibc/libadi.so` | `c75900486764fd12d1040e56fdeed1e5f2c21c96d0a4b2800a11b4ac320ec260` |
 | `lib/libimage.so` | `gk710x-linux/imageC/image_lib/lib/uClibc/libimage.so` | `278527ec31c47a131ac94c20c23d3af7409093b4de9b143ed2b972e807cda420` |
 | `fw/gk_fw_7102c_a.bin` | `gk710x-linux/linux/kernel/drv/firmware/gk_fw_7102c_a.bin` | `6e584316db2034e1cb61462076e7b644f8b525568480ed34325323f77d5e98d8` |
@@ -31,6 +33,19 @@ package's prebuilt modules are.
 The three `sensor_params` files are the ISP parameters libimage loads from
 `/etc/sensors` at startup; without them it fails with `no ISP parameters
 for sensor jxf37` (-8015) even with `jxf37.bin` on the image.
+
+The two OV9732 files are for gk7102ca (OpenIPC/firmware#3255). `sensor.ko`
+drives the OV9732 alone, so there is no `ov9732_ex.ko`.
+- `ov9732_hw.bin` is the SDK's build of
+  `gk710x-linux/imageC/sensor_drv/drv/ov9732_reg_tbl.c` (`$Id:
+  ov9732_reg_tbl.c 11914 2017-05-08`, `file_date 0x20161014`), which is in
+  the same tarball.
+- `ov9732.bin` holds the imageC ISP parameters, and the SDK ships no
+  generator for them.
+
+On an SDK change, copy both again from the new tarball rather than
+rebuilding them. The older `files/sensor/config/ov9732.bin` (2022) is a
+different format and stays with the other gk710x images.
 
 ## `kmod/hal.ko`
 

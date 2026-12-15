@@ -84,6 +84,10 @@ define GOKE_OSDRV_GK710X_INSTALL_MEDIA
 	fi
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.4.43-Goke/goke $(GOKE_OSDRV_GK710X_SDK21)/kmod/*.ko
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.4.43-Goke/goke $(GOKE_OSDRV_GK710X_SDK21)/sensor/*.ko
+	# OV9732 (#3255): the sensor.ko table and the imageC ISP parameters of
+	# the same SDK; there is no ov9732_ex.ko, sensor.ko drives it alone.
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_SDK21)/sensor/ov9732.bin
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_SDK21)/sensor/ov9732_hw.bin
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(GOKE_OSDRV_GK710X_SDK21)/lib/*.so
 endef
