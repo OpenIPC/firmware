@@ -185,6 +185,27 @@ if [ "$1" = "atbm603x-ak3918ev300l-hvt3610s3" ]; then
 	exit 0
 fi
 
+# AK3918AV100 oQo ICF001 Tivi: an RTL8733BU on USB, powered from GPIO 98 --
+# the line the EVB drives as mmc2's SDIO card power, which this board has no
+# use for (no SDIO device), so the rail is raised from here, as the stock
+# firmware does from userspace. ak_hcd comes from /etc/modules, so the USB
+# host is already up when S40network runs this: with the rail rising after
+# probe the host picks the dongle up as a hot-plug, and wlan0 needs the
+# enumeration and the firmware load on top, so wait for it -- there is no
+# wired port to fall back to.
+if [ "$1" = "rtl8733bu-oqo-icf001" ]; then
+	set_gpio 98 1
+	modprobe 8733bu || exit 1
+	# wlan0 appears once the dongle has enumerated and taken its firmware
+	i=0
+	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 15 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -e /sys/class/net/wlan0 ]
+	exit $?
+fi
+
 # GK7205V300 Vase
 if [ "$1" = "rtl8811cu-gk7205v300-vase" ]; then
 	devmem 0x100c0080 32 0x0
