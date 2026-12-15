@@ -12,7 +12,7 @@ BR2_OPENIPC_VARIANT="lite"
 BR2_aarch64=y
 BR2_cortex_a53=y
 
-# Toolchain -- aarch64 musl, 5.15 kernel headers
+# Toolchain -- aarch64 musl; its kernel headers are 5.15's, the kernel is 4.19
 BR2_TOOLCHAIN_EXTERNAL=y
 BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
 BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
@@ -31,7 +31,7 @@ BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/ax630c.lite.config"
 BR2_LINUX_KERNEL_IMAGE=y
 BR2_LINUX_KERNEL_DTS_SUPPORT=y
-BR2_LINUX_KERNEL_INTREE_DTS_NAME="axera/ax630c-maixcam2"
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="axera/AX630C_sipeed_maixcam2_arm64_k419"
 
 # SD card: sdcard.img, p1 FAT16 with Image and the DTB, p2 the ext4 rootfs
 # mounted read-write (root=/dev/mmcblk1p2 rootfstype=ext4 rw rootwait).
@@ -54,10 +54,11 @@ BR2_PACKAGE_UBOOT_TOOLS=y
 BR2_PACKAGE_ZLIB=y
 
 # Packages
-# The Xiongmai IVG-A6 AX620E media modules (5.15.73), tried on the AX630C.
+# The SDK V3.0.0 AX620E-family media modules (4.19.125).
 # The Sipeed MaixCAM2's sensor is the SC850SL; install only its files.
 BR2_OPENIPC_SNS_MODEL="sc850sl"
 BR2_PACKAGE_AXERA_OSDRV_AX620E=y
+BR2_PACKAGE_AXERA_OPENSDK=y
 BR2_PACKAGE_DROPBEAR_OPENIPC=y
 BR2_PACKAGE_IPCTOOL=y
 BR2_PACKAGE_LIBCURL_OPENIPC=y

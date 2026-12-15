@@ -52,16 +52,11 @@ insert_ko() {
 	cmm_start=$(printf '0x%x' $((0x40000000 + os_mem * 1024 * 1024)))
 	cmm_size=$((mem_total - os_mem))M
 
-	load XmCommon
-	load XmDemux
-	load XmGpio
-
 	load ax_sys
 	load ax_cmm cmmpool=anonymous,0,$cmm_start,$cmm_size || return 1
 	load ax_pool
 	load ax_base
 	load ax_npu
-	load ax_vo
 	load ax_ivps
 	load ax_vpp
 	load ax_gdc
@@ -72,16 +67,14 @@ insert_ko() {
 	load ax_proton
 	load ax_audio
 	load ax_vdec
+	load ax_ive
 
-	load XmGpioI2c
-	load XmIrCut
 	return $failed
 }
 
 remove_ko() {
-	for m in XmIrCut XmGpioI2c ax_vdec ax_audio ax_proton ax_mipi_rx ax_jenc \
-		ax_venc ax_tdp ax_gdc ax_vpp ax_ivps ax_vo ax_npu ax_base ax_pool \
-		ax_cmm ax_sys XmGpio XmDemux XmCommon; do
+	for m in ax_ive ax_vdec ax_audio ax_proton ax_mipi_rx ax_jenc ax_venc \
+		ax_tdp ax_gdc ax_vpp ax_ivps ax_npu ax_base ax_pool ax_cmm ax_sys; do
 		rmmod $m 2>/dev/null
 	done
 }

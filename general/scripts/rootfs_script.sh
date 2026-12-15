@@ -24,7 +24,7 @@ date +TIME_STAMP=%s >> ${FILE}
 # whose recipe changed, so it is removed here on every build.
 rm -f ${TARGET_DIR}/etc/majestic.yaml
 
-CONF="OSDRV_T30=y|OSDRV_V85X=y|LIBV4L=y|MAVLINK_ROUTER=y|RUBYFPV=y|ONYXFPV=y|WIFIBROADCAST=y|WIFIBROADCAST_NG=y|AUDIO_PROCESSING_OPENIPC=y"
+CONF="AXERA_OSDRV_AX620E=y|OSDRV_T30=y|OSDRV_V85X=y|LIBV4L=y|MAVLINK_ROUTER=y|RUBYFPV=y|ONYXFPV=y|WIFIBROADCAST=y|WIFIBROADCAST_NG=y|AUDIO_PROCESSING_OPENIPC=y"
 if ! grep -qP ${CONF} ${BR2_CONFIG}; then
 	if grep -q "USES_GLIBC=y" "${BR2_CONFIG}"; then
 		# A glibc board used to keep libstdc++ unconditionally, because its

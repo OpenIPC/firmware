@@ -1,27 +1,26 @@
 config BR2_PACKAGE_AXERA_OSDRV_AX620E
 	bool "axera-osdrv-ax620e"
+	select BR2_PACKAGE_GLIBC_COMPAT
+	select BR2_PACKAGE_TINYALSA
+	select BR2_PACKAGE_LIBSAMPLERATE
 	help
-	  Axera AX620E (AX630C/AX620E, Cortex-A53) kernel modules. VIN/CSI2
-	  capture, the VC8000E encoder and Hantro decoder, and EIP-130
-	  crypto build from source as part of the axera-ax620e kernel
-	  branch; the ISP 3A (ax_proton.ko), NPU (ax_npu.ko) and the rest of
-	  the vendor codec stack are closed binaries shipped in this
-	  package at kernel 5.15.73's vermagic, from the stock Xiongmai
-	  IVG-A6 firmware.
+	  Axera AX620E-family vendor stack, SDK V3.0.0_20250319114413
+	  (msp/out/arm64_glibc and the SDK's 4.19.125 ko build): the kernel modules
+	  at 4.19.125's vermagic, their arm64 userspace libraries
+	  (glibc-linked, run through glibc-compat), load_axera, and the
+	  ISP tuning bins for BR2_OPENIPC_SNS_MODEL. The sensor libraries
+	  are built from source by axera-opensdk.
 
-	  Sensor libraries and ISP tuning in files/sensor are installed for
-	  the board's BR2_OPENIPC_SNS_MODEL: SC450AI (ax620e_lite) from the
-	  same stock firmware, and SC850SL (ax630c_lite, the Sipeed MaixCAM2)
-	  from the public Axera AX620E BSP SDK (libsns_sc850sl.so) with its
-	  SDR tuning from the MaixCAM2 SDK (sc850sl_sdr.bin).
+	  libax_audio captures and plays through ALSA with tinyalsa and
+	  resamples with libsamplerate; both are built here with musl, at
+	  the SDK's versions (2.0.0, 0.2.2).
 
 config BR2_PACKAGE_AXERA_OSDRV_AX620E_AI_ISP
-	bool "AI-ISP model"
+	bool "AI-ISP models"
 	depends on BR2_PACKAGE_AXERA_OSDRV_AX620E
 	help
-	  Install the stock firmware's AI-ISP (NPU denoise) model for the
-	  SC450AI, 4.4 MB (about 1.3 MB in the xz squashfs), under
-	  /etc/sensors/ai_isp with /mnt/custom/ai_isp linked to it. Off by
-	  default: it would leave the 16 MB NOR lite image's 5 MB rootfs
-	  slot too little room for a streamer. The tuning bins work
-	  without it, with AI-ISP off.
+	  Install the SDK's AI-ISP (NPU denoise) models for the SC450AI's
+	  SDR and HDR tuning, 5 MB (about 1.6 MB in the xz squashfs),
+	  under /etc/sensors/ai_isp with /opt/etc/models/aiisp linked to
+	  it. The ISP runs them on the NPU when a pipe enables AI-ISP; the
+	  tuning bins work without them, with AI-ISP off.

@@ -1,0 +1,23 @@
+From: Dmitry Ermakov <7954832+dimerr@users.noreply.github.com>
+Subject: pcm: pcm_state() reads the state without writing the pointers
+
+Where the kernel does not let the status and control pages be mmapped
+(ARM, arm64), tinyalsa keeps them in a SYNC_PTR buffer, and
+pcm_state() synced it with flags 0: that writes tinyalsa's appl_ptr and
+avail_min into the kernel. pcm_readi()/pcm_writei() ask for the state
+before every transfer, so the kernel's application pointer went back
+each time and a capture returned at once with a buffer of stale data.
+Ask for the kernel's appl_ptr and avail_min instead, as upstream does
+after 2.0.0.
+
+--- a/src/pcm.c	2026-12-15 20:17:35.639929505 +0000
++++ b/src/pcm.c	2026-12-15 20:17:35.657632763 +0000
+@@ -1404,7 +1404,7 @@
+ 
+ int pcm_state(struct pcm *pcm)
+ {
+-    int err = pcm_sync_ptr(pcm, 0);
++    int err = pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN);
+     if (err < 0)
+         return err;
+ 

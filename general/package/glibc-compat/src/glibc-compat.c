@@ -40,6 +40,26 @@
  * and st_mode bits, so the precise byte offsets of timespecs etc. are
  * not exercised on this ABI.
  */
+#ifdef __aarch64__
+/* glibc's aarch64 struct stat is the kernel's generic one, as musl's */
+int __xstat(int ver, const char *path, struct stat *buf)
+{
+	(void)ver;
+	return stat(path, buf);
+}
+
+int __lxstat(int ver, const char *path, struct stat *buf)
+{
+	(void)ver;
+	return lstat(path, buf);
+}
+
+int __fxstat(int ver, int fd, struct stat *buf)
+{
+	(void)ver;
+	return fstat(fd, buf);
+}
+#else
 /*
  * glibc on ARM 32-bit defines st_atime/st_mtime/st_ctime as macros expanding
  * to st_atim.tv_sec etc. Build the structure with raw timestamp fields named
@@ -120,6 +140,8 @@ int __fxstat(int ver, int fd, struct glibc_stat *buf)
 		fill_stat(buf, &mst);
 	return r;
 }
+
+#endif
 
 int __isoc99_sscanf(const char *str, const char *fmt, ...)
 {
@@ -259,3 +281,73 @@ void *mm32(void *addr, size_t len, int prot, int flags, int fd, long offset)
 {
 	return mmap(addr, len, prot, flags, fd, (off_t)(unsigned long)offset);
 }
+
+#ifdef __aarch64__
+#include <signal.h>
+#include <sys/socket.h>
+
+long _IO_ftell(FILE *fp)
+{
+	return ftell(fp);
+}
+
+int __close(int fd)
+{
+	return close(fd);
+}
+
+int __connect(int fd, const struct sockaddr *addr, socklen_t len)
+{
+	return connect(fd, addr, len);
+}
+
+pid_t __getpid(void)
+{
+	return getpid();
+}
+
+void *__mempcpy(void *dst, const void *src, size_t n)
+{
+	return mempcpy(dst, src, n);
+}
+
+int __pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
+{
+	return pthread_key_create(key, destructor);
+}
+
+int __pthread_mutex_lock(pthread_mutex_t *m)
+{
+	return pthread_mutex_lock(m);
+}
+
+int __pthread_mutex_unlock(pthread_mutex_t *m)
+{
+	return pthread_mutex_unlock(m);
+}
+
+int __sigaction(int sig, const struct sigaction *act, struct sigaction *old)
+{
+	return sigaction(sig, act, old);
+}
+
+int __socket(int domain, int type, int protocol)
+{
+	return socket(domain, type, protocol);
+}
+
+int __vfprintf_chk(FILE *fp, int flag, const char *fmt, va_list ap)
+{
+	(void)flag;
+	return vfprintf(fp, fmt, ap);
+}
+
+#endif
+
+#ifdef __LP64__
+#undef mmap64
+void *mmap64(void *addr, size_t len, int prot, int flags, int fd, off_t off)
+{
+	return mmap(addr, len, prot, flags, fd, off);
+}
+#endif
