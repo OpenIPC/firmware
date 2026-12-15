@@ -25,6 +25,12 @@ set_sensor() {
 			[ "$(fw_printenv -n soc)" = "ssc325de" ] && IFACE=parl
 			insmod $MODULE/sensor_${SENSOR}_${IFACE:-mipi}.ko chmap=1
 			;;
+		sc2235e)
+			# ipctool reads 0x2232 off this die, which is the id it labels
+			# SC2235E; the part is a SmartSens SC2231 and its driver ships
+			# under that name, so the module is named outright, not from $SENSOR.
+			insmod $MODULE/sensor_sc2231_mipi.ko chmap=1
+			;;
 		*)
 			echo -e "\n\e[1;31mUNSUPPORTED sensor - $SENSOR\e[0m\n" | logger -s -t OpenIPC
 			;;
