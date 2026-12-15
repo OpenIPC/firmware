@@ -30,12 +30,15 @@ log log_ksize=4096
 ms max_channels=8
 em max_channels=8
 lcd_codec
-nvt_tve100
+nvt_tve100 hotplug_enable=0
 nvt_hdmi20
 flcd300-common
 flcd300-pip suspend_state=1
 flcd200-common
 flcd200-pip suspend_state=1
+fvideo
+vcap316_common
+vcap316_host0
 vpe321_drv
 kflow_vpe mod_init=1 max_chip_num=1 max_eng_num=1 max_minor_num=255 max_md_lv_num=16 max_total_cam_ch=45
 nvt_audio
@@ -44,7 +47,7 @@ audcodec68
 kdrv_jpg
 h26xenc h26x_enc_max_width=2560 h26x_enc_max_height=1440 max_total_cam_ch=29
 kflow_videoenc
-h26xdec h26xd_max_width=2560 h26xd_max_height=1440 max_total_cam_ch=20
+h26xdec h26xd_max_width=3840 h26xd_max_height=2160 max_total_cam_ch=20
 kflow_videodec
 kdrv_osg
 kflow_osg
