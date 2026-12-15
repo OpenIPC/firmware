@@ -282,6 +282,7 @@ void *mm32(void *addr, size_t len, int prot, int flags, int fd, long offset)
 	return mmap(addr, len, prot, flags, fd, (off_t)(unsigned long)offset);
 }
 
+#ifdef __aarch64__
 #include <signal.h>
 #include <sys/socket.h>
 
@@ -340,6 +341,8 @@ int __vfprintf_chk(FILE *fp, int flag, const char *fmt, va_list ap)
 	(void)flag;
 	return vfprintf(fp, fmt, ap);
 }
+
+#endif
 
 #ifdef __LP64__
 #undef mmap64

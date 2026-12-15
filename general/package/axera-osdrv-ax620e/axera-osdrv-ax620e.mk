@@ -6,7 +6,7 @@
 
 AXERA_OSDRV_AX620E_VERSION =
 AXERA_OSDRV_AX620E_SITE =
-AXERA_OSDRV_AX620E_LICENSE = GPL-2.0 (open drivers), proprietary (ax_proton/ax_npu)
+AXERA_OSDRV_AX620E_LICENSE = Axera proprietary (binaries from SDK V3.0.0_20250319114413)
 
 define AXERA_OSDRV_AX620E_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/4.19.125/axera

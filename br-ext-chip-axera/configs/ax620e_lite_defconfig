@@ -12,7 +12,7 @@ BR2_OPENIPC_FLASH_SIZE="16"
 BR2_aarch64=y
 BR2_cortex_a53=y
 
-# Toolchain -- aarch64 musl, 5.15 kernel headers
+# Toolchain -- aarch64 musl; its kernel headers are 5.15's, the kernel is 4.19
 BR2_TOOLCHAIN_EXTERNAL=y
 BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
 BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
@@ -35,6 +35,7 @@ BR2_LINUX_KERNEL_DTS_SUPPORT=y
 BR2_LINUX_KERNEL_INTREE_DTS_NAME="axera/AX620Q_xm_ipc_arm64_k419"
 BR2_OPENIPC_ARM64_UIMAGE_COMP="lzma"
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"
+BR2_OPENIPC_NOR_FIRMWARE_OFFSET=0x60000
 
 # Filesystem
 BR2_PACKAGE_BUSYBOX_CONFIG="$(BR2_EXTERNAL)/package/busybox/busybox.config"

@@ -4,7 +4,8 @@ config BR2_PACKAGE_AXERA_OSDRV_AX620E
 	select BR2_PACKAGE_TINYALSA
 	select BR2_PACKAGE_LIBSAMPLERATE
 	help
-	  Axera AX620E-family vendor stack, SDK V3.0.0: the kernel modules
+	  Axera AX620E-family vendor stack, SDK V3.0.0_20250319114413
+	  (msp/out/arm64_glibc and the SDK's 4.19.125 ko build): the kernel modules
 	  at 4.19.125's vermagic, their arm64 userspace libraries
 	  (glibc-linked, run through glibc-compat), load_axera, and the
 	  ISP tuning bins for BR2_OPENIPC_SNS_MODEL. The sensor libraries
