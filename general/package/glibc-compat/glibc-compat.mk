@@ -34,6 +34,10 @@ define GLIBC_COMPAT_INSTALL_TARGET_CMDS
 	ln -sf libc.so $(TARGET_DIR)/lib/libm.so.6
 	ln -sf libc.so $(TARGET_DIR)/lib/ld-linux.so.3
 	ln -sf libc.so $(TARGET_DIR)/lib/ld-linux-armhf.so.3
+	ln -sf libc.so $(TARGET_DIR)/lib/libpthread.so.0
+	ln -sf libc.so $(TARGET_DIR)/lib/libdl.so.2
+	ln -sf libc.so $(TARGET_DIR)/lib/librt.so.1
+	$(if $(BR2_aarch64),ln -sf libc.so $(TARGET_DIR)/lib/ld-linux-aarch64.so.1)
 endef
 
 $(eval $(generic-package))
