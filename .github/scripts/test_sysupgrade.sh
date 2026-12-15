@@ -1125,6 +1125,33 @@ else
 fi
 rm -f "$SB/bin/df"
 
+# Fitting the images alone is not room. The run writes to /tmp alongside tar
+# (its unpack list, its log, the services restarted around it), so an unpack
+# that fits by less than the reserve is short too: on an XM510 at mem=20M the
+# images measured 4410 KB against 4420 KB free, passed, and tar then ran out of
+# room mid-member. With the reserve counted, that cap is raised instead.
+reset_env
+make_archive "$K" "$R"
+tgz_kb=$(( $(od -An -tu4 -j $(( $(stat -c %s "$SB/tmp/fw.tgz") - 4 )) -N4 "$SB/tmp/fw.tgz") / 1024 ))
+stub df "echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'tmpfs 13564 100 $((tgz_kb + 10)) 1% /tmp'"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
+    printf '%s' "$OUT" | grep -q "Raised the .*/tmp cap from 13564 KB"; then
+    ok "an unpack that fits /tmp by less than the reserve raises the cap"
+else
+    bad "images + 10 KB free -> expected the cap raised, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
+fi
+reset_env
+make_archive "$K" "$R"
+stub df "echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'tmpfs 13564 100 $((tgz_kb + 513)) 1% /tmp'"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && ! grep -q "remount.*size=" "$SB/tmp/flash.log"; then
+    ok "...and one that fits with the reserve to spare leaves the cap alone"
+else
+    bad "images + 513 KB free -> expected no remount, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
+fi
+rm -f "$SB/bin/df"
+
 # An archive in /tmp that cannot be unpacked beside majestic gets majestic
 # stopped by check_unpack_ram anyway; asking it into upgrade mode first is
 # what an XM510 at mem=18M could not afford -- majestic, a minute old, was
