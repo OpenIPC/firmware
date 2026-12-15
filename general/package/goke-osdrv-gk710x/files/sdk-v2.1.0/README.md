@@ -34,6 +34,19 @@ The three `sensor_params` files are the ISP parameters libimage loads from
 `/etc/sensors` at startup; without them it fails with `no ISP parameters
 for sensor jxf37` (-8015) even with `jxf37.bin` on the image.
 
+The two OV9732 files are for gk7102ca (OpenIPC/firmware#3255). `sensor.ko`
+drives the OV9732 alone, so there is no `ov9732_ex.ko`.
+- `ov9732_hw.bin` is the SDK's build of
+  `gk710x-linux/imageC/sensor_drv/drv/ov9732_reg_tbl.c` (`$Id:
+  ov9732_reg_tbl.c 11914 2017-05-08`, `file_date 0x20161014`), which is in
+  the same tarball.
+- `ov9732.bin` holds the imageC ISP parameters, and the SDK ships no
+  generator for them.
+
+On an SDK change, copy both again from the new tarball rather than
+rebuilding them. The older `files/sensor/config/ov9732.bin` (2022) is a
+different format and stays with the other gk710x images.
+
 ## `kmod/hal.ko`
 
 sha256 `fc3326118dda2f6f6e6ef123d3f33894bfa0a7b8a6301e715b925798f1bf976e`.
