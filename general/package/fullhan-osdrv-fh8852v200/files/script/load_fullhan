@@ -147,4 +147,5 @@ insmod jpeg.ko
 # far less in, needs it, and without it every frame is "Unreal Bgm" in
 # /proc/driver/enc. Loaded it takes nothing from the media pool until an
 # application asks for it.
-insmod bgm.ko
+insmod bgm.ko ||
+	logger -s -t load_fullhan "bgm.ko did not load: the encoder's smart mode is unavailable"
