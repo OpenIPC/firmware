@@ -1,0 +1,21 @@
+From: Dmitry Ermakov <7954832+dimerr@users.noreply.github.com>
+Subject: meson: install attributes.h and plugin.h
+
+pcm.h includes <tinyalsa/attributes.h>, and plugin.h is public API, but
+the meson build installs neither, so nothing builds against the staged
+headers. Upstream installs both after 2.0.0.
+
+--- a/include/tinyalsa/meson.build	2026-12-15 20:34:17.751398733 +0000
++++ b/include/tinyalsa/meson.build	2026-12-15 20:34:17.763188050 +0000
+@@ -1,9 +1,11 @@
+ tinyalsa_headers = [
+   'asoundlib.h',
++  'attributes.h',
+   'interval.h',
+   'limits.h',
+   'mixer.h',
+   'pcm.h',
++  'plugin.h',
+   'version.h'
+ ]
+ 
