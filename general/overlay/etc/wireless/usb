@@ -571,7 +571,7 @@ fi
 # wired port instead of an ifup of a wlan0 that does not exist.
 if [ "$1" = "rtl8733bu-fh8852v200" ]; then
 	modprobe dwc2 || exit 1
-	modprobe 8733bu || exit 1
+	modprobe 8733bu rtw_power_mgnt=0 || exit 1
 	# wlan0 appears once the dongle has enumerated and taken its firmware
 	i=0
 	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 10 ]; do
