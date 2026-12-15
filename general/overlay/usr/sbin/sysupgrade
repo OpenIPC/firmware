@@ -2740,25 +2740,21 @@ tar_excludes() {
 	return 0
 }
 
-# Of an unpack measured as $1 KB, the part tar_excludes leaves -- $2 says what
-# was measured: "unpacked" (the gzip trailer) or "packed" (Content-Length).
+# Of an unpack measured as $1 KB, what lands in /tmp -- $2 says what was
+# measured: "unpacked" (the gzip trailer) or "packed" (Content-Length).
 #
-# A UBIFS NAND package holds each volume image twice -- alone, and again inside
-# rootfs.ubi -- so the two this run keeps are about half of the unpacked total
-# (48% on the gk7205v500 image). Against the PACKED size they are more: a UBIFS
-# image pads every LEB with 0xFF, which gzip takes almost nothing to store, so
-# Content-Length understates what lands in /tmp (65% measured, 22035917 bytes
-# packed against 14640708 kept). Both rounded up, so the guess errs towards
-# asking for more. Every other package unpacks whole, and its Content-Length
-# already stands for the unpacked size (see unpack_size_kb).
+# A UBIFS NAND package unpacks whole, like any other, but its Content-Length
+# understates that: a UBIFS image pads every LEB with 0xFF, which gzip takes
+# almost nothing to store (119-127% of the packed size on the gk7205v500,
+# hi3516ev300, nt98566, rv1106 and rv1126 packages), so it is taken at 130%.
+# Every other package's Content-Length stands for its unpacked size (see
+# unpack_size_kb).
 unpacked_part_kb() {
 	[ -n "$1" ] || return 0
-	if [ "$ubi_layout" != "ubifs" ]; then
-		echo "$1"
-	elif [ "$2" = "packed" ]; then
-		echo $(($1 * 75 / 100))
+	if [ "$ubi_layout" = "ubifs" ] && [ "$2" = "packed" ]; then
+		echo $(($1 * 130 / 100))
 	else
-		echo $(($1 * 55 / 100))
+		echo "$1"
 	fi
 }
 
