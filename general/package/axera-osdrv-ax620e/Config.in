@@ -1,12 +1,18 @@
 config BR2_PACKAGE_AXERA_OSDRV_AX620E
 	bool "axera-osdrv-ax620e"
 	select BR2_PACKAGE_GLIBC_COMPAT
+	select BR2_PACKAGE_TINYALSA
+	select BR2_PACKAGE_LIBSAMPLERATE
 	help
 	  Axera AX620E-family vendor stack, SDK V3.0.0: the kernel modules
 	  at 4.19.125's vermagic, their arm64 userspace libraries
 	  (glibc-linked, run through glibc-compat), load_axera, and the
 	  ISP tuning bins for BR2_OPENIPC_SNS_MODEL. The sensor libraries
 	  are built from source by axera-opensdk.
+
+	  libax_audio captures and plays through ALSA with tinyalsa and
+	  resamples with libsamplerate; both are built here with musl, at
+	  the SDK's versions (2.0.0, 0.2.2).
 
 config BR2_PACKAGE_AXERA_OSDRV_AX620E_AI_ISP
 	bool "AI-ISP models"
