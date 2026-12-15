@@ -1,0 +1,10 @@
+config BR2_PACKAGE_AXERA_OPENSDK
+	bool "axera-opensdk"
+	depends on BR2_PACKAGE_AXERA_OSDRV_AX620E
+	select BR2_PACKAGE_GLIBC_COMPAT
+	help
+	  The open parts of the Axera AX620E SDK: the board's sensor
+	  library (BR2_OPENIPC_SNS_MODEL) in /usr/lib/sensors, and
+	  ax_snapshot, which writes one NV12 frame from VIN to a file.
+
+	  https://github.com/OpenIPC/openaxera
