@@ -1,0 +1,94 @@
+From: Dmitry Ermakov <7954832+dimerr@users.noreply.github.com>
+Subject: pcm: take the ring buffer boundary from the kernel
+
+tinyalsa 2.0.0 makes up its own boundary, the buffer size doubled while
+it stays under INT_MAX, in an unsigned int. The kernel wraps hw_ptr and
+appl_ptr at its own boundary, which on a 64-bit kernel is far larger, so
+on aarch64 tinyalsa's pointer arithmetic disagrees with the kernel's.
+Read the boundary back from SW_PARAMS and keep that arithmetic in longs,
+as upstream does after 2.0.0. Together with the pcm_state() fix, captures
+on an AX620E run in real time instead of returning at once.
+
+--- a/src/pcm.c	2026-12-15 20:15:56.176020434 +0000
++++ b/src/pcm.c	2026-12-15 20:15:56.183754025 +0000
+@@ -300,7 +300,7 @@
+     /** Size of the buffer */
+     unsigned int buffer_size;
+     /** The boundary for ring buffer pointers */
+-    unsigned int boundary;
++    unsigned long boundary;
+     /** Description of the last error that occured */
+     char error[PCM_ERROR_MAX];
+     /** Configuration that was passed to @ref pcm_open */
+@@ -522,17 +522,13 @@
+     sparams.xfer_align = config->period_size / 2; /* needed for old kernels */
+     sparams.silence_size = config->silence_size;
+     sparams.silence_threshold = config->silence_threshold;
+-    pcm->boundary = sparams.boundary = pcm->buffer_size;
+-
+-    while (pcm->boundary * 2 <= INT_MAX - pcm->buffer_size)
+-        pcm->boundary *= 2;
+-
+     if (pcm->ops->ioctl(pcm->data, SNDRV_PCM_IOCTL_SW_PARAMS, &sparams)) {
+         int errno_copy = errno;
+         oops(pcm, errno, "cannot set sw params");
+         return -errno_copy;
+     }
+ 
++    pcm->boundary = sparams.boundary;
+     return 0;
+ }
+ 
+@@ -1214,23 +1210,22 @@
+     return 0;
+ }
+ 
+-static inline int pcm_mmap_playback_avail(struct pcm *pcm)
++static inline long pcm_mmap_playback_avail(struct pcm *pcm)
+ {
+-    int avail;
+-
+-    avail = pcm->mmap_status->hw_ptr + pcm->buffer_size - pcm->mmap_control->appl_ptr;
++    long avail = pcm->mmap_status->hw_ptr + (unsigned long) pcm->buffer_size -
++            pcm->mmap_control->appl_ptr;
+ 
+     if (avail < 0)
+         avail += pcm->boundary;
+-    else if (avail >= (int)pcm->boundary)
++    else if ((unsigned long) avail >= pcm->boundary)
+         avail -= pcm->boundary;
+ 
+     return avail;
+ }
+ 
+-static inline int pcm_mmap_capture_avail(struct pcm *pcm)
++static inline long pcm_mmap_capture_avail(struct pcm *pcm)
+ {
+-    int avail = pcm->mmap_status->hw_ptr - pcm->mmap_control->appl_ptr;
++    long avail = pcm->mmap_status->hw_ptr - pcm->mmap_control->appl_ptr;
+     if (avail < 0)
+         avail += pcm->boundary;
+     return avail;
+@@ -1240,18 +1235,18 @@
+ {
+     pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_HWSYNC);
+     if (pcm->flags & PCM_IN)
+-        return pcm_mmap_capture_avail(pcm);
++        return (int) pcm_mmap_capture_avail(pcm);
+     else
+-        return pcm_mmap_playback_avail(pcm);
++        return (int) pcm_mmap_playback_avail(pcm);
+ }
+ 
+ static void pcm_mmap_appl_forward(struct pcm *pcm, int frames)
+ {
+-    unsigned int appl_ptr = pcm->mmap_control->appl_ptr;
++    unsigned long appl_ptr = pcm->mmap_control->appl_ptr;
+     appl_ptr += frames;
+ 
+     /* check for boundary wrap */
+-    if (appl_ptr > pcm->boundary)
++    if (appl_ptr >= pcm->boundary)
+          appl_ptr -= pcm->boundary;
+     pcm->mmap_control->appl_ptr = appl_ptr;
+ }
