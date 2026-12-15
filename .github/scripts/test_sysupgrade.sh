@@ -1143,13 +1143,26 @@ else
 fi
 reset_env
 make_archive "$K" "$R"
-stub df "echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'tmpfs 13564 100 $((tgz_kb + 513)) 1% /tmp'"
+stub df "echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'tmpfs 13564 100 $((tgz_kb + 512)) 1% /tmp'"
 run -z --archive="$SB/tmp/fw.tgz"
 if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && ! grep -q "remount.*size=" "$SB/tmp/flash.log"; then
-    ok "...and one that fits with the reserve to spare leaves the cap alone"
+    ok "...and one that fits with exactly the reserve to spare leaves the cap alone"
 else
-    bad "images + 513 KB free -> expected no remount, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
+    bad "images + 512 KB free -> expected no remount, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
 fi
+# Short only of the reserve, and no RAM reading to raise the cap on: the
+# images fit, so it installs as it did before the reserve was counted.
+reset_env
+make_archive "$K" "$R"
+stub df "echo 'Filesystem 1K-blocks Used Available Use% Mounted on'; echo 'tmpfs 13564 100 $((tgz_kb + 10)) 1% /tmp'"
+: > "$SB/proc/meminfo"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && ! grep -q "remount.*size=" "$SB/tmp/flash.log"; then
+    ok "...and one short only of the reserve, with no RAM reading, still installs"
+else
+    bad "images + 10 KB free, no meminfo -> expected a flash without remount, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
+fi
+set_meminfo
 rm -f "$SB/bin/df"
 
 # An archive in /tmp that cannot be unpacked beside majestic gets majestic

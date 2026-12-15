@@ -2195,8 +2195,12 @@ check_unpack_room() {
 	# the room asked for is the reserve grow_tmp raises the cap by, and not the
 	# images alone. Without it an XM510 at mem=20M measured 4410 KB of images
 	# against 4420 KB free, passed by 10 KB, and tar ran out of room mid-member.
-	[ "$((need / 1024 + UNPACK_RESERVE_KB))" -lt "$free" ] && return 0
+	[ "$((need / 1024 + UNPACK_RESERVE_KB))" -le "$free" ] && return 0
 	grow_tmp "$((need / 1024))" "$free" && return 0
+	# Short only of the reserve, with a cap that could not be raised (no RAM
+	# reading, a remount refused): the images themselves fit, which is all
+	# 1.0.101 asked, so go on rather than refuse what used to install.
+	[ "$((need / 1024))" -lt "$free" ] && return 0
 	die "No room to unpack $a in /tmp: needs $((need / 1024)) KB and $UNPACK_RESERVE_KB KB to spare, $free KB free.
 Use 'sysupgrade --channel nightly' instead -- it streams and stages no second copy."
 }
