@@ -2,12 +2,12 @@
 
 set_gpio()
 {
-    if [ ! -d "/sys/class/gpio/GPIO$1" ]; then
+    if [ ! -d "/sys/class/gpio/gpio$1" ]; then
         echo $1 > /sys/class/gpio/export
-        echo out > /sys/class/gpio/GPIO$1/direction
+        echo out > /sys/class/gpio/gpio$1/direction
     fi
 
-    echo $2 > /sys/class/gpio/GPIO$1/value
+    echo $2 > /sys/class/gpio/gpio$1/value
 }
 
 # The media pool (vmm.ko's mmz), as on FH885xV200, whose ARC firmware this
