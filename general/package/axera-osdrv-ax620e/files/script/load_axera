@@ -40,7 +40,39 @@ load() {
 	return 1
 }
 
+thm_step() {
+	echo $((($1 * 100 + 450 + 27315) / 100 * ($2 * 242) / 90000))
+}
+
+thermal_start() {
+	[ -d /sys/class/thermal/thermal_zone0 ] && return 0
+	thm=0x2000000
+	[ $(($(devmem $((thm + 0xc8))) & 1)) = 1 ] && [ $(($(devmem $((thm + 0xc4))) & 1)) = 1 ] &&
+		[ $(($(devmem $((thm + 0xd0))))) != 0 ] && return 0
+	devmem $((thm + 0x24)) 32 0
+	devmem $((thm + 0xc8)) 32 0
+	devmem $((thm + 0x1c)) 32 $(($(devmem $((thm + 0x1c))) | 3))
+	devmem $((thm + 0x0c)) 32 1
+	devmem $thm 32 1
+	[ $(($(devmem $((thm + 0x18))) & 0x18)) = 0 ] && devmem $((thm + 0x18)) 32 $(((7 << 5) | 0x18))
+	devmem $((thm + 0xc4)) 32 $(($(devmem $((thm + 0xc4))) | 1))
+	devmem $((thm + 0x24)) 32 1
+	devmem $((thm + 0x38)) 32 $((1 << 14))
+	vref=$(($(devmem $((thm + 0xb0))) & 0x3ff))
+	[ $vref -lt 256 ] && vref=$((0x1f1))
+	devmem $((thm + 0xd8)) 32 $(thm_step 80 $vref)
+	devmem $((thm + 0xd4)) 32 $(thm_step 105 $vref)
+	devmem $((thm + 0xd0)) 32 $(thm_step 120 $vref)
+	[ $(($(devmem $((thm + 0xd0))))) = $(thm_step 120 $vref) ] || {
+		logger -s -p daemon.err -t axera "thermal sensor trip points did not stick, sensor left off"
+		return 1
+	}
+	devmem $((thm + 0xc4)) 32 $(($(devmem $((thm + 0xc4))) | (1 << 14)))
+	devmem $((thm + 0xc8)) 32 1
+}
+
 insert_ko() {
+	thermal_start
 	[ -d "$KO_DIR" ] || {
 		logger -s -p daemon.err -t axera "no $KO_DIR, see axera-osdrv-ax620e's README"
 		return 1
