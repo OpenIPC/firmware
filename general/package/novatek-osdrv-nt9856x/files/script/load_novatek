@@ -2,7 +2,7 @@
 
 insert_sns() {
     case $SENSOR in
-    imx415 | sc401ai | sc430ai | sc500ai | sc501ai | os05a10)
+    imx415 | sc401ai | sc430ai | sc500ai | sc501ai | sc5336 | os05a10)
         devmem 0xf0220000 32 0x00001473
         devmem 0xF0220004 32 0x10000000
         devmem 0xF0220008 32 0x00048100
@@ -20,7 +20,12 @@ insert_sns() {
         devmem 0xF0220038 32 0x00000000
         devmem 0xF022003C 32 0x00000000
 
-        insmod nvt_sen_${SENSOR}.ko sen_cfg_path=/etc/sensors/sen_${SENSOR}.cfg
+        # ipcinfo names every part that reads back 0xce50 SC5336: SC5336,
+        # SC5336P and SC5338 alike. The SC5336P is the one with a driver
+        # here, found on the TP-Link Tapo C530WS (OpenIPC/majestic#487).
+        drv=$SENSOR
+        [ "$SENSOR" = sc5336 ] && drv=sc5336p
+        insmod nvt_sen_${drv}.ko sen_cfg_path=/etc/sensors/sen_${drv}.cfg
         ;;
     *)
         echo "xxxx Invalid sensor type $SENSOR xxxx"
