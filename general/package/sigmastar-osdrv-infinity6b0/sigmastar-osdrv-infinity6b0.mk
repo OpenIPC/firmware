@@ -9,8 +9,10 @@ SIGMASTAR_OSDRV_INFINITY6B0_SITE =
 SIGMASTAR_OSDRV_INFINITY6B0_LICENSE = MIT
 SIGMASTAR_OSDRV_INFINITY6B0_LICENSE_FILES = LICENSE
 
+SIGMASTAR_OSDRV_INFINITY6B0_BINS = $(wildcard $(SIGMASTAR_OSDRV_INFINITY6B0_PKGDIR)/files/sensor/configs/$(if $(OPENIPC_SNS_MODEL),$(OPENIPC_SNS_MODEL),*).bin)
 # majestic's text tuning profiles (<sensor>.ini, <sensor>_night.ini): a
-# sensor with no vendor bin is tuned from these alone, as source (#3258).
+# sensor with no vendor bin is tuned from these alone, as source (#3258), so
+# either set may be empty for a sensor model.
 SIGMASTAR_OSDRV_INFINITY6B0_PROFILES = $(wildcard $(SIGMASTAR_OSDRV_INFINITY6B0_PKGDIR)/files/sensor/configs/$(if $(OPENIPC_SNS_MODEL),$(OPENIPC_SNS_MODEL),*)*.ini)
 
 define SIGMASTAR_OSDRV_INFINITY6B0_INSTALL_TARGET_CMDS
@@ -21,7 +23,7 @@ define SIGMASTAR_OSDRV_INFINITY6B0_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/firmware $(SIGMASTAR_OSDRV_INFINITY6B0_PKGDIR)/files/sensor/firmware/*
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
-	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(SIGMASTAR_OSDRV_INFINITY6B0_PKGDIR)/files/sensor/configs/$(if $(OPENIPC_SNS_MODEL),$(OPENIPC_SNS_MODEL),*).bin
+	$(if $(SIGMASTAR_OSDRV_INFINITY6B0_BINS),$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(SIGMASTAR_OSDRV_INFINITY6B0_BINS))
 	$(if $(SIGMASTAR_OSDRV_INFINITY6B0_PROFILES),$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(SIGMASTAR_OSDRV_INFINITY6B0_PROFILES))
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
