@@ -5,7 +5,7 @@
 ################################################################################
 
 MAJESTIC_AF_SITE = $(call github,openipc,majestic-af,$(MAJESTIC_AF_VERSION))
-MAJESTIC_AF_VERSION = 3ce9df3306547e335151aa696a5d5e8bee903a48
+MAJESTIC_AF_VERSION = 099993bea1433ff21d721fc602e31c3c906e977c
 
 MAJESTIC_AF_LICENSE = MIT
 MAJESTIC_AF_LICENSE_FILES = LICENSE
