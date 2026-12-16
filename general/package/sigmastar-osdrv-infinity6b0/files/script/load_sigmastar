@@ -13,6 +13,9 @@ detect_sensor() {
 		rmmod sensor_config
 	fi
 	SENSOR=$(ipcinfo -s)
+	# SP2305 and OV2735 are one die with one ID, and ipcinfo names it ov2735;
+	# save the name the driver and its ISP files go by (#3258)
+	[ "$SENSOR" = ov2735 ] && SENSOR=sp2305
 	fw_setenv sensor "$SENSOR"
 }
 
@@ -24,7 +27,6 @@ set_sensor() {
 		sc200ai|sc401ai|sc2239|sc223a|sc2335|sc2336|sc3335|sc3336|sc3338)
 			insmod $MODULE/sensor_${SENSOR}_mipi.ko chmap=1
 			;;
-		# One die under two names with one ID, so autodetect says ov2735
 		ov2735|sp2305)
 			insmod $MODULE/sensor_sp2305_mipi.ko chmap=1
 			;;
