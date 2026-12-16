@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-AXERA_OPENSDK_VERSION = 69f289bbabc379bd9b6e9712dd89501ded25ad42
+AXERA_OPENSDK_VERSION = HEAD
 AXERA_OPENSDK_SITE = $(call github,openipc,openaxera,$(AXERA_OPENSDK_VERSION))
 AXERA_OPENSDK_LICENSE = GPL-3.0
 AXERA_OPENSDK_LICENSE_FILES = LICENSE
