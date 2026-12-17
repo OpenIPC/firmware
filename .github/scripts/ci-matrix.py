@@ -72,6 +72,7 @@ ALL_BOARDS = [
     "hi3516cv100_lite", "hi3516cv100_neo", "hi3518cv100_lite", "hi3518ev100_lite",
     # Hisilicon [HI3516CV200]
     "hi3516cv200_lite", "hi3516cv200_neo", "hi3518ev200_lite",
+    "hi3518ev201_lite",
     # Hisilicon [HI3516CV300]
     "hi3516cv300_lite", "hi3516cv300_neo", "hi3516ev100_lite",
     # Hisilicon [HI3516CV500]
@@ -210,19 +211,6 @@ UNBUILT_BOARDS = {
     "s2l22m_lite": "no variant set; Ambarella S2L has no board directory",
     "s2l33m_lite": "no variant set; Ambarella S2L has no board directory",
 
-    # A real board, and this is a COST decision rather than a technical one, so
-    # it is the entry most worth arguing with. It sets BR2_TOOLCHAIN_BUILDROOT_MUSL
-    # instead of BR2_TOOLCHAIN_EXTERNAL: it compiles a GCC and a musl from source
-    # before it starts on the firmware, tens of minutes, against ~6 for a board
-    # that downloads its toolchain. The six Fullhan siblings that used to sit
-    # here left by switching to their family's published toolchain, which is
-    # the cheaper way out of this list.
-    #
-    # It is the same trade the SMOKE_BOARDS comment above makes deliberately,
-    # and it is one edit to reverse: move a name from here into ALL_BOARDS and
-    # it builds. Note what this does NOT say --- it has never been built by CI,
-    # so "not built" is a statement about cost, not evidence that it works.
-    "hi3518ev201_lite": "internal toolchain: builds gcc+musl from source",
 }
 
 # Workflows that cannot change what a firmware image contains. Matched on the
@@ -1098,7 +1086,7 @@ def self_test():
         (["general/package/hisilicon-osdrv-hi3516ev200/files/script/load_hisilicon"],
          8, "osdrv narrows to its family"),
         (["general/package/hisilicon-opensdk/hisilicon-opensdk.mk"],
-         59, "opensdk spans HiSilicon and Goke"),
+         60, "opensdk spans HiSilicon and Goke"),
         (["general/package/goke-osdrv-gk7205v200/Config.in"], 7, "goke osdrv"),
         (["general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon"],
          1, "single-board osdrv"),
@@ -1111,14 +1099,14 @@ def self_test():
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
          23, "reached via Config.in select"),
         # Shared packages narrow too, just barely.
-        (["general/package/majestic/majestic.mk"], 120, "majestic is nearly everywhere"),
+        (["general/package/majestic/majestic.mk"], 121, "majestic is nearly everywhere"),
         # Board configs and kernel configs.
         (["br-ext-chip-goke/configs/gk7205v200_lite_defconfig"], 1, "one defconfig"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/hi3516ev300.generic.config"],
          8, "kernel config narrows to its family"),
         (["general/package/hisilicon-osdrv-hi3516cv200/files/script/load_hisilicon",
           "br-ext-chip-hisilicon/configs/hi3516cv200_lite_defconfig"],
-         3, "union of two narrowing paths"),
+         4, "union of two narrowing paths"),
         # The weekly boards build on a PR only for what is theirs alone.
         (["br-ext-chip-allwinner/configs/v83x_lite_defconfig"], 1,
          "a weekly board's defconfig"),
@@ -1219,7 +1207,7 @@ def self_test():
         (["LICENSES/vendor.txt"], full, "LICENSES/ is not the licence file"),
         (["READMEgenerator.c"], full, "README prefix is not a readme"),
         (["general/package/majestic/README.md"],
-         120, "markdown inside a package is that package"),
+         121, "markdown inside a package is that package"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/NOTES.md"],
          8, "markdown inside a board dir is that family"),
         (["general/scripts/pr_compliance_checklist.yaml"],
