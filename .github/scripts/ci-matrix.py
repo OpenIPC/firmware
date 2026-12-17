@@ -135,6 +135,7 @@ ALL_BOARDS = [
     "fh8626v100_lite", "fh8652_lite", "fh8656_lite", "fh8658_lite",
     # Grainmedia
     "gm8135_lite", "gm8136_lite",
+    # gm8126_lite (the GM8126 on a mainline kernel) is in WEEKLY_BOARDS
     # Novatek
     "nt98562_lite", "nt98566_lite", "nt98321_lite", "nt98323_lite",
     "nt98331_lite", "nt98332_lite",
@@ -192,10 +193,6 @@ UNBUILT_BOARDS = {
     "hi3516ev300_dev": "variant 'dev', not a standard matrix variant",
     "hi3516ev300_glibc": "variant 'glibc', not a standard matrix variant",
     "t31glibc_lite": "glibc toolchain variant of t31_lite",
-
-    # Mainline kernel, no streamer yet, run only under qemu-bench. It joins
-    # ALL_BOARDS once it streams and has run on a camera.
-    "gm8126_lite": "no streamer, not run on a camera yet",
 
     # Not firmware images at all: no BR2_OPENIPC_VARIANT, so nothing the repack
     # step or the manifest knows how to name.
@@ -334,7 +331,7 @@ SMOKE_BOARDS = [
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
                  "ax630c_lite", "rk3588_lite", "rk3568_lite",
                  "xm8520d_lite", "xm8521dv200_lite", "xm8536d_lite",
-                 "xm8536e_lite"]
+                 "xm8536e_lite", "gm8126_lite"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
@@ -342,7 +339,6 @@ WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 # listed rather than inferred so that a family silently falling out of the
 # matrix fails --self-test instead of quietly skipping CI.
 UNBUILT_FAMILIES = {
-    ("br-ext-chip-grainmedia", "gm8126"),
     ("br-ext-chip-ti", "dm36x"),
 }
 
@@ -407,7 +403,7 @@ NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
     "faceter-detector", "fdk-aac-openipc", "ffmpeg-openipc", "gdbserver-lite",
-    "go2rtc", "grainmedia-osdrv-gm8126", "herald", "hisi-gpio", "i2c-telemetry",
+    "go2rtc", "herald", "hisi-gpio", "i2c-telemetry",
     "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
