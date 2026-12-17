@@ -98,9 +98,12 @@ boot. The stock firmware's travel is 290 steps of pan and 230 of tilt.
 
 This kernel is HZ=100 without high-resolution timers, so a delay from 2.5 ms
 up sleeps a whole 10 ms tick (see Timing above). majestic-af homes tilt at
-3000 us by default, which therefore runs at 10 ms and took 42 s on this head;
-`pan_home_delay_us=2000` and `tilt_home_delay_us=2000` in `/etc/gpiostep.conf`
-brought it to 19 s with the same result.
+3000 us a micro-step by default, which therefore runs at 10 ms and took 42 s on
+this head; `ptz.headPanCalibrateSpeed` and `ptz.headTiltCalibrateSpeed` of 62
+steps/s (about 2 ms a micro-step) in majestic.yaml brought it to 19 s with the
+same result. A seek never runs faster than its axis's `ptz.headPanSpeed` /
+`ptz.headTiltSpeed`, and tilt's default is 41 steps/s; this board runs both at
+125 (1 ms a micro-step), as OpenIPC/builder's profile for it sets them.
 
 ### Coils on a 74HC595 shift register
 
