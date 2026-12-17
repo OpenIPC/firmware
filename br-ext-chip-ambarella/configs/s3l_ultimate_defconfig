@@ -68,3 +68,7 @@ BR2_PACKAGE_OPUS_OPENIPC=y
 BR2_PACKAGE_OPUS_OPENIPC_FIXED_POINT=y
 BR2_PACKAGE_VTUND_OPENIPC=y
 BR2_PACKAGE_YAML_CLI=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"
+# Dahua's U-Boot (the NOR S3L boards OpenIPC/builder supports) loads the
+# uImage from 0xf0000, after its 768K boot area, 128K env and 64K table.
+BR2_OPENIPC_NOR_FIRMWARE_OFFSET=0xf0000
