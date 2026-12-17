@@ -143,4 +143,9 @@ insmod isp.ko
 insmod vpu.ko #vpu_mode=buf_0_2,buf_1_2
 insmod enc.ko
 insmod jpeg.ko
-#insmod bgm.ko
+# The background model: the encoder's smart mode, which a still scene costs
+# far less in, needs it, and without it every frame is "Unreal Bgm" in
+# /proc/driver/enc. Loaded it takes nothing from the media pool until an
+# application asks for it.
+insmod bgm.ko ||
+	logger -s -t load_fullhan "bgm.ko did not load: the encoder's smart mode is unavailable"
