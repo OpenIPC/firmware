@@ -21,7 +21,10 @@ endef
 
 AXERA_OSDRV_AX620E_SNS = $(if $(OPENIPC_SNS_MODEL),$(OPENIPC_SNS_MODEL),*)
 
-AXERA_OSDRV_AX620E_SNS_BINS = $(wildcard $(AXERA_OSDRV_AX620E_PKGDIR)/files/sensor/configs/$(AXERA_OSDRV_AX620E_SNS)_*.bin)
+# A tuning is the vendor's bin, and an .ini beside it is laid over it by
+# majestic (a stock tuning from another ISP version, which the loader refuses
+# as a bin, carried as text).
+AXERA_OSDRV_AX620E_SNS_BINS = $(wildcard $(addprefix $(AXERA_OSDRV_AX620E_PKGDIR)/files/sensor/configs/$(AXERA_OSDRV_AX620E_SNS)_*,.bin .ini))
 
 define AXERA_OSDRV_AX620E_INSTALL_SENSOR
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors

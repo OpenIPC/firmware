@@ -71,6 +71,12 @@ jobs:
     #   issue.pull_request  — issue_comment fires for plain issues too, and
     #                         those have no PR to gate.
     #   comment author      — only the bot's own comment is evidence of review.
+    #                         Qodo reviews this repo under two app logins
+    #                         (BOT and BOT2 below); either one's counts. Both
+    #                         are matched exactly, with the Bot user type, as
+    #                         devourer does: a prefix would let an account
+    #                         named after the bot post a review that clears
+    #                         the gate.
     #                         A human typing /review still works: Qodo answers,
     #                         and that answer is what triggers this.
     #   comment body        — the bot also posts "Qodo is busy working" and
@@ -82,7 +88,9 @@ jobs:
     if: >-
       github.event_name != 'issue_comment' ||
       (github.event.issue.pull_request &&
-       startsWith(github.event.comment.user.login, 'qodo-free-for-open-source-projects') &&
+       (github.event.comment.user.login == 'qodo-free-for-open-source-projects[bot]' ||
+        github.event.comment.user.login == 'qodo-code-review[bot]') &&
+       github.event.comment.user.type == 'Bot' &&
        contains(github.event.comment.body, 'Code Review by Qodo'))
     steps:
       - name: Require a Qodo review with all its threads resolved
@@ -95,7 +103,19 @@ jobs:
           REPO_NAME: ${{ github.event.repository.name }}
         run: |
           set -euo pipefail
+          # Qodo answers under two GitHub App logins here: the
+          # free-for-open-source app and qodo-code-review. A review from
+          # either is a review -- #3273 was reviewed by the first, #3276 by
+          # the second, and a gate that knew only the first reported
+          # "Qodo has not posted its review yet" under a clean review.
           BOT='qodo-free-for-open-source-projects'
+          BOT2='qodo-code-review'
+          # REST spells an app's login with a [bot] suffix, GraphQL without.
+          # Both are compared for equality, never by prefix (as devourer's
+          # gate): `[` cannot occur in a user-chosen login, so the suffixed
+          # form cannot be imitated, and the bare form is a login only the
+          # app can hold.
+          IS_BOT=".user.type == \"Bot\" and (.user.login == \"${BOT}[bot]\" or .user.login == \"${BOT2}[bot]\")"
 
           json=$(gh api graphql \
             -F owner="$REPO_OWNER" -F name="$REPO_NAME" -F pr="$PR" \
@@ -133,11 +153,10 @@ jobs:
           # (every inline reply wraps itself in one), and the bot's first
           # review is the OLDEST — exactly what a last-100 window loses
           # first. --paginate applies --jq per page, so emit ids and count
-          # lines. REST spells the bot login with a [bot] suffix, unlike
-          # GraphQL, so match on the prefix.
+          # lines.
           reviewed=$(gh api "repos/$REPO_OWNER/$REPO_NAME/pulls/$PR/reviews" \
             --paginate --jq ".[]
-              | select(.user.login | startswith(\"$BOT\"))
+              | select($IS_BOT)
               | .id" | wc -l)
 
           # Match the review header specifically, NOT merely "a comment by the
@@ -148,7 +167,7 @@ jobs:
           # the agent never actually reviewed.
           commented=$(gh api "repos/$REPO_OWNER/$REPO_NAME/issues/$PR/comments" \
             --paginate --jq ".[]
-              | select(.user.login | startswith(\"$BOT\"))
+              | select($IS_BOT)
               | select(.body | test(\"Code Review by Qodo\"; \"i\"))
               | .id" | wc -l)
 
@@ -201,10 +220,11 @@ jobs:
             # first-comment-only attribution loses the thread when the bot's
             # opening comment is deleted while replies remain (and deletion
             # re-triggers this check, so that would be a false pass).
-            n=$(echo "$page" | jq --arg b "$BOT" \
+            n=$(echo "$page" | jq --arg b "$BOT" --arg b2 "$BOT2" \
               '[.data.repository.pullRequest.reviewThreads.nodes[]
                 | select(.isResolved | not)
-                | select([.comments.nodes[].author.login] | index($b))] | length')
+                | select([.comments.nodes[].author.login]
+                         | index($b) != null or index($b2) != null)] | length')
             unresolved=$((unresolved + n))
             more=$(echo "$page" | jq -r \
               '.data.repository.pullRequest.reviewThreads.pageInfo.hasNextPage')
