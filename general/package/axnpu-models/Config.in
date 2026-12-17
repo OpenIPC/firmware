@@ -1,0 +1,27 @@
+config BR2_PACKAGE_AXNPU_MODELS
+	bool "axnpu-models"
+	default n
+	help
+	  YOLOv8n object detector compiled by Axera's Pulsar2 for the NPU
+	  of the AX620E family (AX620Q, AX630C), for majestic's object
+	  detection, beside AI-ISP: compiled for one half of the NPU, the
+	  half AI-ISP leaves. Eight classes: person, bicycle, car,
+	  motorcycle, bus, truck, cat and dog (majestic reports them as
+	  human, vehicle and animal). 3.4 MB. AGPL-3.0.
+
+	  https://github.com/OpenIPC/axnpu-models
+
+if BR2_PACKAGE_AXNPU_MODELS
+
+config BR2_PACKAGE_AXNPU_MODELS_LPR
+	bool "Licence plates (lpr-world-v2)"
+	default n
+	help
+	  majestic's licence-plate reading (lpr.enabled): lpr-world-v2,
+	  one recognizer for Russian and Soviet-era, Dutch, German,
+	  Belgian, French, Polish, Spanish, Italian and Chinese plates
+	  and each one's country, with its plate spotter. 6.0 MB: a 16 MB
+	  NOR image has no room for it beside the firmware, so there the
+	  models go on storage, named by majestic's lpr.modelDir.
+
+endif
