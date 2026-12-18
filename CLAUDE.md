@@ -138,6 +138,19 @@ Note that `general/scripts/rootfs_script.sh` will apply
 `general/scripts/excludes/<model>_<variant>.list` if it exists, but this repository ships no such
 directory. Those per-device prune lists live in OpenIPC/builder, alongside the device they trim.
 
+### Add a device tree overlay
+
+A board that differs from its family's device tree by a controller's mode or a pin (SD on
+SDIO0 instead of eMMC, a reset line, a sensor's clock) needs one file, and it goes to the
+family's kernel branch in OpenIPC/linux (`<vendor>-<family>`, the tarball this tree builds):
+`arch/<arch>/boot/dts/openipc-overlays/<name>.dtso`. A board that differs too much for an
+overlay, or needs a node or property removed, puts a whole tree there as `<name>.dts` instead.
+A family whose kernel config here has `CONFIG_OF_DTOVERLAY=y` builds every file in that
+directory into its kernel, and the camera's owner picks theirs with `fw_setenv dtoverlay <name>`
+(several: `a,b`, a whole tree only first) and a reboot. Neither can change `/memory` or
+`/reserved-memory`, and the bootloader's `/chosen` always wins. If a name is missing or does not
+apply, the kernel logs why and boots the family's tree unchanged.
+
 ### Change or add a package
 
 `general/package/<name>/` holds `Config.in`, `<name>.mk`, and usually `files/`. Forks of upstream
@@ -175,7 +188,8 @@ Summarised from `pr_compliance_checklist.yaml`; the reasoning is in `best_practi
 - **No runtime patching of vendor blob memory**, and no `kallsyms` address hooking.
 - **No hook points in shared scripts.** A shared `load_<vendor>` or `openipc-claim` does
   not source a board file or run a directory of steps. A board difference goes in that
-  board's device tree in OpenIPC/linux, which its builder profile selects. Buttons,
+  board's device tree in OpenIPC/linux, which its builder profile selects, or in an overlay
+  there that its owner turns on (*Add a device tree overlay* above). Buttons,
   status LEDs and board power go to `reset-button` and `gpio.conf`, not to a new
   overlay script.
 - **`*_SITE` points at an OpenIPC-org repository or a documented upstream**, never a personal
