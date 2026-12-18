@@ -1,9 +1,10 @@
 #!/bin/sh
 #
-# GM8126 on a mainline kernel: V4L2 capture and the H.264 encoder. The sensor
-# is the device tree's. S70vendor runs load_generic because ipcinfo does not
-# know this chip (ipctool does).
+# GM8126 on a mainline kernel: V4L2 capture, the H.264 encoder and the ALSA
+# card of the ADDA300 codec. The sensor is the device tree's. S70vendor runs
+# load_generic because ipcinfo does not know this chip (ipctool does).
 
-for module in ov772x gm-cap020 gm-mcp200; do
+for module in ov772x gm-cap020 gm-mcp200 gm8126-i2s snd-soc-gm8126-adda300 \
+	snd-soc-simple-card; do
 	modprobe $module
 done
