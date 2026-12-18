@@ -12,6 +12,15 @@
 total_mem=64M
 
 check_mem() {
+	# Only a kernel given a smaller mem= needs it: a bootloader whose
+	# command line the kernel does not take (an appended device tree
+	# without ATAG_DTB_COMPAT) leaves no mem= and its environment alone.
+	cur=
+	read -r cmdline < /proc/cmdline
+	for arg in $cmdline; do
+		case "$arg" in mem=*) cur=${arg#mem=} ;; esac
+	done
+	[ -n "$cur" ] && [ "$cur" != "$total_mem" ] || return
 	[ "$(fw_printenv -n osmem 2>/dev/null)" != "$total_mem" ] || return
 	fw_setenv osmem "$total_mem" || return
 	logger -s -p daemon.info -t fullhan "osmem $total_mem; rebooting"

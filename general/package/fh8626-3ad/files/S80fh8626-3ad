@@ -10,6 +10,7 @@ AE_MODE=auto
 AWB_MODE=auto
 AWB_METHOD=
 SLOW_SHUTTER_MIN_FPS=12.5
+ISP_TUNE=
 [ ! -r /etc/default/fh8626-3ad ] || . /etc/default/fh8626-3ad
 
 read_pid()
@@ -65,8 +66,13 @@ case "$1" in
         # board. Keep the measured statistics loop without guessed timing.
         # -b returns only after device/control setup and PID publication.
         # An empty AWB_METHOD leaves the choice to the sensor's profile.
+        # ISP_TUNE: space-separated fixed ISP settings, one -T each
+        set --
+        for t in $ISP_TUNE; do
+            set -- "$@" -T "$t"
+        done
         "$BIN" -b -P "$PIDFILE" -A "$AE_MODE" -W "$AWB_MODE" -f off \
-            ${AWB_METHOD:+-m "$AWB_METHOD"} -p normal -F "$SLOW_SHUTTER_MIN_FPS"
+            ${AWB_METHOD:+-m "$AWB_METHOD"} -p normal -F "$SLOW_SHUTTER_MIN_FPS" "$@"
         result=$?
         if [ "$result" -eq 0 ]; then
             echo OK
