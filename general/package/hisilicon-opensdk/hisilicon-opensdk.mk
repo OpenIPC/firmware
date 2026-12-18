@@ -343,7 +343,8 @@ HISILICON_OPENSDK_SENSORS_hi3519dv500 = \
 	smart_sc450ai/libsns_sc450ai \
 	smart_sc850sl/libsns_sc850sl \
 	sony_imx347_slave/libsns_imx347_slave \
-	sony_imx515/libsns_imx515
+	sony_imx515/libsns_imx515 \
+	sony_imx664/libsns_imx664
 
 # gk7205v500 builds the V4 drivers (sensor/hi3516ev200) against the XMedia
 # API. Only the sensors this family's boards carry are installed: the lite
