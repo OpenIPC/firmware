@@ -73,6 +73,19 @@ if grep -q "USES_MUSL=y" ${BR2_CONFIG}; then
 	done
 fi
 
+# The same on glibc, for the libraries glibc itself never loads: the external
+# toolchain copies libatomic, libnsl and libanl in unasked, and on
+# ssc338q_ultimate nothing names any of them: 28KB of squashfs, on a board
+# whose overlay was a block short of mounting (#3286). libgcc_s stays: glibc dlopen()s it for
+# pthread_cancel. The NSS modules stay too, loaded by a name glibc builds.
+if grep -q "USES_GLIBC=y" ${BR2_CONFIG}; then
+	for lib in libatomic libnsl libanl; do
+		if ! grep -rqaF -D skip --exclude="${lib}.so*" "${lib}.so" ${TARGET_DIR}; then
+			rm -f ${TARGET_DIR}/lib/${lib}.so* ${TARGET_DIR}/usr/lib/${lib}.so*
+		fi
+	done
+fi
+
 # depmod writes a binary index beside every text one, plus
 # modules.builtin.modinfo, for kmod. Every board here runs busybox modprobe,
 # which reads modules.dep, modules.alias, modules.symbols and modules.builtin as
