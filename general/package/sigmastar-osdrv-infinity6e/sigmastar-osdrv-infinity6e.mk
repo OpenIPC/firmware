@@ -20,7 +20,11 @@ define SIGMASTAR_OSDRV_INFINITY6E_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(SIGMASTAR_OSDRV_INFINITY6E_PKGDIR)/files/sensor/configs/$(if $(OPENIPC_SNS_MODEL),$(OPENIPC_SNS_MODEL),*).bin
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
-	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(SIGMASTAR_OSDRV_INFINITY6E_PKGDIR)/files/script/*
+	# load_sigmastar alone. files/script/zoom.sh is one camera's lens board on
+	# ttyS2, written behind majestic's back, and signals majestic with SIGUSR1,
+	# which never applied its crops (best_practices.md). Nothing calls it; a
+	# camera with that lens takes it from its builder profile (#3286).
+	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(SIGMASTAR_OSDRV_INFINITY6E_PKGDIR)/files/script/load_sigmastar
 endef
 
 # The IPU (NPU) runs a firmware of its own, which mi_ipu.ko boots when majestic

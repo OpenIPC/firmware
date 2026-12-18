@@ -213,10 +213,14 @@ ifneq ($(wildcard $(TARGET)/images/firmware.bin),)
 # kernel splits at boot, whatever bootloader loaded it, shipped as the -split
 # package. Only its whole is bounded: the chip, less what comes before the
 # firmware partition (BR2_OPENIPC_NOR_FIRMWARE_OFFSET) and the smallest overlay
-# worth keeping (256K). The split package is the only NOR package such a
-# board ships: cameras still on fixed slots move to it through sysupgrade
-# and defib, which install it over either layout.
-	@$(call CHECK_SIZE,firmware.bin,$(shell expr $(subst ",,$(BR2_OPENIPC_FLASH_SIZE)) \* 1024 - $$(( $(or $(BR2_OPENIPC_NOR_FIRMWARE_OFFSET),0x50000) / 1024 )) - 256))
+# jffs2 will mount: five erase blocks, 320K of 64K ones (fs/jffs2/fs.c, "Too
+# few erase blocks"). firmware.bin is padded to 64K, so rootfs_data is exactly
+# what it leaves. The 256K this reserved was four blocks: ssc338q and ssc30kq
+# ultimate shipped at it, and every boot formatted the overlay, failed to mount
+# it and ran on RAM, losing every setting (#3286). The split package is the
+# only NOR package such a board ships: cameras still on fixed slots move to it
+# through sysupgrade and defib, which install it over either layout.
+	@$(call CHECK_SIZE,firmware.bin,$(shell expr $(subst ",,$(BR2_OPENIPC_FLASH_SIZE)) \* 1024 - $$(( $(or $(BR2_OPENIPC_NOR_FIRMWARE_OFFSET),0x50000) / 1024 )) - 320))
 	@$(call CHECK_KERNEL_READ)
 	@$(call REPACK_NOR_SPLIT)
 else
