@@ -409,6 +409,39 @@ jobs:
   # One umbrella context, matching build.yml's CI Gate and lint.yml's Lint Gate,
   # so branch protection names a stable check and a fifth job added below is
   # covered without a settings change.
+  ntp-dhcp:
+    name: ntp-dhcp (DHCP option 42 for NTP), precedence and lease lifecycle
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh .github/scripts/test_ntp_peers.sh
+      - name: Re-run against the stripped form that actually ships
+        run: |
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/package/ntp-dhcp/files/ntp-peers > /tmp/ntp-peers.stripped
+          SRC=/tmp/ntp-peers.stripped sh .github/scripts/test_ntp_peers.sh
+      # The hook with ntp-peers and the real S49ntpd: busybox
+      # start-stop-daemon and pidof, as on the camera, find ntpd by name.
+      - name: Install busybox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox-static
+      # As root: the suite needs a PID and mount namespace of its own and
+      # refuses to run without; the runner may not allow them unprivileged.
+      - run: sudo sh .github/scripts/test_ntp_dhcp_lifecycle.sh
+      - name: Re-run against the stripped files that actually ship
+        run: |
+          s=general/scripts/strip-shell-comments.awk
+          awk -f $s general/package/ntp-dhcp/files/ntp-dhcp > /tmp/ntp-dhcp.stripped
+          awk -f $s general/package/ntp-dhcp/files/ntp-peers > /tmp/ntp-peers.stripped
+          awk -f $s general/overlay/etc/init.d/S49ntpd > /tmp/S49ntpd.stripped
+          sudo HOOK=/tmp/ntp-dhcp.stripped PEERS=/tmp/ntp-peers.stripped INIT=/tmp/S49ntpd.stripped \
+            sh .github/scripts/test_ntp_dhcp_lifecycle.sh
+
   shell-tests-gate:
     name: Shell Tests Gate
     needs:
@@ -425,6 +458,7 @@ jobs:
       - network-failover
       - vigil-supervise
       - automount-card-check
+      - ntp-dhcp
     # always() so the gate reports when a needed job fails, but not on a run
     # whose jobs the guard above deliberately skipped. Upstream the added
     # disjunct is true, so this reduces to always().
@@ -437,7 +471,7 @@ jobs:
     steps:
       - name: Require every shell test to succeed
         run: |
-          echo "select=${{ needs.select.result }} load-hisilicon=${{ needs.load-hisilicon-parsing.result }} sysupgrade=${{ needs.sysupgrade-verify.result }} camera-mac=${{ needs.camera-mac.result }} init-overlay=${{ needs.init-overlay.result }} crashlog=${{ needs.crashlog-capture.result }} excludes=${{ needs.excludes-report.result }} ca-bundle=${{ needs.ca-bundle-lite.result }} shell-parse=${{ needs.shipped-shell-parse.result }} build-request=${{ needs.build-request.result }} network-failover=${{ needs.network-failover.result }} vigil=${{ needs.vigil-supervise.result }} card-check=${{ needs.automount-card-check.result }}"
+          echo "select=${{ needs.select.result }} load-hisilicon=${{ needs.load-hisilicon-parsing.result }} sysupgrade=${{ needs.sysupgrade-verify.result }} camera-mac=${{ needs.camera-mac.result }} init-overlay=${{ needs.init-overlay.result }} crashlog=${{ needs.crashlog-capture.result }} excludes=${{ needs.excludes-report.result }} ca-bundle=${{ needs.ca-bundle-lite.result }} shell-parse=${{ needs.shipped-shell-parse.result }} build-request=${{ needs.build-request.result }} network-failover=${{ needs.network-failover.result }} vigil=${{ needs.vigil-supervise.result }} card-check=${{ needs.automount-card-check.result }} ntp-dhcp=${{ needs.ntp-dhcp.result }}"
           # 'skipped' is not accepted, for the reason given in lint.yml: a
           # skipped job would take this context green having checked nothing.
           if [ "${{ needs.load-hisilicon-parsing.result }}" != "success" ]; then
@@ -465,6 +499,9 @@ jobs:
           fi
           if [ "${{ needs.automount-card-check.result }}" != "success" ]; then
             echo "::error::the card check before mounting did not succeed"; exit 1
+          fi
+          if [ "${{ needs.ntp-dhcp.result }}" != "success" ]; then
+            echo "::error::ntp-dhcp tests did not succeed"; exit 1
           fi
           if [ "${{ needs.camera-mac.result }}" != "success" ]; then
             echo "::error::the MAC the camera gives itself did not succeed"; exit 1
