@@ -366,14 +366,28 @@ stop() {
 	# failing the same way. SIGKILL leaves the media hardware as a crash does,
 	# which every start already recovers from (it is how each crash restart
 	# begins), so it is used before giving up.
+	#
+	# vigil: and it is waited for longer than its kill takes. A vigild
+	# writing to a slow, nearly full disk sits in uninterruptible sleep
+	# (D) with its queue, and the media drivers tear down a killed
+	# process's channels on its way out: seconds past the kill, on a
+	# friend's NT98321 more than the 5 s this waited, so the stop said FAIL
+	# and vigild was gone a moment later. A kill that has not taken in 30 s
+	# is a hung kernel, not a slow exit.
 	if running; then
 		start-stop-daemon -K -s 9 -q -x "$DAEMON_PATH"
 		i=0
-		while running && [ $i -lt 5 ]; do
+		while running && [ $i -lt 30 ]; do
 			i=$((i + 1))
 			sleep 1
 		done
 	fi
+	# The supervisor leaves as soon as the daemon it waits on has ended.
+	i=0
+	while [ -n "$sup" ] && kill -0 "$sup" 2>/dev/null && ! running && [ $i -lt 5 ]; do
+		i=$((i + 1))
+		sleep 1
+	done
 	# A supervisor still alive at the cutoff could yet launch a daemon:
 	# not stopped, and its pid file stays for the next stop to find it.
 	if running || { [ -n "$sup" ] && kill -0 "$sup" 2>/dev/null; }; then
@@ -387,7 +401,14 @@ stop() {
 	# The supervisor's feeding child goes with it.
 	# One that cannot be disarmed fails the stop: sysupgrade must not write
 	# the flash under it.
-	if [ -f "$WDOG_MARK" ] && sleep 1 && ! wdog_release "stopped"; then
+	# vigil: a killed vigild's /dev/watchdog is let go only once the
+	# process is fully gone (the device takes one opener): tried for a few
+	# seconds before the stop says it cannot be disarmed.
+	i=0
+	while [ -f "$WDOG_MARK" ] && [ $i -lt 5 ] && sleep 1 && ! wdog_release "stopped" 2>/dev/null; do
+		i=$((i + 1))
+	done
+	if [ -f "$WDOG_MARK" ] && ! wdog_release "stopped"; then
 		rm -f "/var/run/$DAEMON.pid" "$SUPERVISOR"
 		unlock
 		echo "FAIL"
