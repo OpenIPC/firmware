@@ -1,0 +1,106 @@
+#!/bin/sh
+
+config_path=/etc/sensors
+video_system=NTSC
+
+chipver=$(head -1 /proc/pmu/chipver)
+chipid=$(echo $chipver | cut -c 1-4)
+
+if [ "$chipid" != "8138" ] && [ "$chipid" != "8139" ]; then
+    echo "Error! Not support chip version $chipver."
+    exit
+fi
+
+if [ "$SENSOR" = "unknown" ]; then
+	SENSOR=
+	fw_setenv sensor
+fi
+
+if [ -n "$SENSOR" ]; then
+	logger -s -p daemon.info -t grainmedia "Manualy set SENSOR as ${SENSOR}"
+elif fw_printenv -n sensor >/dev/null; then
+	export SENSOR=$(fw_printenv -n sensor)
+	logger -s -p daemon.info -t grainmedia "Get data from environment and set SENSOR as ${SENSOR}"
+else
+	SENSOR_DETECT=$(ipcinfo --short-sensor)
+	export SENSOR=${SENSOR_DETECT:=unknown}
+	logger -s -p daemon.info -t grainmedia "Get data from ipcinfo and set SENSOR as ${SENSOR}"
+	if [ "$SENSOR" != "unknown" ]; then
+		fw_setenv sensor $SENSOR && logger -s -p daemon.info -t grainmedia "Write detected ${SENSOR} to U-Boot ENV"
+	fi
+fi
+
+if [ -n "$1" ] && [ "$1" != "-i" ]; then
+    video_frontend=$1
+else
+    video_frontend=${SENSOR}
+fi
+
+if [ "$video_system" = "NTSC" ]; then
+    pwr_freq=0
+    fps=30
+else
+    pwr_freq=1
+    fps=25
+fi
+
+case "$video_frontend" in
+"ov4689")
+    codec_max_width=2688
+    codec_max_height=1520
+    ;;
+*)
+    echo "Video front end ${video_frontend} is not supported on GM${chipid}"
+    exit 1
+    ;;
+esac
+
+rm -f ${config_path}/gmlib.cfg ${config_path}/spec.cfg
+ln -s ${config_path}/gmlib_${video_frontend}.cfg ${config_path}/gmlib.cfg
+ln -s ${config_path}/spec_${video_frontend}.cfg ${config_path}/spec.cfg
+
+cd /lib/modules/3.3.0/grainmedia
+
+insmod frammap.ko || exit 1
+insmod log.ko mode=0 log_ksize=64
+insmod ms.ko
+insmod em.ko
+insmod think2d.ko
+insmod ftgpio_functions.ko
+if ! test -e /dev/sar_adc_drv ; then
+    insmod sar_adc.ko run_mode=1
+fi
+insmod fe_common.ko
+insmod adda302.ko input_mode=0 single_end=1
+insmod ft3dnr.ko config_path=${config_path} src_yc_swap=1 dst_yc_swap=1 ref_yc_swap=1
+insmod fisp320.ko cfg_path=${config_path}/isp320_${video_frontend}.cfg
+insmod fisp_algorithm.ko pwr_freq=${pwr_freq}
+insmod fisp_${video_frontend}.ko sensor_w=${codec_max_width} sensor_h=${codec_max_height} fps=${fps} mirror=1 flip=1
+insmod vcap300_common.ko
+insmod vcap0.ko vi_mode=0,1 ext_irq_src=1
+insmod vcap300_isp.ko ch_id=0 range=1
+insmod fmcp_drv.ko mp4_tight_buf=1
+insmod favc_enc.ko config_path=${config_path} h264e_max_b_frame=0 h264e_one_ref_buf=1 h264e_tight_buf=1 h264e_max_chn=6 h264e_max_width=${codec_max_width} h264e_max_height=${codec_max_height} h264e_slice_offset=1
+insmod favc_rc.ko
+insmod sw_osg.ko
+insmod fscaler300.ko max_vch_num=3 max_minors=3 temp_width=0 temp_height=0
+insmod osd_dispatch.ko
+insmod codec.ko
+insmod audio_drv.ko audio_ssp_num=0,1 audio_ssp_chan=1,1 bit_clock=400000,400000 sample_rate=8000,8000 audio_out_enable=1,0
+insmod gs.ko reserved_ch_cnt=1 alloc_unit_size=65536 flow_mode=1
+insmod loop_comm.ko
+insmod vpd_slave.ko config_path=${config_path}/ vpslv_dbglevel=0 ddr0_sz=0 ddr1_sz=0 usr_func=0 usr_param=0 datain_minors=4 dataout_minors=8
+insmod vpd_master.ko vpd_dbglevel=0 gmlib_dbglevel=0
+
+echo /tmp >/proc/videograph/dumplog
+echo 0 >/proc/frammap/free_pages
+echo 1 >/proc/vcap300/vcap0/dbg_mode
+echo DefaultCfg 2 >/proc/videograph/h264e/param
+echo IPOffset 3 >/proc/videograph/h264e/param
+echo DeltaQPWeight 4 >/proc/videograph/h264e/param
+echo 3 >/proc/sys/vm/drop_caches
+
+echo =========================================================================
+echo "  Video Front End: $video_frontend"
+echo "  Chip Version: $chipver"
+echo =========================================================================
