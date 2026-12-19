@@ -186,6 +186,7 @@ UNBUILT_BOARDS = {
     # explained in prose beside ALL_BOARDS; now they are checked.
     "gk7205v210_lite": "alias of gk7205v200_lite",
     "xm550_lite": "alias of xm530_lite",
+    "gm8138_lite": "GM8138S: no GM8139 ISP core (fisp320) yet",
 
     # Variants outside the lite/ultimate/neo set the matrix is built around.
     # Per the firmware-vs-builder split, the extra variants are OpenIPC/builder's
