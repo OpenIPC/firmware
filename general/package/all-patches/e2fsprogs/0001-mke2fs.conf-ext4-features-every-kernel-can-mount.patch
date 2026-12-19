@@ -1,0 +1,19 @@
+e2fsprogs 1.47 follows current kernels: a disk formatted on an NVR running
+Linux 3.10 does not mount there ("unsupported optional features (2000)",
+metadata_csum_seed). Drop metadata_csum_seed, metadata_csum, orphan_file and
+huge_file (no read-write mount on a 32-bit kernel without CONFIG_LBDAF), on
+every board, so a disk can also move between them. mke2fs compiles this file
+in as its fallback, so both defaults change. mkfs.ext4 -O still turns any of
+them on.
+
+--- a/misc/mke2fs.conf.in
++++ b/misc/mke2fs.conf.in
+@@ -11,7 +11,7 @@
+ 		features = has_journal
+ 	}
+ 	ext4 = {
+-		features = has_journal,extent,huge_file,flex_bg,metadata_csum,metadata_csum_seed,64bit,dir_nlink,extra_isize,orphan_file
++		features = has_journal,extent,flex_bg,64bit,dir_nlink,extra_isize
+ 	}
+ 	small = {
+ 		blocksize = 1024
