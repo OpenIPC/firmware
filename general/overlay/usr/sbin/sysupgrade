@@ -5343,7 +5343,8 @@ do_uboot_upgrade() {
 		[ "$bsize" = 786432 ] && [ -n "$e" ] && [ "$(cat "/sys/class/mtd/mtd$e/size" 2>&3)" = 262144 ] ||
 			die "This NAND is not laid out as OpenIPC's U-Boot expects (768K boot, then 256K env). Nothing was written."
 	fi
-	chip=$(ipcinfo -c 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
+	chip=$(fw_printenv -n soc 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
+	[ -n "$chip" ] || chip=$(ipcinfo -c 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
 	tag=$(ipcinfo -v 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
 	[ -n "$chip" ] && [ -n "$tag" ] || die "Cannot tell this camera's SoC or vendor. Nothing was written."
 	name="u-boot-$chip-$medium.bin"
