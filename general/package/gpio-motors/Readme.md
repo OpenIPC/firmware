@@ -148,6 +148,18 @@ fw_setenv ptz_select_invert 1
 Without `ptz_select_invert`, or with `0`, nothing changes. Ignored on 8-pin
 heads. Any other value keeps the default and prints a message.
 
+## Inverted axis (optional)
+
+On a 5-pin shared-coil head both axes use the same four phases, so reordering
+`ptz_gpio` cannot turn one axis round. Name it instead:
+```
+fw_setenv ptz_invert tilt
+```
+`pan`, `tilt` or both, space separated. The step sign of that axis is flipped,
+and with it which of the two end switches in `ptz_limits` counts as the
+positive one. Without `ptz_invert` nothing changes. A value that is not pan or
+tilt inverts nothing and prints a message.
+
 ## More info
 
 - [Our Wiki](https://github.com/OpenIPC/wiki/blob/master/en/motors.md)

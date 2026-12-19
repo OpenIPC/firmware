@@ -6,6 +6,17 @@
 MODULE=/lib/modules/4.9.84/sigmastar
 SENSOR=$(fw_printenv -n sensor)
 
+# The module a sensor name loads as. sc2235e is the die id ipctool reads off an
+# SC2231, whose driver ships as sensor_sc2231_mipi -- the rmmod below and
+# set_sensor have to agree on that name, or a second run of this script leaves
+# the old module in place and the insmod fails with File exists.
+sensor_module() {
+	case $1 in
+		sc2235e) echo sensor_sc2231_mipi ;;
+		*) echo sensor_$1 ;;
+	esac
+}
+
 detect_sensor() {
 	insmod $MODULE/sensor_config.ko
 	if [ -e /dev/srcfg ]; then
@@ -19,11 +30,17 @@ detect_sensor() {
 set_sensor() {
 	case $SENSOR in
 		gc2053|imx307|sc3335)
-			insmod $MODULE/sensor_${SENSOR}_mipi.ko chmap=1
+			insmod $MODULE/$(sensor_module "$SENSOR")_mipi.ko chmap=1
 			;;
 		sc2239|sc2335)
 			[ "$(fw_printenv -n soc)" = "ssc325de" ] && IFACE=parl
-			insmod $MODULE/sensor_${SENSOR}_${IFACE:-mipi}.ko chmap=1
+			insmod $MODULE/$(sensor_module "$SENSOR")_${IFACE:-mipi}.ko chmap=1
+			;;
+		sc2235e)
+			# ipctool reads 0x2232 off this die, which is the id it labels
+			# SC2235E; the part is a SmartSens SC2231 and its driver ships
+			# under that name, so the module is named outright, not from $SENSOR.
+			insmod $MODULE/$(sensor_module "$SENSOR").ko chmap=1
 			;;
 		*)
 			echo -e "\n\e[1;31mUNSUPPORTED sensor - $SENSOR\e[0m\n" | logger -s -t OpenIPC
@@ -60,7 +77,7 @@ if [ -z "$SENSOR" ]; then
 	exit 1
 fi
 
-DRIVER=$(ls /sys/module | grep $SENSOR)
+DRIVER=$(ls /sys/module | grep "$(sensor_module "$SENSOR")")
 if [ -n "$DRIVER" ]; then
 	rmmod $DRIVER
 fi
