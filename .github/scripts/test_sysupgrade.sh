@@ -5744,6 +5744,19 @@ for opt in $(grep -oE '\-\-[a-z_]+' "$SRC" | sort -u); do
     esac
     bad "message references '$opt', which the option parser does not accept"
 done
+# -ub/-ue alone: a recovery file on the card would put U-Boot's SD autoupdate
+# over what -ub just verified. Combined with a firmware update: U-Boot is
+# written only once every image is on the camera and has passed its checks.
+ub_calls=$(grep -n '&& do_uboot_upgrade$' "$SRC" | cut -d: -f1)
+ub_first=$(echo "$ub_calls" | head -1); ub_last=$(echo "$ub_calls" | tail -1)
+sd_first=$(grep -n '^[[:space:]]*sd_recovery_check$' "$SRC" | head -1 | cut -d: -f1)
+pre=$(grep -n '^preflight_image_sizes$' "$SRC" | head -1 | cut -d: -f1)
+[ -n "$sd_first" ] && [ -n "$ub_first" ] && [ "$sd_first" -lt "$ub_first" ] \
+    && ok "-ub alone checks the SD card for recovery files before writing U-Boot" \
+    || bad "-ub alone must run sd_recovery_check before do_uboot_upgrade"
+[ "$(echo "$ub_calls" | wc -l)" -eq 2 ] && [ -n "$pre" ] && [ "$ub_last" -gt "$pre" ] \
+    && ok "-ub with a firmware update writes U-Boot after preflight_image_sizes" \
+    || bad "-ub with a firmware update must write U-Boot only after preflight_image_sizes"
 # die() must weigh whether flash was touched, not reboot on reflex. Checked in
 # the source as well as behaviourally, because the behavioural cases can only
 # reach a handful of the ~20 die() call sites.

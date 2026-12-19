@@ -5890,15 +5890,18 @@ if [ "$ubi_layout" = "ubifs" ] && [ "1" = "$update_kernel" ]; then
 fi
 
 create_lock
+uboot_steps=
 if [ "1" = "$uboot_upgrade" ] || [ "1" = "$env_refresh" ]; then
 	uboot_warning
-	[ "1" = "$uboot_upgrade" ] && do_uboot_upgrade
-	[ "1" = "$env_refresh" ] && do_env_refresh
 	if [ "1" != "$update_kernel" ] && [ "1" != "$update_rootfs" ] && [ "1" != "$clear_overlay" ]; then
+		sd_recovery_check
+		[ "1" = "$uboot_upgrade" ] && do_uboot_upgrade
+		[ "1" = "$env_refresh" ] && do_env_refresh
 		[ "$(cat $LOCK_FILE 2>/dev/null)" = "$$" ] && rm -f $LOCK_FILE
 		echo_c 37 "\nDone. It takes effect at the next reboot."
 		exit 0
 	fi
+	uboot_steps=1
 fi
 free_resources
 
@@ -5947,6 +5950,12 @@ if [ "1" = "$pause_before_flash" ]; then
 	sleep "$abort_wait"
 fi
 # After the pause: a run abandoned there was never an upgrade.
+if [ "1" = "$uboot_steps" ]; then
+	[ "1" = "$uboot_upgrade" ] && do_uboot_upgrade
+	[ "1" = "$env_refresh" ] && do_env_refresh
+	[ "1" = "$pause_before_flash" ] &&
+		trap 'die "Interrupted after the U-Boot step; the firmware was not written."' INT TERM HUP
+fi
 record_transition
 
 # --vigil: vigild has shown everything up to here; the flash phase does not
