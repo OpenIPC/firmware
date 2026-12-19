@@ -17,9 +17,17 @@ RTL88X2CU_OPENIPC_LICENSE_FILES = LICENSE
 # the first: a received frame then waits for the next USB interrupt or the
 # EHCI watchdog, up to about 110 ms each. CONFIG_RTW_USB_RXBUF_16K (patch 0001)
 # selects the driver's 16 KB buffers with their receive aggregation.
+#
+# Left out for size: the factory test mode (MP), Bluetooth coexistence, the
+# bridge extension and the debug files under /proc/net. Without Bluetooth
+# coexistence the module is named 8812cu.
 RTL88X2CU_OPENIPC_MODULE_MAKE_OPTS = CONFIG_RTL8822CU=m \
 	CONFIG_RTW_DEBUG=n \
 	CONFIG_RTW_USB_RXBUF_16K=y \
+	CONFIG_MP_INCLUDED=n \
+	CONFIG_BT_COEXIST=n \
+	CONFIG_BR_EXT=n \
+	CONFIG_PROC_DEBUG=n \
 	KVER=$(LINUX_VERSION_PROBED) \
 	KSRC=$(LINUX_DIR)
 
