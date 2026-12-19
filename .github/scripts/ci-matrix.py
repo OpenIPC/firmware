@@ -186,6 +186,7 @@ UNBUILT_BOARDS = {
     # explained in prose beside ALL_BOARDS; now they are checked.
     "gk7205v210_lite": "alias of gk7205v200_lite",
     "xm550_lite": "alias of xm530_lite",
+    "gm8138_lite": "GM8138S: majestic has no build for the GM8139 gmlib (API 0x34) yet",
 
     # Variants outside the lite/ultimate/neo set the matrix is built around.
     # Per the firmware-vs-builder split, the extra variants are OpenIPC/builder's
@@ -391,7 +392,7 @@ NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
     "faceter-detector", "fdk-aac-openipc", "ffmpeg-openipc", "gdbserver-lite",
-    "go2rtc", "herald", "hisi-gpio", "i2c-telemetry",
+    "go2rtc", "grainmedia-osdrv-gm8138", "herald", "hisi-gpio", "i2c-telemetry",
     "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
