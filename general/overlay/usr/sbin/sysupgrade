@@ -5289,6 +5289,108 @@ print_sysinfo() {
 	echo_c 36 "\nVendor\t$vendor\nSoC\t$soc\nModel\t$model\nKernel\t$kernel_version\nRootFS\t$system_version"
 }
 
+uboot_mtd() {
+	awk -v n=" $* " 'index(n, " " $4 " ") { sub(/^mtd/, "", $1); sub(/:$/, "", $1); print $1; exit }' /proc/mtd
+}
+
+uboot_read() {
+	if [ "$4" = nand ]; then
+		nanddump --bb=skipbad -l "$2" -f "$3.all" "/dev/mtd$1" 2>&3 &&
+			head -c "$2" "$3.all" > "$3"
+		rm -f "$3.all"
+		[ -s "$3" ]
+	else
+		head -c "$2" "/dev/mtd$1" > "$3" 2>&3
+	fi
+}
+
+uboot_write() {
+	if [ "$3" = nand ]; then
+		flash_eraseall -q "/dev/mtd$1" 2>&3 && nandwrite -p "/dev/mtd$1" "$2" >&3 2>&3
+	else
+		flashcp "$2" "/dev/mtd$1" 2>&3
+	fi
+}
+
+uboot_warning() {
+	echo_c 31 "\n=================================================================="
+	echo_c 31 " WARNING: this rewrites the camera's bootloader${env_refresh:+ and its settings}."
+	echo_c 31 " There is ABSOLUTELY NO WARRANTY. A power cut, a lost connection"
+	echo_c 31 " or a wrong image during the write leaves a camera that does not"
+	echo_c 31 " start at all, and only an SPI flash programmer or defib brings it"
+	echo_c 31 " back. Do not go on unless you are ready to recover it that way."
+	echo_c 31 "=================================================================="
+	if [ -t 0 ]; then
+		trap 'die "Interrupted; nothing was written."' INT TERM HUP
+		echo_c 37 "Press Ctrl-C now to abort. Continuing in 10 seconds..."
+		sleep 10
+		trap - INT TERM HUP
+	fi
+}
+
+do_uboot_upgrade() {
+	local n e medium bsize chip tag name url size ok try f=/tmp/u-boot.bin rb=/tmp/u-boot.read
+	n=$(uboot_mtd '"boot"' '"u-boot"')
+	[ -n "$n" ] || die "No \"boot\" or \"u-boot\" partition in /proc/mtd. Nothing was written."
+	bsize=$(cat "/sys/class/mtd/mtd$n/size" 2>&3)
+	case "$(cat "/sys/class/mtd/mtd$n/type" 2>&3)" in
+		nor) medium=nor ;;
+		nand | mlc-nand) medium=nand ;;
+		*) die "The boot partition is on neither NOR nor NAND flash. Nothing was written." ;;
+	esac
+	if [ "$medium" = nand ]; then
+		e=$(uboot_mtd '"env"')
+		[ "$bsize" = 786432 ] && [ -n "$e" ] && [ "$(cat "/sys/class/mtd/mtd$e/size" 2>&3)" = 262144 ] ||
+			die "This NAND is not laid out as OpenIPC's U-Boot expects (768K boot, then 256K env). Nothing was written."
+	fi
+	chip=$(fw_printenv -n soc 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
+	[ -n "$chip" ] || chip=$(ipcinfo -c 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
+	tag=$(ipcinfo -v 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
+	[ -n "$chip" ] && [ -n "$tag" ] || die "Cannot tell this camera's SoC or vendor. Nothing was written."
+	name="u-boot-$chip-$medium.bin"
+	url="https://github.com/OpenIPC/u-boot/releases/download/$tag/$name"
+	echo_c 37 "\nDownloading $url"
+	rm -f "$f" "$rb"
+	fetch_url "$url" "$f" "Could not download $name. OpenIPC/u-boot's $tag release may have none for this SoC: some (hi3516cv610, hi3519dv500) ship one image per board, which this cannot choose. Nothing was written." -L -f
+	size=$(wc -c < "$f")
+	[ "$size" -ge 65536 ] || die "$name is only $size bytes: not a U-Boot image. Nothing was written."
+	[ "$size" -le "$bsize" ] || die "$name ($size bytes) does not fit the $bsize-byte boot partition. Nothing was written."
+	if uboot_read "$n" "$size" "$rb" "$medium" && cmp -s "$f" "$rb"; then
+		echo_c 32 "The boot partition already holds this $name; not written."
+		rm -f "$f" "$rb"
+		return 0
+	fi
+	echo_c 33 "\nWriting $name ($size bytes) to the boot partition, mtd$n ($medium). Do not cut the power."
+	trap '' INT TERM HUP
+	ok=
+	for try in 1 2; do
+		if uboot_write "$n" "$f" "$medium" && uboot_read "$n" "$size" "$rb" "$medium" && cmp -s "$f" "$rb"; then
+			ok=1
+			break
+		fi
+		echo_c 31 "Writing U-Boot or reading it back failed (attempt $try of 2)."
+	done
+	trap - INT TERM HUP
+	rm -f "$rb"
+	if [ "1" != "$ok" ]; then
+		echo_c 31 "\nThe boot partition does NOT hold a good U-Boot now. Do not reboot or power off:"
+		echo_c 31 "run this again ($f is kept), or be ready to recover with a programmer or defib."
+		[ "$(cat $LOCK_FILE 2>/dev/null)" = "$$" ] && rm -f $LOCK_FILE
+		exit 1
+	fi
+	rm -f "$f"
+	echo_c 32 "U-Boot written and verified: $name from OpenIPC/u-boot's $tag release."
+}
+
+do_env_refresh() {
+	command -v fw_setenv >/dev/null 2>&1 || die "fw_setenv is missing. Nothing was changed."
+	fw_setenv restore 1 || die "Could not set restore=1 in the U-Boot environment."
+	echo_c 32 "restore=1 set: at the next start U-Boot resets its environment to its defaults,"
+	echo_c 32 "keeps the network, Wi-Fi, sensor, PTZ and similar settings, and restarts once."
+	[ "1" = "$uboot_upgrade" ] ||
+		echo_c 33 "A U-Boot that predates restore ignores it: -ub -ue brings a current one first."
+}
+
 print_usage() {
 	echo "
 Usage: $0 [options]
@@ -5508,6 +5610,16 @@ for i in "$@"; do
 			shift
 			;;
 
+		-ub)
+			uboot_upgrade=1
+			shift
+			;;
+
+		-ue)
+			env_refresh=1
+			shift
+			;;
+
 		--rootfs=*)
 			update_rootfs=1
 			rootfs_file="${i#*=}"
@@ -5724,6 +5836,8 @@ if [ "1" = "$list_only" ]; then
 fi
 
 [ "1" != "$clear_overlay" ] &&
+[ "1" != "$uboot_upgrade" ] &&
+[ "1" != "$env_refresh" ] &&
 [ "1" != "$update_kernel" ] &&
 [ "1" != "$update_rootfs" ] &&
 	echo_c 37 "\nTry '$(basename "$0") --help' for options." &&
@@ -5776,6 +5890,19 @@ if [ "$ubi_layout" = "ubifs" ] && [ "1" = "$update_kernel" ]; then
 fi
 
 create_lock
+uboot_steps=
+if [ "1" = "$uboot_upgrade" ] || [ "1" = "$env_refresh" ]; then
+	uboot_warning
+	if [ "1" != "$update_kernel" ] && [ "1" != "$update_rootfs" ] && [ "1" != "$clear_overlay" ]; then
+		sd_recovery_check
+		[ "1" = "$uboot_upgrade" ] && do_uboot_upgrade
+		[ "1" = "$env_refresh" ] && do_env_refresh
+		[ "$(cat $LOCK_FILE 2>/dev/null)" = "$$" ] && rm -f $LOCK_FILE
+		echo_c 37 "\nDone. It takes effect at the next reboot."
+		exit 0
+	fi
+	uboot_steps=1
+fi
 free_resources
 
 # A local archive is unpacked before check_sdcard: it is most often ON the card,
@@ -5823,6 +5950,12 @@ if [ "1" = "$pause_before_flash" ]; then
 	sleep "$abort_wait"
 fi
 # After the pause: a run abandoned there was never an upgrade.
+if [ "1" = "$uboot_steps" ]; then
+	[ "1" = "$uboot_upgrade" ] && do_uboot_upgrade
+	[ "1" = "$env_refresh" ] && do_env_refresh
+	[ "1" = "$pause_before_flash" ] &&
+		trap 'die "Interrupted after the U-Boot step; the firmware was not written."' INT TERM HUP
+fi
 record_transition
 
 # --vigil: vigild has shown everything up to here; the flash phase does not
