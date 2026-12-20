@@ -281,13 +281,13 @@ jobs:
             # failure too), and the step still goes red so the refusal is seen.
             for variant in lite ultimate; do
               case $variant in lite) nor=8192 ;; *) nor=16384 ;; esac
-              create_split boot-hi3516cv610-10b-nor.bin hi3516cv6xx "$variant" hi3516cv610-ddr2-64m  "$nor" || split_failed=1
-              create_split boot-hi3516cv610-20s-nor.bin hi3516cv6xx "$variant" hi3516cv610-ddr3-128m "$nor" || split_failed=1
-              create_split boot-hi3516cv610-00s-nor.bin hi3516cv6xx "$variant" hi3516cv610-ddr3-512m "$nor" || split_failed=1
-              create_split boot-hi3516cv608-nor.bin     hi3516cv6xx "$variant" hi3516cv608           "$nor" || split_failed=1
+              create_split u-boot-hi3516cv610-10b-nor.bin hi3516cv6xx "$variant" hi3516cv610-ddr2-64m  "$nor" || split_failed=1
+              create_split u-boot-hi3516cv610-20s-nor.bin hi3516cv6xx "$variant" hi3516cv610-ddr3-128m "$nor" || split_failed=1
+              create_split u-boot-hi3516cv610-00s-nor.bin hi3516cv6xx "$variant" hi3516cv610-ddr3-512m "$nor" || split_failed=1
+              create_split u-boot-hi3516cv608-nor.bin     hi3516cv6xx "$variant" hi3516cv608           "$nor" || split_failed=1
             done
             for board in dmeb dmebpro; do
-              create_split boot-hi3519dv500-$board-nor.bin hi3519dv500 ultimate hi3519dv500-$board 16384 || split_failed=1
+              create_split u-boot-hi3519dv500-$board-nor.bin hi3519dv500 ultimate hi3519dv500-$board 16384 || split_failed=1
             done
 
             if [ -n "$split_failed" ]; then
