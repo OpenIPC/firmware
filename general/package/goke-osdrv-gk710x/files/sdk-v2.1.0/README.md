@@ -7,7 +7,8 @@ d43c697e02747b90fedd2770b5b583f46f804bc8: a split zip (`SDK.zip`,
 `gk710x-linux.tar.bz2` sha256 `ddb4c00938fa3603ca589dcdc853eeb4bb2791a6a218eac88f3a9a90b36bf4d8`.
 
 Files are byte-for-byte copies; nothing is rebuilt or patched. All but
-`kmod/hal.ko` come from that tarball (see below for it). The SDK's
+`kmod/hal.ko` and `sensor/gc2033.bin` come from that tarball (see
+below for them). The SDK's
 libadi says `GOKE ADI: R(17041)` and `media.ko` reports `v2.1.0 #svn
 r17085`. These are the vendor's binaries, distributed as the rest of this
 package's prebuilt modules are.
@@ -23,6 +24,7 @@ package's prebuilt modules are.
 | `sensor/sc1135_ex.ko` | `gk710x-linux/linux/kernel/drv/sensors/sc1135_ex/sc1135_ex.ko` | `84f286911d52f1ffb8212ce30136822ad8b135dedf98ec202a0cd4f57f614ef3` |
 | `sensor/ov9732_hw.bin` | `gk710x-linux/imageC/sensor_drv/bin/ov9732_hw.bin` | `0d5bf07d7378d0d9eb59961dce22d9e5a8c8b398cbe75f23dd3be4dcb3356083` |
 | `sensor/ov9732.bin` | `gk710x-linux/imageC/sensor_params/configs/sensors/ov9732.bin` | `8d3f392c521c0b7f2622387136e3abf8709f5ddd4e705104ab73e73aface8b65` |
+| `sensor/gc2033_hw.bin` | `gk710x-linux/imageC/sensor_drv/bin/gc2033_hw.bin` | `d5a83702d6cddeec5528a18202f8bde445310581b5a1125a556b55a135e7da2c` |
 | `lib/libadi.so` | `gk710x-linux/adi/lib/uClibc/libadi.so` | `c75900486764fd12d1040e56fdeed1e5f2c21c96d0a4b2800a11b4ac320ec260` |
 | `lib/libimage.so` | `gk710x-linux/imageC/image_lib/lib/uClibc/libimage.so` | `278527ec31c47a131ac94c20c23d3af7409093b4de9b143ed2b972e807cda420` |
 | `fw/gk_fw_7102c_a.bin` | `gk710x-linux/linux/kernel/drv/firmware/gk_fw_7102c_a.bin` | `6e584316db2034e1cb61462076e7b644f8b525568480ed34325323f77d5e98d8` |
@@ -46,6 +48,32 @@ drives the OV9732 alone, so there is no `ov9732_ex.ko`.
 On an SDK change, copy both again from the new tarball rather than
 rebuilding them. The older `files/sensor/config/ov9732.bin` (2022) is a
 different format and stays with the other gk710x images.
+
+## GC2033 and MIS2003
+
+Both are driven by `sensor.ko` alone, as the OV9732 is: there is no
+`gc2033_ex.ko` or `mis2003_ex.ko` in this set.
+
+- `sensor/gc2033_hw.bin` is the SDK's build of
+  `gk710x-linux/imageC/sensor_drv/drv/gc2033_reg_tbl.c` (`file_date
+  0x20161117`), which is in the same tarball.
+- `sensor/gc2033.bin` (sha256
+  `b52372aad0654993fca6df1d7e1c919ddb84374244f53f6f21ceb0fc090008fa`) is
+  not in the tarball: the SDK's imageC set has no GC2033 ISP parameters,
+  and its prebuilt GK7102C rootfs trees only link `gc2033.bin` from a
+  config partition the SDK does not include. This copy is the one the
+  OpenIPC/builder profile `gk7102ca_lite_vstarcam-g8896wip` has carried
+  since 2024, byte for byte. It has the imageC v2.1.0 layout (the same
+  ISP block size, `0x13b54`, as every `imageC/sensor_params` file here),
+  and no generator exists for it.
+- `mis2003.bin` and `mis2003_hw.bin` are installed from
+  `files/sensor/config`, where they have been since 2023, unchanged. They
+  are byte-identical to the MIS2003 pair a shipping GK7102C camera
+  (393-2M-4G) carries next to the `jxf37` pair this package already
+  installs, on the same `media.ko` r17085, and to the pair the
+  OpenIPC/builder profile `gk7102ca_lite_umea-qc01x` carries. The
+  `_hw.bin` has the `CPIG` header version `0x20170210` that this
+  `sensor.ko` checks, and the ISP block size is the imageC v2.1.0 one.
 
 ## `kmod/hal.ko`
 
