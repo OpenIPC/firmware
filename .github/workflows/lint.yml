@@ -3,24 +3,10 @@ on:
   pull_request:
     branches:
       - master
-  # shell-tests.yml deliberately has no push trigger, and its reasoning -- every
-  # commit on master was already checked on its pull request -- holds only while
-  # master has not moved between a PR's last run and its merge. That is exactly
-  # how OpenIPC/builder#121 reached master broken. This job is seconds and is
-  # the only thing between a workflow typo and a nightly that publishes nothing,
-  # so it is not worth being clever about. Kept in its own file rather than as a
-  # fourth job in shell-tests.yml precisely so this trigger does not also start
-  # running the busybox and sysupgrade jobs on every master push.
-  push:
-    branches:
-      - master
-    paths:
-      - '.github/workflows/**'
-      - '.github/scripts/lint-workflow-shell.py'
-      - '.github/scripts/build-summary.py'
-      - '.github/scripts/push_build.py'
-      - '.github/scripts/soc_aliases.py'
-      - '.github/scripts/test_push_build.py'
+  # No push trigger, for the reason shell-tests.yml gives: the merge commit was
+  # already linted on its pull request. A push run could only catch two PRs
+  # that break a workflow together, and only after the broken commit had
+  # landed -- a report, not a gate.
   workflow_dispatch:
 
 # Reads the tree and reports; writes nothing. Declared rather than inherited so
