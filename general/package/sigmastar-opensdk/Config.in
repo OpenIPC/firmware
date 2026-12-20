@@ -1,7 +1,7 @@
 config BR2_PACKAGE_SIGMASTAR_OPENSDK
 	bool "sigmastar-opensdk"
 	depends on BR2_LINUX_KERNEL
-	depends on BR2_OPENIPC_SOC_FAMILY = "infinity2m"
+	depends on BR2_OPENIPC_SOC_FAMILY = "infinity2m" || BR2_OPENIPC_SOC_FAMILY = "mercury6"
 	help
 	  SigmaStar kernel modules for this kernel, from OpenIPC's
 	  opensigmastar. On infinity2m, the whole media stack:
@@ -11,6 +11,10 @@ config BR2_PACKAGE_SIGMASTAR_OPENSDK
 	  - open_hdmitx.ko (HDMI transmitter, from SigmaStar's source) and
 	    open_hdmi.ko, which switches the output on from
 	    /sys/kernel/open_hdmi.
+	  On mercury6, the camera stack built from SigmaStar's source:
+	  mhal.ko and the mi_*.ko modules a sensor-to-encoder pipeline
+	  needs, and the MI libraries (libmi_*.so, libcus3a, libispalgo,
+	  libcam_os_wrapper, libcam_fs_wrapper).
 	  Also provides the MI headers applications build against.
 
 	  https://github.com/OpenIPC/opensigmastar

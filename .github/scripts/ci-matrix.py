@@ -325,6 +325,9 @@ WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 # matrix fails --self-test instead of quietly skipping CI.
 UNBUILT_FAMILIES = {
     ("br-ext-chip-ti", "dm36x"),
+    # SSC359G: boots in qemu-bench only, with no sensor driver or streamer
+    # yet; built here when it has run on a camera.
+    ("br-ext-chip-sigmastar", "mercury6"),
 }
 
 # Packages no board in ALL_BOARDS builds: enabled only by the defconfigs the
@@ -400,7 +403,7 @@ NOT_BUILT = {
     # drivers beside it are.
     "rtl8733bu-openipc", "rtl8811cu-openipc",
     "rtl8812au", "rtl8812au-openipc", "rtl88x2cu-openipc", "rtl88x2eu-openipc", "rtw-hostapd", "rubyfpv",
-    "siproxd-openipc", "ssv615x-openipc", "ssv635x-openipc", "txw8301-openipc",
+    "sigmastar-osdrv-mercury6", "siproxd-openipc", "ssv615x-openipc", "ssv635x-openipc", "txw8301-openipc",
     "uqmi-openipc", "usb-dual-role", "vdec-openipc", "venc-openipc",
     "w1-ds18b20", "waybeam",
     "webface",
