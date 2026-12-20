@@ -5,7 +5,7 @@
 ################################################################################
 
 NOVATEK_OPENSDK_SITE = $(call github,openipc,opennovatek,$(NOVATEK_OPENSDK_VERSION))
-NOVATEK_OPENSDK_VERSION = 58119107290f6c5c18aa943ff400aa962d7231d2
+NOVATEK_OPENSDK_VERSION = d49ee938afaac103bd514a79ef605c6926103251
 
 NOVATEK_OPENSDK_LICENSE = GPL-3.0
 NOVATEK_OPENSDK_LICENSE_FILES = LICENSE
@@ -24,7 +24,7 @@ NOVATEK_OPENSDK_SENSOR_DIR = $(@D)/libraries/sensor/$(NOVATEK_OPENSDK_CHIPARCH)
 
 # Sensors built for each family, by directory under libraries/sensor/: the
 # ones load_novatek can start. Each builds nvt_sen_<model>.ko.
-NOVATEK_OPENSDK_SENSORS_nt9856x = sony_imx415 smart_sc401ai smart_sc430ai smart_sc500ai smart_sc501ai smart_sc5336p omnivision_os05a10
+NOVATEK_OPENSDK_SENSORS_nt9856x = sony_imx415 smart_sc2336 smart_sc401ai smart_sc430ai smart_sc500ai smart_sc501ai smart_sc5336p omnivision_os05a10
 NOVATEK_OPENSDK_SENSORS = $(NOVATEK_OPENSDK_SENSORS_$(OPENIPC_SOC_FAMILY))
 
 # Plain kbuild calls rather than the kernel-module infrastructure: that would

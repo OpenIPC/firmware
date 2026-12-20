@@ -137,6 +137,11 @@ run 128 48 "$lit" "osmem=48M" "bootargs=$lit" "osmem_default=48M"
 has "insmod nvt_sen_sc430ai.ko sen_cfg_path=/etc/sensors/sen_sc430ai.cfg" "sc430ai loads its own driver and cfg"
 lacks "Invalid sensor" "... and is not refused"
 exited 0 "... and the script runs to its end"
+TEST_SENSOR=sc2336
+run 128 48 "$lit" "osmem=48M" "bootargs=$lit" "osmem_default=48M"
+has "insmod nvt_sen_sc2336.ko sen_cfg_path=/etc/sensors/sen_sc2336.cfg" "sc2336 loads its own driver and cfg"
+lacks "Invalid sensor" "... and is not refused"
+exited 0 "... and the script runs to its end"
 TEST_SENSOR=sc5336
 run 128 48 "$lit" "osmem=48M" "bootargs=$lit" "osmem_default=48M"
 has "insmod nvt_sen_sc5336p.ko sen_cfg_path=/etc/sensors/sen_sc5336p.cfg" "sc5336 (as ipcinfo names 0xce50) loads the SC5336P driver and cfg"
