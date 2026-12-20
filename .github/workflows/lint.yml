@@ -3,10 +3,13 @@ on:
   pull_request:
     branches:
       - master
-  # No push trigger, for the reason shell-tests.yml gives: the merge commit was
-  # already linted on its pull request. A push run could only catch two PRs
-  # that break a workflow together, and only after the broken commit had
-  # landed -- a report, not a gate.
+  # No push trigger. Each PR is linted against the master it was last run on,
+  # so two PRs that are fine apart but break a workflow together -- the shape
+  # that sent OpenIPC/builder#121 to master and left its nightly publishing
+  # nothing -- can still land. A push run did not prevent that either: it went
+  # red only after the broken commit was on master. That risk is accepted;
+  # closing it means re-linting the merge result before it lands (a merge
+  # queue, or requiring branches to be up to date), not re-running afterwards.
   workflow_dispatch:
 
 # Reads the tree and reports; writes nothing. Declared rather than inherited so
