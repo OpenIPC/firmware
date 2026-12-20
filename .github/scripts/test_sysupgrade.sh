@@ -6489,6 +6489,100 @@ fi
 rm -f "$SB/manifest.flat"
 manifest_reset
 
+# Unknown remote unpack size: mmz_zone_kb pre-check and check_unpack_ram guards.
+MMZ_DIR=$(mktemp -d)
+printf 'ot\n' > "$MMZ_DIR/hisi_alloc"
+printf 'anonymous,0,0x42000000,32M\n' > "$MMZ_DIR/hisi_params"
+printf 'DDR1: Phy[0x03000000~0x08000000], Vir[0x84000000~0x89000000] Size=0x05000000\r\n   Pool-00: Phy[0x03001800~0x07FFF800], Vir[0x84001800~0x88FFF800] Size=0x04FFE000, [free]\r\n' > "$MMZ_DIR/hdal_crlf"
+mzk_fn=$(sed -n '/^mmz_zone_kb()/,/^}/p' "$SRC")
+hisi_zk=$(MMZ_STAGE_SKIP_KB=4096 HISI_MMZ_ALLOC="$MMZ_DIR/hisi_alloc" HISI_MMZ_PARAMS="$MMZ_DIR/hisi_params" HDAL_COMM_INFO=/nonexistent dash -c "$mzk_fn; mmz_zone_kb" 3>/dev/null)
+[ "$hisi_zk" = "28672" ] \
+    && ok "mmz_zone_kb computes HiSilicon ot capacity minus MMZ_STAGE_SKIP_KB" \
+    || bad "mmz_zone_kb HiSilicon returned [$hisi_zk] (expected 28672)"
+hdal_zk=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$MMZ_DIR/hdal_crlf" dash -c "$mzk_fn; mmz_zone_kb" 3>/dev/null)
+[ "$hdal_zk" = "81920" ] \
+    && ok "mmz_zone_kb parses Novatek HDAL DDR capacity (including CRLF)" \
+    || bad "mmz_zone_kb Novatek returned [$hdal_zk] (expected 81920)"
+rm -rf "$MMZ_DIR"
+
+cur_fn=$(sed -n '/^check_unpack_ram()/,/^}/p' "$SRC")
+cur_ok=$(dash -c "
+UNPACK_RESERVE_KB=512
+$cur_fn
+mmz_stage_possible() { return 0; }
+mmz_zone_kb() { echo 81920; }
+need_handoff() { return 0; }
+ramfs_stage_kb() { echo 1172; }
+pidof() { echo 1234; }
+stop_majestic_for_memory() { echo stop:\$1; stopped=1; return 0; }
+usable_ram() { [ \"\$stopped\" = 1 ] && ram_kb=21796 || ram_kb=14900; return 0; }
+stage_in_mmz() { echo stage:\$1; return 0; }
+check_unpack_ram '' 'https://example/fw.tgz'
+" 3>/dev/null | tr '\n' ' ' | sed 's/ $//')
+[ "$cur_ok" = "stop: stage:21796" ] \
+    && ok "check_unpack_ram stages into MMZ on unknown size when zone beats OS RAM" \
+    || bad "check_unpack_ram unknown-size MMZ staging returned [$cur_ok] (expected 'stop: stage:21796')"
+
+cur_small=$(dash -c "
+UNPACK_RESERVE_KB=512
+$cur_fn
+mmz_stage_possible() { return 0; }
+mmz_zone_kb() { echo 28672; }
+need_handoff() { return 0; }
+ramfs_stage_kb() { echo 1172; }
+pidof() { echo 1234; }
+stop_majestic_for_memory() { echo stop; return 0; }
+usable_ram() { ram_kb=40000; return 0; }
+stage_in_mmz() { echo stage:\$1; return 0; }
+check_unpack_ram '' 'https://example/fw.tgz'
+" 3>/dev/null)
+[ -z "$cur_small" ] \
+    && ok "check_unpack_ram does not stop majestic on unknown size when zone is smaller than RAM" \
+    || bad "check_unpack_ram stopped majestic or staged on small zone: [$cur_small]"
+
+cur_noram=$(dash -c "
+UNPACK_RESERVE_KB=512
+$cur_fn
+mmz_stage_possible() { return 0; }
+mmz_zone_kb() { echo 81920; }
+pidof() { echo 1234; }
+stop_majestic_for_memory() { echo stop; return 0; }
+usable_ram() { return 1; }
+stage_in_mmz() { echo stage:\$1; return 0; }
+check_unpack_ram '' 'https://example/fw.tgz'
+" 3>/dev/null)
+[ -z "$cur_noram" ] \
+    && ok "check_unpack_ram fails open without stopping majestic when usable_ram fails" \
+    || bad "check_unpack_ram acted when usable_ram failed: [$cur_noram]"
+
+cur_lowres=$(dash -c "
+UNPACK_RESERVE_KB=512
+$cur_fn
+mmz_stage_possible() { return 0; }
+mmz_zone_kb() { echo 81920; }
+need_handoff() { return 0; }
+ramfs_stage_kb() { echo 2000; }
+pidof() { echo 1234; }
+stop_majestic_for_memory() { echo stop; return 0; }
+usable_ram() { ram_kb=2000; return 0; }
+stage_in_mmz() { echo stage:\$1; return 0; }
+check_unpack_ram '' 'https://example/fw.tgz'
+" 3>/dev/null | tr '\n' ' ' | sed 's/ $//')
+[ "$cur_lowres" = "stop" ] \
+    && ok "check_unpack_ram skips stage_in_mmz when post-stop RAM does not cover reserve + handoff" \
+    || bad "check_unpack_ram should skip stage_in_mmz when reserve not met: [$cur_lowres]"
+
+cur_nommz=$(dash -c "
+$cur_fn
+mmz_stage_possible() { return 1; }
+stop_majestic_for_memory() { echo stop; }
+stage_in_mmz() { echo stage; }
+check_unpack_ram '' 'https://example/fw.tgz'
+" 3>/dev/null)
+[ -z "$cur_nommz" ] \
+    && ok "check_unpack_ram with unknown size and no MMZ stays a no-op" \
+    || bad "check_unpack_ram with unknown size and no MMZ unexpectedly emitted [$cur_nommz]"
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "All sysupgrade verification checks passed."
