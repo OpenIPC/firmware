@@ -117,6 +117,10 @@ VIGIL_DEPENDENCIES += mbedtls-openipc
 # Camera sound: AAC (faad2, GPL-2.0-or-later) and Opus (libopus, BSD).
 VIGIL_DEPENDENCIES += faad2 opus
 
+# RTMP pushes: the cameras' G.711 or Opus as AAC (vo-aacenc, Apache-2.0);
+# rtmps:// through mbedTLS (mbedtls-openipc, above).
+VIGIL_DEPENDENCIES += vo-aacenc
+
 # RAID: md and its personalities as modules (none of them in the kernel's
 # image, which the bootloaders of these boards read only 2 MB of), and
 # mdadm, which vigild runs to make, assemble and repair the arrays. vigild
