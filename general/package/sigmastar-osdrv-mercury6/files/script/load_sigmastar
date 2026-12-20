@@ -13,6 +13,8 @@
 
 MODULE=/lib/modules/4.9.227/sigmastar
 ALL="mhal mi_common mi_sys mi_sensor mi_rgn mi_scl mi_isp mi_shadow mi_ldc mi_vif mi_venc"
+SENSOR=$(fw_printenv -n sensor 2>/dev/null)
+SENSOR=${SENSOR:-gc5623}
 
 log() {
 	echo "load_sigmastar: $*" | logger -s -t OpenIPC
@@ -29,6 +31,15 @@ insert_ko() {
 	for m in $ALL; do
 		load $m || return 1
 	done
+	case $SENSOR in
+		gc5623)
+			load gc5623_MIPI_master chmap=2 || return 1
+			load gc5623_MIPI_slave chmap=1 || return 1
+			;;
+		*)
+			log "unsupported sensor $SENSOR"
+			;;
+	esac
 	mdev -s
 	major=$(awk '$2=="mi_poll" {print $1}' /proc/devices)
 	[ -n "$major" ] && [ ! -e /dev/mi_poll ] && mknod /dev/mi_poll c "$major" 0
@@ -36,7 +47,7 @@ insert_ko() {
 }
 
 remove_ko() {
-	for m in $(echo $ALL | tr ' ' '\n' | sed -n '1!G;h;$p'); do
+	for m in gc5623_MIPI_slave gc5623_MIPI_master $(echo $ALL | tr ' ' '\n' | sed -n '1!G;h;$p'); do
 		[ -e /sys/module/$m ] && rmmod $m
 	done
 }
