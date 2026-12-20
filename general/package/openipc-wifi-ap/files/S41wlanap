@@ -16,10 +16,13 @@
 #     window expires or bad credentials were entered.
 #   - `wlanap=always` onboarding: an unclaimed camera, or one whose onboarding
 #     never finished (/etc/wlanap.pending), runs the same open setup AP without
-#     eth0 suppressing it. When the grace or the window ends, or STA connects,
-#     the watcher is never exited: the marker is cleared and the managed branch
-#     takes over, serving the WPA2-PSK AP. The cleared marker also keeps later
-#     boots of a claimed camera on the secured AP.
+#     eth0 suppressing it. When the grace ends, STA connects, or a claimed
+#     camera's saved credentials fail their probe, the watcher is never
+#     exited: the marker is cleared and the managed branch takes over,
+#     serving the WPA2-PSK AP. If the setup window expires while the camera
+#     is still unclaimed, the open AP is closed for the rest of the boot with
+#     the marker kept -- the next boot reopens it, so no generated managed
+#     key can leak into U-Boot env and lock onboarding out.
 #   - Opt-in managed modes (`wlanap=auto` or `wlanap=always`): always WPA2-PSK
 #     using `wlanappass` (auto-generating a random 12-char unambiguous password
 #     on first use and persisting it to U-Boot env or /etc/wlanap.pass).
@@ -144,6 +147,10 @@ onboarding() {
 # branch instead of exiting: clear the pending marker so onboarding does not
 # come back this boot, tear the open AP down, and let the next loop pass
 # start the WPA2-PSK AP. The watcher must never exit while `wlanap=always`.
+# Only claimed cameras (or cameras whose STA actually connected) may be
+# handed over: an unclaimed camera keeps its marker and waits for the next
+# boot instead, or the managed branch would persist a generated wlanappass
+# the owner never learned.
 to_managed() {
 	onboard_done=1
 	rm -f "$PENDING_FILE"
@@ -581,6 +588,7 @@ watch() {
 	setup_probing=0
 	ap_is_open=0
 	onboard_done=0
+	setup_closed=0
 	deferred=0
 
 	while :; do
@@ -667,6 +675,15 @@ watch() {
 				exit 0
 			fi
 
+			if [ "$setup_closed" = 1 ]; then
+				# The setup window was already spent this boot on an
+				# unclaimed camera: keep the AP closed until the next boot
+				# reopens it. A STA connect (checked above) still completes
+				# onboarding.
+				watch_sleep
+				continue
+			fi
+
 			if [ "$setup_probing" = 1 ]; then
 				probe_s=$((probe_s + POLL))
 				if [ "$probe_s" -ge "$STA_WAIT" ]; then
@@ -675,9 +692,26 @@ watch() {
 					probe_s=0
 					# The setup window is per boot: restarting the AP must not
 					# renew it, so setup_s is deliberately not reset here.
+					if [ "$mode" = always ] && claimed; then
+						# A claimed camera must not cycle the open setup AP on
+						# dead credentials: the failed probe already proved the
+						# saved network is not joining, so hand the watcher to
+						# the managed branch (its AP is secured and it keeps
+						# retrying STA) instead of reopening the open network.
+						say "claimed camera with failed STA probe; switching to managed WPA2-PSK mode"
+						to_managed
+						watch_sleep
+						continue
+					fi
 					if ap_start setup; then
 						claim_s=0
 						ap_is_open=$open_ap
+					elif [ "$mode" = always ]; then
+						# Never exit while `wlanap=always`: an unclaimed camera
+						# retries the setup AP (a bad preset wlanappass may be
+						# fixed in U-Boot env at any moment); the claimed case
+						# was already handed to the managed branch above.
+						say "$AP_IFACE failed to restart setup AP; retrying"
 					else
 						say "$AP_IFACE failed to restart setup AP; restoring STA and stopping"
 						[ "$AP_IFACE" = "$STA_IFACE" ] && has_creds && sta_ifup
@@ -722,6 +756,18 @@ watch() {
 							ap_stop
 							if ap_start setup; then
 								ap_is_open=$open_ap
+							elif [ "$mode" = always ]; then
+								# Never exit while `wlanap=always`: claimed
+								# cameras go to the managed branch, unclaimed
+								# ones keep retrying the setup AP.
+								if claimed; then
+									say "$AP_IFACE failed to restart setup AP; switching to managed WPA2-PSK mode"
+									to_managed
+								else
+									say "$AP_IFACE failed to restart setup AP; retrying"
+								fi
+								watch_sleep
+								continue
 							else
 								say "$AP_IFACE failed to restart setup AP; stopping"
 								rm -f "$WATCHER"
@@ -796,6 +842,21 @@ watch() {
 				if ! ap_has_clients; then
 					setup_s=$((setup_s + POLL))
 					if [ "$setup_s" -ge "$SETUP_TIMEOUT" ]; then
+						if [ "$mode" = always ] && ! claimed; then
+							# An unclaimed camera must never reach the managed
+							# branch: to_managed would persist a generated
+							# wlanappass and the next boot would bring the setup
+							# AP up as WPA2 with a key nobody knows. Close the
+							# open AP for the rest of this boot, keep the marker,
+							# and let the next boot reopen it.
+							say "setup AP window expired (${setup_s}s) unclaimed; closing the AP until the next boot"
+							ap_stop
+							ap_is_open=0
+							setup_closed=1
+							touch "$PENDING_FILE" 2>/dev/null || true
+							watch_sleep
+							continue
+						fi
 						if [ "$mode" = always ]; then
 							say "setup AP window expired (${setup_s}s); switching to managed WPA2-PSK mode"
 							to_managed
@@ -818,6 +879,20 @@ watch() {
 					touch "$PENDING_FILE" 2>/dev/null || true
 					claim_s=0
 					ap_is_open=$open_ap
+				elif [ "$mode" = always ]; then
+					# Never exit while `wlanap=always`: a claimed camera falls
+					# through to the managed branch (it generates a usable key),
+					# an unclaimed one keeps retrying the setup AP so a fixed
+					# preset wlanappass still lands. An unclaimed camera is
+					# never handed to the managed branch.
+					if claimed; then
+						say "$AP_IFACE failed to start setup AP; switching to managed WPA2-PSK mode"
+						to_managed
+					else
+						say "$AP_IFACE failed to start setup AP; retrying"
+					fi
+					watch_sleep
+					continue
 				else
 					say "$AP_IFACE failed to start setup AP; stopping"
 					[ "$AP_IFACE" = "$STA_IFACE" ] && has_creds && sta_ifup
@@ -943,7 +1018,10 @@ watch() {
 				fi
 				state=sta
 				down_s=0
-			elif eth0_carrier; then
+			elif eth0_carrier && [ "$mode" != always ]; then
+				# `always` is opt-in for boards whose only wired port is a
+				# NAT'd uplink: eth0 carrier says nothing about reachability,
+				# so it must not delay the secured fallback AP.
 				down_s=0
 			else
 				down_s=$((down_s + POLL))
@@ -978,7 +1056,9 @@ watch() {
 				watch_sleep
 				continue
 			fi
-			if eth0_carrier && ! ap_has_clients; then
+			if eth0_carrier && [ "$mode" != always ] && ! ap_has_clients; then
+				# See the sta|probing case above: eth0 carrier is not proof of
+				# reachability for `always` boards, so the fallback AP stays.
 				say "eth0 link up; leaving fallback AP for STA"
 				ap_stop
 				sta_ifup

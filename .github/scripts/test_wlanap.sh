@@ -608,7 +608,8 @@ touch "$SB/etc/wlanap.pending"
 "$SHELL_UNDER_TEST" "$SB/S41wlanap" start
 if wait_for 6 test -f "$RUN/udhcpd_ap.pid" && grep -q "key_mgmt=NONE" "$RUN/wpa_ap.conf"; then
     if wait_for 12 grep -q "grace expired; switching to managed" "$LOG" && \
-       wait_for 10 grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && \
+       wait_for 10 grep -q "^sec=wpa2$" "$RUN/state" && \
+       [ -f "$RUN/wpa_ap.pid" ] && [ -f "$RUN/udhcpd_ap.pid" ] && \
        [ -f "$SB/run/wlanap-watch.pid" ] && [ ! -f "$SB/etc/wlanap.pending" ]; then
         ok "always: marker camera hands off from open AP to WPA2-PSK at grace, watcher alive"
     else
@@ -633,14 +634,162 @@ if wait_for 6 grep -q "STA connected; onboarding complete" "$LOG" && \
 else
     bad "always: watcher exited or hung on STA connect during onboarding"; cat "$LOG" 2>/dev/null || true
 fi
+# Clear the STA fixture BEFORE dropping the link: a later ifup (e.g. from
+# to_managed) must not be able to silently reconnect and undo the loss.
+rm -f "$SB/sta_will_connect"
 echo 0 > "$SB/sys/class/net/wlan0/carrier"
 rm -f "$SB/sta_ip"
 if wait_for 12 grep -q "starting fallback AP" "$LOG" && \
-   wait_for 6 grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && \
+   wait_for 6 grep -q "^sec=wpa2$" "$RUN/state" && \
+   [ -f "$RUN/wpa_ap.pid" ] && [ -f "$RUN/udhcpd_ap.pid" ] && \
    [ -f "$SB/run/wlanap-watch.pid" ]; then
     ok "always: secured AP returns on STA loss after onboarding"
 else
     bad "always: secured AP did not return on STA loss"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 24 (wlanap=always, review blocker 1 / Qodo 3): unclaimed camera, no
+# creds, nobody joins within SETUP_TIMEOUT -> the open AP is closed for the
+# rest of the boot with the marker kept and NOTHING persisted to U-Boot env
+# (no generated wlanappass); the next boot reopens the OPEN setup AP, never
+# a WPA2 AP with an unknown generated key.
+reset_state
+set_unclaimed
+echo "always" > "$SB/env/wlanap"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 15 grep -q "unclaimed; closing the AP until the next boot" "$LOG" && \
+   wait_for 6 test ! -f "$RUN/wpa_ap.conf" && \
+   [ -f "$SB/etc/wlanap.pending" ] && [ -f "$SB/run/wlanap-watch.pid" ] && \
+   [ ! -f "$SB/env/wlanappass" ]; then
+    ok "always: unclaimed window expiry closes the AP, keeps the marker, persists nothing"
+else
+    bad "always: unclaimed window expiry mishandled"; cat "$LOG" 2>/dev/null || true
+fi
+sleep 3
+if [ ! -f "$RUN/wpa_ap.conf" ] && [ -f "$SB/run/wlanap-watch.pid" ] && \
+   [ ! -f "$SB/env/wlanappass" ]; then
+    ok "always: closed setup AP stays closed for the rest of the boot"
+else
+    bad "always: setup AP came back or watcher exited after unclaimed expiry"
+fi
+# Simulated reboot: the setup AP must return OPEN (no leaked managed key)
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" stop
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 8 test -f "$RUN/udhcpd_ap.pid" && grep -q "key_mgmt=NONE" "$RUN/wpa_ap.conf" && \
+   [ ! -f "$SB/env/wlanappass" ] && [ -f "$SB/etc/wlanap.pending" ]; then
+    ok "always: next boot after unclaimed expiry reopens the open setup AP"
+else
+    bad "always: next boot after unclaimed expiry did not reopen the open AP"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 25 (wlanap=always, review blocker 2 / Qodo 2+6): claimed camera with
+# saved creds that never join and the marker present. Repeated failed STA
+# probes must not cycle the open setup AP forever: once claimed, the first
+# failed probe hands the watcher to the managed WPA2-PSK branch.
+reset_state
+set_unclaimed
+echo "always" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+touch "$SB/etc/wlanap.pending"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 10 grep -q "restarting setup AP" "$LOG" && wait_for 6 test -f "$RUN/udhcpd_ap.pid"; then
+    set_claimed
+    if wait_for 15 grep -q "claimed camera with failed STA probe" "$LOG" && \
+       wait_for 10 grep -q "^sec=wpa2$" "$RUN/state" && \
+       [ -f "$RUN/wpa_ap.pid" ] && [ -f "$RUN/udhcpd_ap.pid" ] && \
+       [ ! -f "$SB/etc/wlanap.pending" ] && [ -f "$SB/run/wlanap-watch.pid" ] && \
+       [ "$(grep -c "STA did not connect within" "$LOG" 2>/dev/null || echo 0)" -ge 2 ]; then
+        ok "always: claimed camera with bad creds reaches WPA2-PSK after failed probes"
+    else
+        bad "always: claimed camera with bad creds stayed on the open AP"; cat "$LOG" 2>/dev/null || true
+    fi
+    sleep 3
+    if grep -q "^sec=wpa2$" "$RUN/state" && \
+       [ "$(grep -c "setup AP started" "$LOG" 2>/dev/null || echo 0)" -eq 1 ]; then
+        ok "always: open setup AP never returns after the claim handoff"
+    else
+        bad "always: open setup AP returned after the claim handoff"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "always: unclaimed probe cycle did not restart the setup AP"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 26 (wlanap=always, review blocker 3 / Qodo 1): eth0 carrier is a NAT'd
+# 4G uplink, not reachability. STA loss with eth0 carrier up must still bring
+# the secured fallback AP, and the carrier must never tear the fallback AP
+# down on an always camera.
+reset_state
+set_claimed
+echo "always" > "$SB/env/wlanap"
+echo "HomeWiFi" > "$SB/env/wlanssid"
+echo 1 > "$SB/sys/class/net/eth0/carrier"
+touch "$SB/sta_will_connect"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 6 grep -q "retrying saved Wi-Fi" "$LOG" && \
+   wait_for 4 grep -q "^1$" "$SB/sys/class/net/wlan0/carrier" && \
+   wait_for 2 test -f "$SB/sta_ip"; then
+    # STA is now connected with eth0 carrier up; drop the STA link for real
+    rm -f "$SB/sta_will_connect"
+    sleep 1
+    echo 0 > "$SB/sys/class/net/wlan0/carrier"
+    rm -f "$SB/sta_ip"
+    if wait_for 15 grep -q "starting fallback AP" "$LOG" && \
+       wait_for 6 grep -q "^sec=wpa2$" "$RUN/state" && \
+       [ -f "$RUN/wpa_ap.pid" ] && [ -f "$RUN/udhcpd_ap.pid" ] && \
+       [ -f "$SB/run/wlanap-watch.pid" ]; then
+        ok "always: secured fallback AP returns on STA loss with eth0 carrier up"
+    else
+        bad "always: eth0 carrier suppressed the fallback AP on STA loss"; cat "$LOG" 2>/dev/null || true
+    fi
+    sleep 3
+    if ! grep -q "eth0 link up; leaving fallback AP" "$LOG" 2>/dev/null; then
+        ok "always: eth0 carrier never tears the fallback AP down"
+    else
+        bad "always: eth0 carrier shortcut left the fallback AP"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "always: STA never connected before the STA-loss test"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 27 (wlanap=always, Qodo 7): a setup start failure (invalid preset
+# wlanappass) must not kill the watcher. An unclaimed camera keeps retrying
+# the setup AP -- and a preset fixed in U-Boot env lands without a reboot;
+# nothing is persisted behind the user's back while retrying.
+reset_state
+set_unclaimed
+echo "always" > "$SB/env/wlanap"
+echo "short" > "$SB/env/wlanappass"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 8 grep -q "refusing to start open setup AP" "$LOG" && \
+   wait_for 8 grep -q "failed to start setup AP; retrying" "$LOG" && \
+   [ -f "$SB/run/wlanap-watch.pid" ] && [ ! -f "$RUN/wpa_ap.conf" ]; then
+    ok "always: unclaimed setup start failure retries instead of exiting"
+else
+    bad "always: setup start failure exited the watcher"; cat "$LOG" 2>/dev/null || true
+fi
+echo "fixedpass12" > "$SB/env/wlanappass"
+if wait_for 10 test -f "$RUN/udhcpd_ap.pid" && grep -q "key_mgmt=WPA-PSK" "$RUN/wpa_ap.conf" && \
+   [ -f "$SB/run/wlanap-watch.pid" ] && [ "$(cat "$SB/env/wlanappass")" = "fixedpass12" ]; then
+    ok "always: fixed preset wlanappass lands via the setup retry, watcher alive"
+else
+    bad "always: fixed preset did not bring the setup AP up"; cat "$LOG" 2>/dev/null || true
+fi
+
+# Case 27b (wlanap=always, Qodo 7): a claimed camera whose setup start fails
+# falls through to the managed branch, which regenerates a usable key.
+reset_state
+set_claimed
+echo "always" > "$SB/env/wlanap"
+touch "$SB/etc/wlanap.pending"
+echo "short" > "$SB/env/wlanappass"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 15 grep -q "refusing to start open setup AP" "$LOG" && \
+   wait_for 10 grep -q "^sec=wpa2$" "$RUN/state" && \
+   [ -f "$SB/run/wlanap-watch.pid" ] && \
+   grep -Eq "^[abcdefghjkmnpqrstuvwxyz23456789]{12}$" "$SB/env/wlanappass"; then
+    ok "always: claimed setup start failure falls through to managed WPA2-PSK"
+else
+    bad "always: claimed setup start failure exited the watcher or served no AP"; cat "$LOG" 2>/dev/null || true
 fi
 
 reset_state
