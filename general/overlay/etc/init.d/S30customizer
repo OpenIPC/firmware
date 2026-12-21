@@ -9,7 +9,12 @@ case "$1" in
 
 		if [ ! -e /etc/custom.ok ] && [ -e /usr/share/openipc/customizer.sh ]; then
 			echo "Run customizer script..."
-			sh /usr/share/openipc/customizer.sh
+			# The customizers call fw_setenv and cli without checking
+			# the result and exit 0; keep their errors in the log.
+			out=$(sh /usr/share/openipc/customizer.sh 2>&1)
+			rc=$?
+			[ -n "$out" ] && printf '%s\n' "$out" | logger -s -t customizer
+			[ "$rc" -ne 0 ] && logger -s -t customizer "customizer.sh exited $rc"
 			touch /etc/custom.ok
 		fi
 
