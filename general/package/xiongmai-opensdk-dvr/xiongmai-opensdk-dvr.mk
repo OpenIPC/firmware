@@ -5,7 +5,7 @@
 ################################################################################
 
 XIONGMAI_OPENSDK_DVR_SITE = $(call github,openipc,openxiongmai,$(XIONGMAI_OPENSDK_DVR_VERSION))
-XIONGMAI_OPENSDK_DVR_VERSION = 628aa8b7e8b14e7683cbd7f7c96b07637504c40a
+XIONGMAI_OPENSDK_DVR_VERSION = a351a33b5ec105a8b1ba2d9c1b1f77d8da811b91
 
 XIONGMAI_OPENSDK_DVR_LICENSE = GPL-2.0 (open_mmz, open_sys, open_log, open_ddr, open_i2c, open_dma, open_vb, open_vi, open_vpss_isp, open_vpss, open_vo, open_rgn, open_venc, open_hevc, open_jpeg, open_vdec, open_i2s, open_acodec, open_rtc, open_xm_ir, open_at24c, open_vga_i2c, open_xm_usb0, open_var kernel modules), GPL-2.0+ (open_h265d, open_h265e kernel modules), GPL-2.0+ or BSD-3-Clause (open_dwc2 kernel module)
 XIONGMAI_OPENSDK_DVR_LICENSE_FILES = LICENSE
