@@ -2632,7 +2632,14 @@ check_unpack_ram() {
 		fi
 		usable_ram || return 0
 		avail=$ram_kb
-		[ $((UNPACK_RESERVE_KB + stage)) -lt "$avail" ] && stage_in_mmz "$avail"
+		if [ $((UNPACK_RESERVE_KB + stage)) -ge "$avail" ]; then
+			local out="Not enough memory to unpack $src: it needs at least $((UNPACK_RESERVE_KB + stage)) KB -- $UNPACK_RESERVE_KB KB for the tools unpacking it"
+			[ "$stage" -gt 0 ] && out="$out and $stage KB for the RAM root
+the flash phase runs from"
+			out="$out -- and this camera has $avail KB free${majestic_stopped:+ with majestic stopped}. Nothing was written."
+			die "$out"
+		fi
+		stage_in_mmz "$avail"
 		return 0
 	fi
 	usable_ram || return 0

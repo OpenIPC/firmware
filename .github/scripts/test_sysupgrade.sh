@@ -6563,14 +6563,38 @@ mmz_zone_kb() { echo 81920; }
 need_handoff() { return 0; }
 ramfs_stage_kb() { echo 2000; }
 pidof() { echo 1234; }
-stop_majestic_for_memory() { echo stop; return 0; }
+stop_majestic_for_memory() { echo stop; majestic_stopped=1; return 0; }
 usable_ram() { ram_kb=2000; return 0; }
 stage_in_mmz() { echo stage:\$1; return 0; }
+die() { echo \"die:\$*\"; exit 1; }
+check_unpack_ram '' 'https://example/fw.tgz'
+" 3>/dev/null)
+cur_lowres_rc=$?
+if [ "$cur_lowres_rc" -ne 0 ] && printf '%s' "$cur_lowres" | grep -qF "die:Not enough memory to unpack" &&
+    ! printf '%s' "$cur_lowres" | grep -qF "stage:"; then
+    ok "check_unpack_ram refuses unknown-size upgrade when post-stop RAM cannot cover reserve + handoff"
+else
+    bad "check_unpack_ram should refuse when reserve not met (rc=$cur_lowres_rc out=[$cur_lowres])"
+fi
+
+cur_stagefail=$(dash -c "
+UNPACK_RESERVE_KB=512
+$cur_fn
+mmz_stage_possible() { return 0; }
+mmz_zone_kb() { echo 81920; }
+need_handoff() { return 0; }
+ramfs_stage_kb() { echo 1172; }
+pidof() { echo 1234; }
+stop_majestic_for_memory() { echo stop; return 0; }
+usable_ram() { ram_kb=21796; return 0; }
+stage_in_mmz() { echo stage:\$1; return 1; }
+die() { echo \"die:\$*\"; exit 1; }
 check_unpack_ram '' 'https://example/fw.tgz'
 " 3>/dev/null | tr '\n' ' ' | sed 's/ $//')
-[ "$cur_lowres" = "stop" ] \
-    && ok "check_unpack_ram skips stage_in_mmz when post-stop RAM does not cover reserve + handoff" \
-    || bad "check_unpack_ram should skip stage_in_mmz when reserve not met: [$cur_lowres]"
+cur_stagefail_rc=$?
+[ "$cur_stagefail_rc" -eq 0 ] && [ "$cur_stagefail" = "stop stage:21796" ] \
+    && ok "check_unpack_ram fails open into /tmp when stage_in_mmz declines but OS RAM covers reserve" \
+    || bad "check_unpack_ram should fail open when stage_in_mmz fails (rc=$cur_stagefail_rc out=[$cur_stagefail])"
 
 cur_nommz=$(dash -c "
 $cur_fn
