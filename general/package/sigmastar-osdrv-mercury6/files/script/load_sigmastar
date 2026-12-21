@@ -29,7 +29,11 @@ load() {
 
 insert_ko() {
 	for m in $ALL; do
-		load $m || return 1
+		case $m in
+			mi_sys) load $m cmdQBufSize=3072 logBufSize=256 || return 1 ;;
+			mi_venc) load $m fw_path=/etc/firmware/chagall.bin || return 1 ;;
+			*) load $m || return 1 ;;
+		esac
 	done
 	case $SENSOR in
 		gc5623)
