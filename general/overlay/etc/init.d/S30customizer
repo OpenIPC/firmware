@@ -9,12 +9,28 @@ case "$1" in
 
 		if [ ! -e /etc/custom.ok ] && [ -e /usr/share/openipc/customizer.sh ]; then
 			echo "Run customizer script..."
-			# The customizers call fw_setenv and cli without checking
-			# the result and exit 0; keep their errors in the log.
-			out=$(sh /usr/share/openipc/customizer.sh 2>&1)
+			# Use a file, not a pipe or $(...): a customizer may leave
+			# a delayed reboot in the background holding an inherited
+			# pipe open, and the boot must not wait for it.
+			log=/tmp/customizer.log
+			: > "$log"
+			sh /usr/share/openipc/customizer.sh > "$log" 2>&1
 			rc=$?
-			[ -n "$out" ] && printf '%s\n' "$out" | logger -s -t customizer
-			[ "$rc" -ne 0 ] && logger -s -t customizer "customizer.sh exited $rc"
+			# Do not lose the syslog copy when syslogd is not ready yet,
+			# and do not hold the boot on it.
+			i=0
+			while [ ! -S /dev/log ] && [ "$i" -lt 3 ]; do
+				i=$((i + 1))
+				sleep 1
+			done
+			if [ -S /dev/log ]; then
+				[ -s "$log" ] && logger -s -t customizer < "$log"
+				[ "$rc" -ne 0 ] && logger -s -t customizer "customizer.sh exited $rc"
+			else
+				[ -s "$log" ] && cat "$log" >&2
+				[ "$rc" -ne 0 ] && echo "customizer.sh exited $rc" >&2
+			fi
+			rm -f "$log"
 			touch /etc/custom.ok
 		fi
 
