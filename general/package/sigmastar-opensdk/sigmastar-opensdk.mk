@@ -8,7 +8,7 @@ SIGMASTAR_OPENSDK_SITE = $(call github,openipc,opensigmastar,$(SIGMASTAR_OPENSDK
 # mercury6's stack is newer than the infinity2m modules' pin, which moves
 # only with a test on an SSR621Q.
 ifeq ($(OPENIPC_SOC_FAMILY),mercury6)
-SIGMASTAR_OPENSDK_VERSION = 55f61d1e8c445542c1d56308517d3207267c8eab
+SIGMASTAR_OPENSDK_VERSION = 6346b706bf4eadfe7ef6dfa9b6b55c6ca343c714
 else
 SIGMASTAR_OPENSDK_VERSION = 669fbe54237303da1b5af57b5c7d864624349bd5
 endif
@@ -39,6 +39,9 @@ endef
 define SIGMASTAR_OPENSDK_INSTALL_LIBS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(@D)/userspace/out/*.so
+	$(INSTALL) -m 644 -D $(@D)/firmware/mercury6/chagall.bin $(TARGET_DIR)/etc/firmware/chagall.bin
+	$(INSTALL) -m 644 -D $(@D)/firmware/mercury6/iqfile/imx307_api.bin $(TARGET_DIR)/etc/sensors/gc5623.bin
+	$(INSTALL) -m 644 -D $(@D)/firmware/mercury6/iqfile/imx307_iqfile.bin $(TARGET_DIR)/etc/sensors/gc5623_iqfile.bin
 endef
 endif
 
