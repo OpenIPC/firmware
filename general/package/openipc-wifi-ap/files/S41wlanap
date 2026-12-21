@@ -22,7 +22,9 @@
 #     serving the WPA2-PSK AP. If the setup window expires while the camera
 #     is still unclaimed, the open AP is closed for the rest of the boot with
 #     the marker kept -- the next boot reopens it, so no generated managed
-#     key can leak into U-Boot env and lock onboarding out.
+#     key can leak into U-Boot env and lock onboarding out. Credentials
+#     entered or corrected over the wire after the window closed still get
+#     one STA try with the new values in the same boot.
 #   - Opt-in managed modes (`wlanap=auto` or `wlanap=always`): always WPA2-PSK
 #     using `wlanappass` (auto-generating a random 12-char unambiguous password
 #     on first use and persisting it to U-Boot env or /etc/wlanap.pass).
@@ -73,6 +75,7 @@ PASS_ALPHABET='abcdefghjkmnpqrstuvwxyz23456789'
 
 env_wlanap=
 env_wlanssid=
+env_wlanpass=
 env_wlanapip=
 env_wlanapssid=
 env_wlanappass=
@@ -86,6 +89,7 @@ say() {
 refresh_env() {
 	env_wlanap=
 	env_wlanssid=
+	env_wlanpass=
 	env_wlanapip=
 	env_wlanapssid=
 	env_wlanappass=
@@ -93,6 +97,7 @@ refresh_env() {
 		case "$k" in
 			wlanap) env_wlanap=$v ;;
 			wlanssid) env_wlanssid=$v ;;
+			wlanpass) env_wlanpass=$v ;;
 			wlanapip) env_wlanapip=$v ;;
 			wlanapssid) env_wlanapssid=$v ;;
 			wlanappass) env_wlanappass=$v ;;
@@ -166,6 +171,16 @@ claimed() {
 
 has_creds() {
 	[ -n "$env_wlanssid" ] || [ -s /etc/wlan.conf ]
+}
+
+# Signature of the STA credentials the next ifup would use: U-Boot env
+# wlanssid/wlanpass (interfaces.d/wlan0 prefers them over the file) plus
+# /etc/wlan.conf content for cameras configured by file. Compared in memory
+# only and never logged, so passphrases stay out of the log.
+creds_sig() {
+	conf=
+	[ -s /etc/wlan.conf ] && conf=$(cat /etc/wlan.conf 2>/dev/null)
+	printf '%s|%s|%s' "$env_wlanssid" "$env_wlanpass" "$conf"
 }
 
 # Shared with qrscan.sh so QR Wi-Fi trials (from pre-supplicant teardown
@@ -584,6 +599,7 @@ watch() {
 	ap_is_open=0
 	onboard_done=0
 	setup_closed=0
+	tried_sig=
 	deferred=0
 
 	while :; do
@@ -598,7 +614,12 @@ watch() {
 			env_s=0
 		else
 			refresh_lim=$ENV_REFRESH
-			[ -z "$(ap_mode)" ] && refresh_lim=$SETUP_ENV_REFRESH
+			# The closed setup window idles with no AP running: poll the env
+			# at the setup rate so credentials corrected over the wire are
+			# picked up (and tried) without waiting a full ENV_REFRESH.
+			if [ -z "$(ap_mode)" ] || [ "$setup_closed" = 1 ]; then
+				refresh_lim=$SETUP_ENV_REFRESH
+			fi
 			env_s=$((env_s + POLL))
 			if [ "$env_s" -ge "$refresh_lim" ]; then
 				refresh_env
@@ -676,19 +697,31 @@ watch() {
 				# boot reopens it. Onboarding is not abandoned, though: a
 				# claim arriving later in this boot (e.g. the root password
 				# set over eth0) hands the watcher to the managed branch so
-				# the secured AP still comes up, and credentials entered
-				# meanwhile get one STA try so the connect can still
-				# complete the onboarding (checked above).
+				# the secured AP still comes up, and credentials entered or
+				# corrected meanwhile get one STA try so the connect can
+				# still complete the onboarding (checked above).
 				if claimed; then
 					say "camera claimed after the setup window closed; switching to managed WPA2-PSK mode"
 					to_managed
 					watch_sleep
 					continue
 				fi
-				if has_creds && [ "$had_creds" = 0 ]; then
-					had_creds=1
-					say "credentials appeared after the setup window closed; trying STA once"
-					sta_ifup
+				# A watcher started on dead saved credentials already has
+				# had_creds=1, so what matters here is the VALUES the next
+				# ifup would use, not their mere presence: credentials
+				# entered or corrected over the wire get exactly one STA try
+				# with the new values, unchanged dead ones are never retried.
+				if has_creds; then
+					sig=$(creds_sig)
+					if [ "$sig" != "$tried_sig" ]; then
+						if [ -n "$tried_sig" ]; then
+							say "credentials changed after the setup window closed; trying STA once"
+						else
+							say "credentials appeared after the setup window closed; trying STA once"
+						fi
+						tried_sig=$sig
+						sta_ifup
+					fi
 				fi
 				watch_sleep
 				continue
@@ -750,6 +783,13 @@ watch() {
 							ap_stop
 							ap_is_open=0
 							setup_closed=1
+							# The saved credentials were just tried and failed
+							# in the probe: remember their signature so the
+							# closed window only re-tries changed values. An
+							# empty signature (nothing was tried) means the
+							# window closed without credentials.
+							tried_sig=
+							has_creds && tried_sig=$(creds_sig)
 							touch "$PENDING_FILE" 2>/dev/null || true
 						fi
 						watch_sleep
@@ -900,6 +940,12 @@ watch() {
 							ap_stop
 							ap_is_open=0
 							setup_closed=1
+							# Whatever credentials exist were already tried
+							# (boot-time ifup or a failed probe): record their
+							# signature so the closed window only re-tries
+							# changed values; nothing tried -> empty signature.
+							tried_sig=
+							has_creds && tried_sig=$(creds_sig)
 							touch "$PENDING_FILE" 2>/dev/null || true
 							watch_sleep
 							continue

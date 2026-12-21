@@ -895,6 +895,62 @@ else
     bad "always: unclaimed+creds no-marker missed the onboarding open AP"; cat "$LOG" 2>/dev/null || true
 fi
 
+# Case 32 (wlanap=always, Qodo review: closed window ignores corrected
+# credentials): a watcher started on dead saved credentials has had_creds=1,
+# so an unclaimed camera that burns the whole setup window on them used to
+# ignore wlanssid/wlanpass corrected over the wire until the next boot. The
+# closed window must react to the VALUES of the saved credentials: unchanged
+# dead ones are never re-tried, corrected ones get exactly one STA try that
+# can still complete the onboarding in the same boot.
+reset_state
+set_unclaimed
+echo "always" > "$SB/env/wlanap"
+echo "BadWiFi" > "$SB/env/wlanssid"
+echo "badpass" > "$SB/env/wlanpass"
+"$SHELL_UNDER_TEST" "$SB/S41wlanap" start
+if wait_for 25 grep -q "closing the AP until the next boot" "$LOG" && \
+   wait_for 5 test ! -f "$RUN/wpa_ap.conf" && \
+   [ -f "$SB/etc/wlanap.pending" ] && [ -f "$SB/run/wlanap-watch.pid" ]; then
+    ok "always: bad-creds unclaimed camera burns the window and closes the AP"
+else
+    bad "always: bad-creds camera never reached the closed window"; cat "$LOG" 2>/dev/null || true
+fi
+ifups=$(grep -c "IFUP: wlan0" "$LOG" 2>/dev/null || echo 0)
+sleep 4
+if [ "$(grep -c "IFUP: wlan0" "$LOG" 2>/dev/null || echo 0)" = "$ifups" ] && \
+   ! grep -q "trying STA once" "$LOG" 2>/dev/null; then
+    ok "always: unchanged dead credentials are not re-tried in the closed window"
+else
+    bad "always: closed window keeps re-trying unchanged credentials"; cat "$LOG" 2>/dev/null || true
+fi
+# Correct the SSID only (pass still dead, no STA fixture): exactly one try.
+echo "GoodWiFi" > "$SB/env/wlanssid"
+if wait_for 12 grep -q "credentials changed after the setup window closed; trying STA once" "$LOG" && \
+   wait_for 5 [ "$(grep -c "IFUP: wlan0" "$LOG" 2>/dev/null || echo 0)" -gt "$ifups" ]; then
+    ifups2=$(grep -c "IFUP: wlan0" "$LOG" 2>/dev/null || echo 0)
+    sleep 3
+    if [ "$(grep -c "credentials changed after the setup window closed" "$LOG" 2>/dev/null || echo 0)" = 1 ] && \
+       [ "$(grep -c "IFUP: wlan0" "$LOG" 2>/dev/null || echo 0)" = "$ifups2" ] && \
+       ! grep -q "STA connected" "$LOG" 2>/dev/null; then
+        ok "always: corrected SSID alone gets exactly one STA try, no polling retries"
+    else
+        bad "always: corrected credentials were retried or connected spuriously"; cat "$LOG" 2>/dev/null || true
+    fi
+else
+    bad "always: corrected SSID after the window closed got no STA try"; cat "$LOG" 2>/dev/null || true
+fi
+# Now correct the passphrase too and let the STA join: onboarding completes
+# in the same boot, the marker is cleared and the watcher stays alive.
+echo "goodpass123" > "$SB/env/wlanpass"
+touch "$SB/sta_will_connect"
+if wait_for 15 grep -q "STA connected; onboarding complete" "$LOG" && \
+   [ "$(grep -c "credentials changed after the setup window closed" "$LOG" 2>/dev/null || echo 0)" = 2 ] && \
+   wait_for 5 test ! -f "$SB/etc/wlanap.pending" && [ -f "$SB/run/wlanap-watch.pid" ]; then
+    ok "always: corrected credentials complete onboarding in the same boot, watcher alive"
+else
+    bad "always: corrected credentials did not complete onboarding"; cat "$LOG" 2>/dev/null || true
+fi
+
 reset_state
 [ "$fail" -eq 0 ] || exit 1
 echo "ALL PASS"
