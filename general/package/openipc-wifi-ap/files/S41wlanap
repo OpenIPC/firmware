@@ -121,26 +121,21 @@ ap_mode() {
 
 # `wlanap=always` normally keeps a secured fallback AP for a configured
 # camera. Two states run the same open setup AP the unconfigured path uses
-# instead: a camera with no Wi-Fi credentials that is still unclaimed
-# (nothing to fall back from), and any camera with an unfinished onboarding
-# session (/etc/wlanap.pending). A claimed camera without credentials and
+# instead: any camera that is still unclaimed -- with or without saved
+# Wi-Fi credentials, because the managed branch would generate and persist
+# a wlanappass an unclaimed owner never learned -- and any camera with an
+# unfinished onboarding session (/etc/wlanap.pending). A claimed camera
 # without the marker is not onboarding: it falls through to the managed
 # branch and gets its WPA2-PSK AP with the saved or generated password.
-# With credentials saved the marker alone decides, so the setup AP only
-# returns to finish a pending STA connect. Once the setup branch hands the
-# watcher over (to_managed) the decision sticks for this boot, so an
-# unclaimed camera cannot flip-flop between the open and the secured AP.
-# This matters on boards whose only wired port is a NAT'd uplink (a 4G
-# router): the eth0 carrier says nothing about whether the camera is
-# reachable.
+# Once the setup branch hands the watcher over (to_managed) the decision
+# sticks for this boot, so a camera cannot flip-flop between the open and
+# the secured AP. This matters on boards whose only wired port is a NAT'd
+# uplink (a 4G router): the eth0 carrier says nothing about whether the
+# camera is reachable.
 onboarding() {
 	[ "$mode" = always ] || return 1
 	[ "$onboard_done" = 1 ] && return 1
-	if has_creds; then
-		[ -e "$PENDING_FILE" ]
-	else
-		! claimed || [ -e "$PENDING_FILE" ]
-	fi
+	! claimed || [ -e "$PENDING_FILE" ]
 }
 
 # Hand an `always` camera from the onboarding setup branch to the managed
@@ -677,15 +672,36 @@ watch() {
 
 			if [ "$setup_closed" = 1 ]; then
 				# The setup window was already spent this boot on an
-				# unclaimed camera: keep the AP closed until the next boot
-				# reopens it. A STA connect (checked above) still completes
-				# onboarding.
+				# unclaimed camera: keep the open AP closed until the next
+				# boot reopens it. Onboarding is not abandoned, though: a
+				# claim arriving later in this boot (e.g. the root password
+				# set over eth0) hands the watcher to the managed branch so
+				# the secured AP still comes up, and credentials entered
+				# meanwhile get one STA try so the connect can still
+				# complete the onboarding (checked above).
+				if claimed; then
+					say "camera claimed after the setup window closed; switching to managed WPA2-PSK mode"
+					to_managed
+					watch_sleep
+					continue
+				fi
+				if has_creds && [ "$had_creds" = 0 ]; then
+					had_creds=1
+					say "credentials appeared after the setup window closed; trying STA once"
+					sta_ifup
+				fi
 				watch_sleep
 				continue
 			fi
 
 			if [ "$setup_probing" = 1 ]; then
 				probe_s=$((probe_s + POLL))
+				# The AP is stopped for the probe, so no client can be
+				# attached: this time is client-less and must keep ticking
+				# toward the per-boot setup window, or a single-interface
+				# camera with saved credentials would cycle probe -> restart
+				# forever and keep reopening the open setup AP all boot.
+				setup_s=$((setup_s + POLL))
 				if [ "$probe_s" -ge "$STA_WAIT" ]; then
 					say "STA did not connect within ${STA_WAIT}s; restarting setup AP"
 					setup_probing=0
@@ -718,6 +734,31 @@ watch() {
 						rm -f "$WATCHER"
 						exit 0
 					fi
+				fi
+				# The probe/restart cycle runs inside the same per-boot
+				# window: once the window is spent, apply the same expiry
+				# rules as the AP-running branch below.
+				if [ "$setup_s" -ge "$SETUP_TIMEOUT" ]; then
+					if [ "$mode" = always ]; then
+						if claimed; then
+							say "setup AP window expired (${setup_s}s) while probing; switching to managed WPA2-PSK mode"
+							to_managed
+						else
+							say "setup AP window expired (${setup_s}s) unclaimed; closing the AP until the next boot"
+							setup_probing=0
+							probe_s=0
+							ap_stop
+							ap_is_open=0
+							setup_closed=1
+							touch "$PENDING_FILE" 2>/dev/null || true
+						fi
+						watch_sleep
+						continue
+					fi
+					say "setup AP window expired (${setup_s}s); stopping"
+					ap_stop
+					rm -f "$WATCHER"
+					exit 0
 				fi
 				watch_sleep
 				continue
@@ -782,6 +823,10 @@ watch() {
 				elif ap_running; then
 					# Single-interface setup: probe STA once client leaves (or claim grace ends).
 					if ! ap_has_clients; then
+						# Client-less AP uptime counts toward the per-boot
+						# setup window even on the pass that switches to a
+						# probe.
+						setup_s=$((setup_s + POLL))
 						say "Wi-Fi configured; probing STA on $STA_IFACE"
 						ap_stop
 						sta_ifup
@@ -791,9 +836,11 @@ watch() {
 						continue
 					fi
 				else
-					# Single-interface boot with pending onboarding and saved creds:
-					# give STA one chance before restarting setup AP.
-					if [ -e "$PENDING_FILE" ]; then
+					# Single-interface boot with the AP down: give STA one
+					# chance before (re)starting the setup AP -- for a pending
+					# onboarding session and for an unclaimed camera whose
+					# credentials were saved without a claim.
+					if [ -e "$PENDING_FILE" ] || ! claimed; then
 						ap_any_running && ap_stop
 						sta_ifup
 						setup_probing=1
