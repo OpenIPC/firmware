@@ -31,7 +31,9 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  GM8135/GM8136 the page bootcount= names, GM8126 in its tree; and
 	  Axera and Rockchip, whose U-Boot keeps the counter in the last page
 	  of Linux's memory and reserves it in the kernel's tree as
-	  bootcount@<addr>, with ramoops below it where the tree has none).
+	  bootcount@<addr>, with ramoops below it where the tree has none;
+	  and HiSilicon's Hi3521D, Hi3520D V400, Hi3536C and Hi3536D, whose
+	  kernels reserve both in their trees).
 
 	  Ships five pieces, none of which touch flash:
 
