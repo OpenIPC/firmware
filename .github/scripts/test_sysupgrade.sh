@@ -5736,11 +5736,11 @@ reset_env
 echo "=== Part 2: invariants in $SRC ==="
 
 # An option named in a user-facing message must exist in the parser.
-# --connect-timeout, --speed-limit/--speed-time, --max-filesize and --compressed
+# --connect-timeout, --speed-limit/--speed-time, --max-filesize, --compressed and --retry
 # are curl's, and --exclude is tar's, not ours.
 for opt in $(grep -oE '\-\-[a-z_]+' "$SRC" | sort -u); do
     case "$opt" in
-        --force_*|--wipe_overlay|--no_reboot|--no_update|--no_ramfs|--help|--web|--vigil|--url|--archive|--kernel|--rootfs|--channel|--build|--list*|--history|--insecure|--connect*|--speed*|--proto*|--max*|--compressed|--exclude|--bb) continue ;;
+        --force_*|--wipe_overlay|--no_reboot|--no_update|--no_ramfs|--help|--web|--vigil|--url|--archive|--kernel|--rootfs|--channel|--build|--list*|--history|--insecure|--connect*|--speed*|--proto*|--max*|--compressed|--retry|--exclude|--bb) continue ;;
     esac
     bad "message references '$opt', which the option parser does not accept"
 done
