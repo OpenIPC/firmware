@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.102
+scr_version=1.0.103
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2419,6 +2419,7 @@ stop_majestic_for_memory() {
 # matching HiSilicon.
 MMZ_STAGE_SKIP_KB=${MMZ_STAGE_SKIP_KB:-4096}
 HISI_MMZ_ALLOC=${HISI_MMZ_ALLOC:-/sys/module/hisi_mem/parameters/allocator}
+HISI_MMZ_PARAMS=${HISI_MMZ_PARAMS:-/sys/module/hisi_mem/parameters/mmz}
 HDAL_COMM_INFO=${HDAL_COMM_INFO:-/proc/hdal/comm/info}
 
 # A contiguous span of the media reserve free to borrow while the pipeline is
@@ -2428,8 +2429,8 @@ HDAL_COMM_INFO=${HDAL_COMM_INFO:-/proc/hdal/comm/info}
 mmz_free_region() {
 	local base size_mb start top lo hi end line al=$((0x1000)) bad p plo phi info
 	if [ "ot" = "$(cat "$HISI_MMZ_ALLOC" 2>&3)" ]; then
-		base=$(cut -d, -f3 /sys/module/hisi_mem/parameters/mmz 2>&3)
-		size_mb=$(cut -d, -f4 /sys/module/hisi_mem/parameters/mmz 2>&3 | tr -d M)
+		base=$(cut -d, -f3 "$HISI_MMZ_PARAMS" 2>&3)
+		size_mb=$(cut -d, -f4 "$HISI_MMZ_PARAMS" 2>&3 | tr -d M)
 		[ -n "$base" ] && [ -n "$size_mb" ] || return 1
 		start=$((base + MMZ_STAGE_SKIP_KB * 1024))
 		# Every block the modules hold, by where it ENDS (the second address of
@@ -2493,6 +2494,36 @@ mmz_stage_possible() {
 	# A phram someone already loaded is theirs, mapping who knows what.
 	grep -q '^phram ' /proc/modules 2>&3 && return 1
 	find "/lib/modules/$(uname -r)" -name phram.ko 2>&3 | grep -q .
+}
+
+# Upper bound (in KB) on the vendor media zone that stage_in_mmz can map once
+# majestic stops, or nothing if it cannot be determined. Checked before
+# stopping majestic when the image size is unknown, so a zone smaller than
+# free OS RAM never drops the WebUI log for nothing.
+mmz_zone_kb() {
+	local size_mb sz
+	if [ "ot" = "$(cat "$HISI_MMZ_ALLOC" 2>&3)" ]; then
+		size_mb=$(cut -d, -f4 "$HISI_MMZ_PARAMS" 2>&3 | tr -d M)
+		[ -n "$size_mb" ] && [ "$size_mb" -gt 0 ] 2>&3 || return 1
+		sz=$((size_mb * 1024 - MMZ_STAGE_SKIP_KB))
+		[ "$sz" -gt 0 ] || return 1
+		echo "$sz"
+		return 0
+	fi
+	if [ -r "$HDAL_COMM_INFO" ]; then
+		sz=$(awk '
+			/^DDR[0-9][0-9]*:.*Size=0x/ {
+				sz = $0; sub(/.*Size=0x/, "", sz); sub(/[^0-9A-Fa-f].*/, "", sz)
+			}
+			/\[free\]/ && sz != "" { print sz; exit }
+		' "$HDAL_COMM_INFO" 2>&3)
+		[ -n "$sz" ] || return 1
+		sz=$((0x$sz / 1024))
+		[ "$sz" -gt 0 ] || return 1
+		echo "$sz"
+		return 0
+	fi
+	return 1
 }
 
 stage_in_mmz() {
@@ -2584,8 +2615,33 @@ release_mmz_stage() {
 # staging that runs out is not a clean fallback but an OOM kill in the middle
 # of the hand-off. So for that run it is reserved, at its real size.
 check_unpack_ram() {
-	local need=$1 src=$2 avail want stage=0 why
-	[ -n "$need" ] && [ "$need" -gt 0 ] 2>&3 || return 0
+	local need=$1 src=$2 avail want stage=0 why zone_kb
+	if ! { [ -n "$need" ] && [ "$need" -gt 0 ] 2>&3; }; then
+		# Remote size unknown (e.g. a transient HEAD timeout): still stage into
+		# the media zone if its capacity beats OS RAM, checking the zone before
+		# stopping majestic so a small zone never drops the WebUI log, and
+		# keeping the same RAM reserve check as the known-size path.
+		mmz_stage_possible || return 0
+		usable_ram || return 0
+		avail=$ram_kb
+		zone_kb=$(mmz_zone_kb) || return 0
+		[ "$zone_kb" -ge $((avail + 1024)) ] || return 0
+		need_handoff && stage=$(ramfs_stage_kb)
+		if [ -n "$(pidof majestic 2>&3)" ]; then
+			stop_majestic_for_memory "" || return 0
+		fi
+		usable_ram || return 0
+		avail=$ram_kb
+		if [ $((UNPACK_RESERVE_KB + stage)) -ge "$avail" ]; then
+			local out="Not enough memory to unpack $src: it needs at least $((UNPACK_RESERVE_KB + stage)) KB -- $UNPACK_RESERVE_KB KB for the tools unpacking it"
+			[ "$stage" -gt 0 ] && out="$out and $stage KB for the RAM root
+the flash phase runs from"
+			out="$out -- and this camera has $avail KB free${majestic_stopped:+ with majestic stopped}. Nothing was written."
+			die "$out"
+		fi
+		stage_in_mmz "$avail"
+		return 0
+	fi
 	usable_ram || return 0
 	avail=$ram_kb
 	[ -n "$ram_cma_kb" ] && why="
@@ -2834,7 +2890,7 @@ gzip_isize_kb() {
 # of each block instead and answer only for a 2xx that carried a length itself.
 remote_length_kb() {
 	local n
-	n=$(curl --connect-timeout 30 -m 60 -sIL $(tls_opts "$1") "$1" 2>&3 | awk '
+	n=$(curl --connect-timeout 30 -m 60 --retry 2 -sIL $(tls_opts "$1") "$1" 2>&3 | awk '
 		/^HTTP\// { ok = ($2 >= 200 && $2 < 300); len = ""; next }
 		/^[Cc]ontent-[Ll]ength:/ { gsub(/[^0-9]/, "", $2); len = $2 }
 		END { if (ok && len != "") print len }')
