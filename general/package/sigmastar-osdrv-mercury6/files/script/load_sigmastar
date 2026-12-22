@@ -13,6 +13,7 @@
 
 MODULE=/lib/modules/4.9.227/sigmastar
 ALL="mhal mi_common mi_sys mi_sensor mi_rgn mi_scl mi_isp mi_shadow mi_ldc mi_vif mi_venc"
+EXTRA="mi_ai mi_ao mi_ipu mi_gfx"
 SENSOR=$(fw_printenv -n sensor 2>/dev/null)
 SENSOR=${SENSOR:-gc5623}
 
@@ -53,6 +54,9 @@ insert_ko() {
 			log "unsupported sensor $SENSOR"
 			;;
 	esac
+	for m in $EXTRA; do
+		[ -e $MODULE/$m.ko ] && load $m
+	done
 	mdev -s
 	major=$(awk '$2=="mi_poll" {print $1}' /proc/devices)
 	[ -n "$major" ] && [ ! -e /dev/mi_poll ] && mknod /dev/mi_poll c "$major" 0
@@ -60,7 +64,7 @@ insert_ko() {
 }
 
 remove_ko() {
-	for m in gc5623_MIPI_slave gc5623_MIPI_master $(echo $ALL | tr ' ' '\n' | sed -n '1!G;h;$p'); do
+	for m in gc5623_MIPI_slave gc5623_MIPI_master $(echo $ALL $EXTRA | tr ' ' '\n' | sed -n '1!G;h;$p'); do
 		[ -e /sys/module/$m ] && rmmod $m
 	done
 }

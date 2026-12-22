@@ -8,7 +8,7 @@ SIGMASTAR_OPENSDK_SITE = $(call github,openipc,opensigmastar,$(SIGMASTAR_OPENSDK
 # mercury6's stack is newer than the infinity2m modules' pin, which moves
 # only with a test on an SSR621Q.
 ifeq ($(OPENIPC_SOC_FAMILY),mercury6)
-SIGMASTAR_OPENSDK_VERSION = 6346b706bf4eadfe7ef6dfa9b6b55c6ca343c714
+SIGMASTAR_OPENSDK_VERSION = 0d2225926bbc9aa79d84f1fe7d8a5868a2887867
 else
 SIGMASTAR_OPENSDK_VERSION = 669fbe54237303da1b5af57b5c7d864624349bd5
 endif
