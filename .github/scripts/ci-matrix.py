@@ -64,8 +64,8 @@ ALL_BOARDS = [
     "ssc378de_lite", "ssc378qe_lite",
     # Sigmastar [I6E]: ultimate only, below
     # Ingenic
-    "t10_lite", "t20_lite", "t21_lite", "t30_lite", "t23_lite", "t31_lite", "t40_lite",
-    "t41_lite",
+    "t10_lite", "t20_lite", "t21_lite", "t30_lite", "t23_lite",
+    "t31_lite", "t40_lite", "t41_lite",
     # Hisilicon [HI3516AV100]
     "hi3516av100_lite", "hi3516av100_neo", "hi3516dv100_lite",
     # Hisilicon [HI3516CV100]
@@ -306,6 +306,7 @@ SMOKE_BOARDS = [
 # eMMC images, about half an hour each) have run on no board yet. The XM8520D
 # and XM8521DV200 DVRs (the same kernel, SATA and the split NOR layout,
 # openxiongmai's open media modules) are built weekly as well.
+# t23_v4l2_lite is staged weekly while its kernel and Divinus dependencies land.
 #
 # A pull request builds them only for a change nothing else covers: their own
 # defconfigs, their board directory, or a package no nightly board builds. A
@@ -320,7 +321,7 @@ SMOKE_BOARDS = [
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
                  "ax630c_lite", "rk3588_lite", "rk3568_lite",
                  "xm8520d_lite", "xm8521dv200_lite", "xm8536d_lite",
-                 "xm8536e_lite", "gm8126_lite"]
+                 "xm8536e_lite", "gm8126_lite", "t23_v4l2_lite"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
