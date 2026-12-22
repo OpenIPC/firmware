@@ -550,11 +550,17 @@ void axis_backoff(const int pins[4], const int fds[4], int level, int steps, int
 	}
 }
 
-void axis_run(const int pins[4], const int fds[4], int level, int steps, int delay) {
+/* `steps` is the direction the caller asked for: it picks the end switch in
+ * `ptz_limits` (which documents pan+ / tilt+ as the switch a positive move
+ * runs into) and words the end-stop messages. `invert` (ptz_invert) reverses
+ * the coil sequence only, so an inverted axis keeps its end-stop protection
+ * and its messages name the direction the user asked for. */
+void axis_run(const int pins[4], const int fds[4], int level, int steps, int delay, int invert) {
 	int remaining = abs(steps);
 	if (remaining == 0) {
 		return;
 	}
+	int driven = invert ? -steps : steps;
 	/* select first: the back-off below drives the coils too, and on a
 	 * shared-coil head they still belong to the other axis until here */
 	if (SELECT_PIN != -1) {
@@ -565,24 +571,24 @@ void axis_run(const int pins[4], const int fds[4], int level, int steps, int del
 	int lim = level * 2 + (steps < 0 ? 1 : 0);	/* level doubles as the axis index: 0 pan, 1 tilt */
 	if (limit_hit(lim)) {
 		printf("%s: already at %s end stop\n", level ? "tilt" : "pan", steps < 0 ? "negative" : "positive");
-		axis_backoff(pins, fds, level, steps, delay, lim, -1);
+		axis_backoff(pins, fds, level, driven, delay, lim, -1);
 		return;
 	}
 
-	const int (*seq)[4] = (steps < 0) ? REVERSE_STEP_SEQUENCE : STEP_SEQUENCE;
+	const int (*seq)[4] = (driven < 0) ? REVERSE_STEP_SEQUENCE : STEP_SEQUENCE;
 
 	int micro = 0, phase = -1;
 	while (remaining > 0 && !STOP) {
 		if (limit_hit(lim)) {
 			printf("%s: end stop reached, %d steps not done\n", level ? "tilt" : "pan", remaining);
-			axis_backoff(pins, fds, level, steps, delay, lim, phase);
+			axis_backoff(pins, fds, level, driven, delay, lim, phase);
 			break;
 		}
 		for (int i = 0; i < 4; i++) {
 			coil_set(fds[i], pins[i], seq[micro][i]);
 		}
 		/* REVERSE_STEP_SEQUENCE[m] is STEP_SEQUENCE[7 - m] */
-		phase = (steps < 0) ? 7 - micro : micro;
+		phase = (driven < 0) ? 7 - micro : micro;
 
 		delay_us(delay);
 		if (++micro >= 8) {
@@ -665,9 +671,9 @@ int main(int argc, char *argv[]) {
 		SELECT_FD = gpio_open(SELECT_PIN);
 	}
 
-	axis_run(PAN_PINS, PAN_FDS, 0, INVERT_PAN ? -pan_steps : pan_steps, delay);
+	axis_run(PAN_PINS, PAN_FDS, 0, pan_steps, delay, INVERT_PAN);
 	if (!STOP) {
-		axis_run(TILT_PINS, TILT_FDS, 1, INVERT_TILT ? -tilt_steps : tilt_steps, delay);
+		axis_run(TILT_PINS, TILT_FDS, 1, tilt_steps, delay, INVERT_TILT);
 	}
 	gpio_clean(0);
 

@@ -155,10 +155,12 @@ On a 5-pin shared-coil head both axes use the same four phases, so reordering
 ```
 fw_setenv ptz_invert tilt
 ```
-`pan`, `tilt` or both, space separated. The step sign of that axis is flipped,
-and with it which of the two end switches in `ptz_limits` counts as the
-positive one. Without `ptz_invert` nothing changes. A value that is not pan or
-tilt inverts nothing and prints a message.
+`pan`, `tilt` or both, space separated. Only the coil sequence of that axis
+runs the other way: a positive move still reads the `+` switch in
+`ptz_limits`, and the end-stop messages still name the direction that was
+asked for, so an inverted axis keeps its end-stop protection. Without
+`ptz_invert` nothing changes. A value that is not pan or tilt inverts nothing
+and prints a message.
 
 ## More info
 
