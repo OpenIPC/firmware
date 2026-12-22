@@ -2890,7 +2890,7 @@ gzip_isize_kb() {
 # of each block instead and answer only for a 2xx that carried a length itself.
 remote_length_kb() {
 	local n
-	n=$(curl --connect-timeout 30 -m 60 -sIL $(tls_opts "$1") "$1" 2>&3 | awk '
+	n=$(curl --connect-timeout 30 -m 60 --retry 2 -sIL $(tls_opts "$1") "$1" 2>&3 | awk '
 		/^HTTP\// { ok = ($2 >= 200 && $2 < 300); len = ""; next }
 		/^[Cc]ontent-[Ll]ength:/ { gsub(/[^0-9]/, "", $2); len = $2 }
 		END { if (ok && len != "") print len }')

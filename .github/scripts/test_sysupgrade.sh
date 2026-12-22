@@ -6590,11 +6590,16 @@ usable_ram() { ram_kb=21796; return 0; }
 stage_in_mmz() { echo stage:\$1; return 1; }
 die() { echo \"die:\$*\"; exit 1; }
 check_unpack_ram '' 'https://example/fw.tgz'
-" 3>/dev/null | tr '\n' ' ' | sed 's/ $//')
+" 3>/dev/null)
 cur_stagefail_rc=$?
+cur_stagefail=$(printf '%s' "$cur_stagefail" | tr '\n' ' ' | sed 's/ $//')
 [ "$cur_stagefail_rc" -eq 0 ] && [ "$cur_stagefail" = "stop stage:21796" ] \
     && ok "check_unpack_ram fails open into /tmp when stage_in_mmz declines but OS RAM covers reserve" \
     || bad "check_unpack_ram should fail open when stage_in_mmz fails (rc=$cur_stagefail_rc out=[$cur_stagefail])"
+
+awk '/^remote_length_kb\(\)/,/^}/' "$SRC" | grep -q -- '--retry 2' \
+    && ok "remote_length_kb retries transient HEAD timeouts with --retry 2" \
+    || bad "remote_length_kb must pass --retry 2 to curl"
 
 cur_nommz=$(dash -c "
 $cur_fn
