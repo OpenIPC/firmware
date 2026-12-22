@@ -5328,26 +5328,43 @@ uboot_warning() {
 	fi
 }
 
+uboot_layout_ok() {
+	mtd_geometry | awk -v env="$1" -v len="$2" '
+		$4 == "boot" || $4 == "u-boot" { boot = ($2 == 0 && $3 == env) }
+		$4 == "env" { e = ($2 == env && $3 >= len) }
+		END { exit !(boot && e) }'
+}
+
+uboot_soc() {
+	local model
+	case "$1" in hi3516cv610|hi3518ev200) ;; *) echo "$1"; return 0 ;; esac
+	model=$(ipcinfo -m 2>&3) || return 1
+	case "$model:$(fw_printenv -n totalmem 2>&3)" in
+		hi3518ev200:*|hi3518ev200-ddr3:*|hi3516cv610-[12]0?:*) echo "$model" ;;
+		hi3516cv610-00[sg]:512M) echo "$model" ;;
+		hi3516cv610-00s:128M) echo "$model-128m" ;;
+		*) return 1 ;;
+	esac
+}
+
 do_uboot_upgrade() {
-	local n e medium bsize chip tag name url size ok try f=/tmp/u-boot.bin rb=/tmp/u-boot.read
+	local n medium bsize envsize chip board tag name url size ok try f=/tmp/u-boot.bin rb=/tmp/u-boot.read
+	chip=$(ipcinfo -c 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
+	tag=$(ipcinfo -v 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
+	medium=$(ipcinfo -F 2>&3)
+	[ -n "$chip" ] && [ -n "$tag" ] || die "ipcinfo cannot tell this camera's SoC or vendor. Nothing was written."
+	case "$medium" in
+		nor) bsize=262144 envsize=65536 ;;
+		nand) bsize=786432 envsize=262144 ;;
+		*) die "ipcinfo finds neither NOR nor NAND flash. Nothing was written." ;;
+	esac
+	board=$(uboot_soc "$chip") ||
+		die "$chip boards need different U-Boots, and nothing here tells which one this is. The wrong one does not start. If this firmware is old, update it first; a Hi3516CV610 with its RAM outside the chip (00S, 00G) also needs totalmem in the environment, as OpenIPC's U-Boot measures it. Nothing was written."
+	uboot_layout_ok "$bsize" "$envsize" ||
+		die "This $medium flash is not laid out as OpenIPC's U-Boot expects ($((bsize / 1024))K boot at 0, then at least $((envsize / 1024))K env): it would read and write its settings inside another partition. Nothing was written."
 	n=$(uboot_mtd '"boot"' '"u-boot"')
 	[ -n "$n" ] || die "No \"boot\" or \"u-boot\" partition in /proc/mtd. Nothing was written."
-	bsize=$(cat "/sys/class/mtd/mtd$n/size" 2>&3)
-	case "$(cat "/sys/class/mtd/mtd$n/type" 2>&3)" in
-		nor) medium=nor ;;
-		nand | mlc-nand) medium=nand ;;
-		*) die "The boot partition is on neither NOR nor NAND flash. Nothing was written." ;;
-	esac
-	if [ "$medium" = nand ]; then
-		e=$(uboot_mtd '"env"')
-		[ "$bsize" = 786432 ] && [ -n "$e" ] && [ "$(cat "/sys/class/mtd/mtd$e/size" 2>&3)" = 262144 ] ||
-			die "This NAND is not laid out as OpenIPC's U-Boot expects (768K boot, then 256K env). Nothing was written."
-	fi
-	chip=$(fw_printenv -n soc 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
-	[ -n "$chip" ] || chip=$(ipcinfo -c 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
-	tag=$(ipcinfo -v 2>&3 | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]//g')
-	[ -n "$chip" ] && [ -n "$tag" ] || die "Cannot tell this camera's SoC or vendor. Nothing was written."
-	name="u-boot-$chip-$medium.bin"
+	name="u-boot-$board-$medium.bin"
 	url="https://github.com/OpenIPC/u-boot/releases/download/$tag/$name"
 	echo_c 37 "\nDownloading $url"
 	rm -f "$f" "$rb"
