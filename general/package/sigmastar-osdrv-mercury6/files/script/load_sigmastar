@@ -27,6 +27,14 @@ load() {
 	insmod $MODULE/$ko.ko "$@" || { log "$ko failed"; return 1; }
 }
 
+iq_root() {
+	mkdir -p /tmp/iqfile
+	for n in 0 1 2 3; do
+		ln -sf "$1" /tmp/iqfile/iqfile$n.bin
+	done
+	echo /tmp/iqfile > /sys/class/mstar/ispmid0/isproot
+}
+
 insert_ko() {
 	for m in $ALL; do
 		case $m in
@@ -39,6 +47,7 @@ insert_ko() {
 		gc5623)
 			load gc5623_MIPI_master chmap=2 || return 1
 			load gc5623_MIPI_slave chmap=1 || return 1
+			iq_root /etc/sensors/gc5623_iqfile.bin
 			;;
 		*)
 			log "unsupported sensor $SENSOR"
