@@ -5757,6 +5757,53 @@ pre=$(grep -n '^preflight_image_sizes$' "$SRC" | head -1 | cut -d: -f1)
 [ "$(echo "$ub_calls" | wc -l)" -eq 2 ] && [ -n "$pre" ] && [ "$ub_last" -gt "$pre" ] \
     && ok "-ub with a firmware update writes U-Boot after preflight_image_sizes" \
     || bad "-ub with a firmware update must write U-Boot only after preflight_image_sizes"
+# -ub: the env the new U-Boot uses must be its own partition, right after a
+# boot partition the image cannot outgrow.
+sed -n '/^uboot_layout_ok()/,/^}/p' "$SRC" > "$SB/uboot_layout"
+ub_layout() {
+    printf '%s\n' "mtd_geometry() { printf '$1'; }" ". '$SB/uboot_layout'" \
+        "uboot_layout_ok $2 $3 && echo yes || echo no" | sh
+}
+ub_got=$(
+    ub_layout 'mtd0 0 262144 boot\nmtd1 262144 65536 env\n' 262144 65536
+    ub_layout 'mtd0 0 786432 boot\nmtd1 786432 262144 env\n' 786432 262144
+    ub_layout 'mtd0 0 196608 boot\nmtd1 196608 65536 env\n' 262144 65536
+    ub_layout 'mtd0 0 524288 boot\nmtd1 524288 65536 env\n' 262144 65536
+    ub_layout 'mtd0 0 262144 boot\nmtd1 327680 65536 env\n' 262144 65536
+    ub_layout 'mtd0 0 262144 boot\nmtd1 262144 2097152 kernel\n' 262144 65536
+    ub_layout 'mtd0 0 1048576 boot\nmtd1 1048576 1048576 env\n' 786432 262144
+)
+[ "$(echo $ub_got)" = "yes yes no no no no no" ] \
+    && ok "-ub writes only where boot and env lie as OpenIPC's U-Boot expects" \
+    || bad "-ub layout check: got '$(echo $ub_got)'"
+grep -A14 '^do_uboot_upgrade()' "$SRC" | grep -q 'ipcinfo -c' && ! grep -A40 '^do_uboot_upgrade()' "$SRC" | grep -q fw_printenv \
+    && ok "-ub takes the SoC from ipcinfo, not from the environment" \
+    || bad "-ub must take the SoC from ipcinfo, not from the environment"
+sed -n '/^uboot_soc()/,/^}/p' "$SRC" > "$SB/uboot_soc"
+ub_soc() {
+    printf '%s\n' "exec 3>/dev/null" "ipcinfo() { echo '$2'; return $3; }" \
+        "fw_printenv() { echo '${4:-}'; }" ". '$SB/uboot_soc'" \
+        "uboot_soc $1 || echo refused" | sh
+}
+ub_got=$(
+    ub_soc t31x "Usage: ipcinfo" 1
+    ub_soc hi3516cv610 hi3516cv610-10b 0
+    ub_soc hi3516cv610 hi3516cv610-20s 0
+    ub_soc hi3516cv610 hi3516cv610-00s 0
+    ub_soc hi3516cv610 hi3516cv610-00s 0 128M
+    ub_soc hi3516cv610 hi3516cv610-00s 0 512M
+    ub_soc hi3516cv610 hi3516cv610-00g 0 128M
+    ub_soc hi3516cv610 hi3516cv610-00s 0 64M
+    ub_soc hi3516cv610 hi3516cv610 0
+    ub_soc hi3516cv610 "Usage: ipcinfo" 1
+    ub_soc hi3518ev200 hi3518ev200 0
+    ub_soc hi3518ev200 hi3518ev200-ddr3 0
+    ub_soc hi3518ev200 "Usage: ipcinfo" 1
+)
+[ "$(echo $ub_got)" = "t31x hi3516cv610-10b hi3516cv610-20s refused hi3516cv610-00s-128m hi3516cv610-00s refused refused refused refused hi3518ev200 hi3518ev200-ddr3 refused" ] \
+    && ok "-ub names the board's own U-Boot, or refuses" \
+    || bad "-ub board choice: got '$(echo $ub_got)'"
+
 # die() must weigh whether flash was touched, not reboot on reflex. Checked in
 # the source as well as behaviourally, because the behavioural cases can only
 # reach a handful of the ~20 die() call sites.
