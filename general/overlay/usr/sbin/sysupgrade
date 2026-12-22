@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.103
+scr_version=1.0.104
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -932,7 +932,8 @@ verify_ubifs_rootfs() {
 	elif [ -n "$fsoc" ]; then
 		echo "SoC from the $witness kernel beside it: $fsoc"
 		check_soc "$fsoc"
-	elif [ "1" = "$remote_update" ] && [ -z "$archive" ] && [ -z "$rootfs_file" ]; then
+	elif [ "1" = "$remote_update" ] && [ -z "$archive" ] && [ -z "$rootfs_file" ] &&
+		[ "1" != "$url_uploaded" ]; then
 		# A download, named for this camera's model. A local archive is
 		# named by whoever made it, so it does not count.
 		echo_c 33 "The image is pinned to '$model' by its artifact name."
@@ -1020,7 +1021,8 @@ verify_rootfs() {
 			die "Cannot verify that an unmountable rootfs is built for this camera's device profile ('$system_platform'). Nothing was written. Pass --force_soc if you are sure it is."
 		elif soc_guarded_by_kernel "$2"; then
 			echo_c 33 "Skipping the rootfs version/SoC pre-check; the SoC is validated from the kernel image header instead."
-		elif [ "1" = "$remote_update" ] && [ -z "$rootfs_file" ] && ! arch_shared_name; then
+		elif [ "1" = "$remote_update" ] && [ -z "$rootfs_file" ] && [ "1" != "$url_uploaded" ] &&
+			! arch_shared_name; then
 			# Only a downloaded image has the name: a --rootfs= file is the
 			# operator's, whatever else this run fetched.
 			echo_c 33 "Skipping the rootfs version/SoC pre-check; the image is pinned to '$model' by its artifact name."
@@ -2340,6 +2342,8 @@ output_to_ssh() {
 stop_majestic_for_memory() {
 	local pid
 	[ "1" = "$majestic_stopped" ] && return 1
+	# The image is still coming through it.
+	[ "1" = "$majestic_feeds" ] && return 1
 	pid=$(pidof majestic 2>/dev/null) || return 1
 	# "releases": free_resources' early stop, before upgrade mode. majestic's
 	# own stop usually gives its watchdog back with the magic close, so
@@ -2526,9 +2530,19 @@ mmz_zone_kb() {
 	return 1
 }
 
+# May the zone be taken? Not with majestic running, except while it is passing
+# an upload on: it cannot be stopped then, and in upgrade mode, which this file
+# says it is in, it has given the SDK up. mmz_free_region still finds what is
+# really free. On an NT98566 (mem=48M) that was 33 MB while streaming and 50 MB
+# in upgrade mode.
+majestic_gave_zone() {
+	[ -z "$(pidof majestic 2>&3)" ] && return 0
+	[ "1" = "$majestic_feeds" ] && [ -f "$MAJESTIC_OWNER" ]
+}
+
 stage_in_mmz() {
 	local need=$1 region start len len_kb n
-	[ -z "$(pidof majestic 2>&3)" ] || return 1
+	majestic_gave_zone || return 1
 	region=$(mmz_free_region) || return 1
 	[ -n "$region" ] || return 1
 	start=${region% *}; len=${region#* }
@@ -2627,7 +2641,7 @@ check_unpack_ram() {
 		zone_kb=$(mmz_zone_kb) || return 0
 		[ "$zone_kb" -ge $((avail + 1024)) ] || return 0
 		need_handoff && stage=$(ramfs_stage_kb)
-		if [ -n "$(pidof majestic 2>&3)" ]; then
+		if ! majestic_gave_zone; then
 			stop_majestic_for_memory "" || return 0
 		fi
 		usable_ram || return 0
@@ -2693,6 +2707,24 @@ the flash phase runs from"
 	out="$out -- and this camera has $avail KB free${majestic_stopped:+ with majestic stopped}.
 /tmp is a tmpfs, so the unpacked image is RAM.$why Nothing was written."
 	die "$out"
+}
+
+# An upload staged in the zone left majestic running, where every other run that
+# stages there has stopped it. What is still to come is the rootfs peek, whose
+# squashfs caches took 4 MB on a 64 MB hi3516cv608 (see check_unpack_ram), the
+# RAM root and the flash floor. With room for those it stays, and the WebUI
+# keeps its log; without, it is stopped now, as it would have been.
+majestic_make_room() {
+	local want=$((4096 + FLASH_RAM_FLOOR_KB))
+	[ "1" = "$mmz_stage_mounted" ] || return 0
+	usable_ram || return 0
+	need_handoff && want=$((want + $(ramfs_stage_kb)))
+	[ "$ram_kb" -ge "$want" ] && return 0
+	stop_majestic_for_memory "$((want - ram_kb))" && return 0
+	# Every other run in the zone is there because majestic stopped.
+	[ -z "$(pidof majestic 2>&3)" ] ||
+		die "Not enough memory to check the image and flash it: that needs $want KB, this camera has $ram_kb KB free, and majestic could not be stopped. Nothing was written."
+	return 0
 }
 
 # Is there RAM left to flash from, once the RAM root is staged? Called by
@@ -3052,6 +3084,8 @@ download_firmware() {
 			[ "$(cat "$unpacked_list.gz" 2>&3)" = 0 ] && echo_c 32 "Received and unpacked" ||
 			{ rm -f "$unpacked_list.gz"; die "Cannot retrieve $url"; }
 		rm -f "$unpacked_list.gz"
+		majestic_feeds=
+		majestic_make_room
 	fi
 	pick_image_soc
 	if [ "1" != "$skip_md5" ]; then
@@ -4223,7 +4257,7 @@ enter_ramfs() {
 	# phase may have no /sys to resolve them from.
 	export ubi_layout ubi_rootfs_dev ubi_data_dev UBI_SYS INITTAB overlay_kb
 	# archive: verify_ubifs_rootfs does not count a local archive as pinned.
-	export archive
+	export archive url_uploaded
 	# ramfs_kernel_file/ramfs_rootfs_file: the image paths as the pivot will
 	# leave them, worked out above before the mounts moved.
 	export ramfs_kernel_file ramfs_rootfs_file
@@ -4355,6 +4389,8 @@ self_update() {
 	# route the run is offline at once, and with one the connect is given
 	# seconds, not half a minute; the clock is not synced (the archive needs
 	# no network). A failure of any kind goes on with the installed script.
+	# An upload majestic passes on (#3135) is the same local run by another
+	# road, whatever -k and -r beside it say.
 	#
 	# --web used to return here (#2190): a master from before that flag
 	# would have refused it. Only a newer master is run now (below), and
@@ -4367,6 +4403,7 @@ self_update() {
 			--archive=*) archived=1 ;;
 		esac
 	done
+	[ "1" = "$url_uploaded" ] && online= archived=1
 	if [ "1" = "$online" ]; then
 		sync_time
 	elif [ "1" = "$archived" ] && has_default_route; then
@@ -5231,7 +5268,7 @@ print_transition() {
 	listed=
 	if [ "1" = "$manifest_fetched" ] && [ -s "$MANIFEST_CACHE" ]; then
 		manifest_builds | grep -qxF "$from_build" && listed=yes || listed=no
-	elif [ "1" = "$remote_update" ] && [ -z "$archive" ]; then
+	elif [ "1" = "$remote_update" ] && [ -z "$archive" ] && [ "1" != "$url_uploaded" ]; then
 		listed=$(manifest_lists_build "$from_build")
 	fi
 	echo_c 36 "\n=================================================================="
@@ -5705,6 +5742,13 @@ for i in "$@"; do
 			update_rootfs=1
 			remote_update=1
 			url="${i#*=}"
+			# A file somebody uploaded in the WebUI, which majestic passes on
+			# as it arrives because /tmp cannot hold it (#3135). It is no more
+			# vouched for than an --archive, and it stops if majestic does.
+			url_uploaded= majestic_feeds=
+			case "$url" in
+				http://127.0.0.1:*/api/v1/upgrade/image/*) url_uploaded=1; majestic_feeds=1 ;;
+			esac
 			shift
 			;;
 
