@@ -35,6 +35,13 @@ int COIL_ACTIVE = 1;
 /* Axis-select polarity for 5-pin heads (`ptz_select_invert`): 0 -> 0=pan, 1=tilt; 1 -> 1=pan, 0=tilt. */
 int SELECT_INVERT = 0;
 
+/* Axes whose positive step runs the other way, from fw env `ptz_invert`:
+ * "pan", "tilt" or both, space separated. Reordering ptz_gpio cannot do this
+ * on a 5-pin head -- both axes share the same four phases -- so the step sign
+ * is flipped where the move is run instead. */
+int INVERT_PAN = 0;
+int INVERT_TILT = 0;
+
 /* Set by SIGINT/SIGTERM/SIGHUP, and nothing else is done in the handler. A
  * move killed mid-step would otherwise skip the writes that switch its coils
  * off and leave the last energised ones driving: a stepper heating while it
@@ -366,6 +373,35 @@ void select_config(void) {
 	}
 }
 
+/* fw env `ptz_invert`: which axes move the other way. A value that is not
+ * pan or tilt leaves both alone -- a typo should not silently turn a head. */
+void invert_config(void) {
+	FILE *fp = popen("fw_printenv -n ptz_invert 2>/dev/null", "r");
+	if (fp == NULL) {
+		return;
+	}
+
+	char line[64];
+	if (fgets(line, sizeof(line), fp) != NULL) {
+		line[strcspn(line, "\r\n")] = 0;
+		char *token = strtok(line, " ");
+		while (token != NULL) {
+			if (strcmp(token, "pan") == 0) {
+				INVERT_PAN = 1;
+			} else if (strcmp(token, "tilt") == 0) {
+				INVERT_TILT = 1;
+			} else {
+				printf("ptz_invert: expected pan or tilt, got '%s' - nothing inverted\n", token);
+				INVERT_PAN = 0;
+				INVERT_TILT = 0;
+				break;
+			}
+			token = strtok(NULL, " ");
+		}
+	}
+	pclose(fp);
+}
+
 void gpio_config() {
 	/* ptz_gpio is the documented name (majestic-webui#227); gpio_motors is
 	 * every camera configured before the rename, so it stays as the
@@ -514,11 +550,17 @@ void axis_backoff(const int pins[4], const int fds[4], int level, int steps, int
 	}
 }
 
-void axis_run(const int pins[4], const int fds[4], int level, int steps, int delay) {
+/* `steps` is the direction the caller asked for: it picks the end switch in
+ * `ptz_limits` (which documents pan+ / tilt+ as the switch a positive move
+ * runs into) and words the end-stop messages. `invert` (ptz_invert) reverses
+ * the coil sequence only, so an inverted axis keeps its end-stop protection
+ * and its messages name the direction the user asked for. */
+void axis_run(const int pins[4], const int fds[4], int level, int steps, int delay, int invert) {
 	int remaining = abs(steps);
 	if (remaining == 0) {
 		return;
 	}
+	int driven = invert ? -steps : steps;
 	/* select first: the back-off below drives the coils too, and on a
 	 * shared-coil head they still belong to the other axis until here */
 	if (SELECT_PIN != -1) {
@@ -529,24 +571,24 @@ void axis_run(const int pins[4], const int fds[4], int level, int steps, int del
 	int lim = level * 2 + (steps < 0 ? 1 : 0);	/* level doubles as the axis index: 0 pan, 1 tilt */
 	if (limit_hit(lim)) {
 		printf("%s: already at %s end stop\n", level ? "tilt" : "pan", steps < 0 ? "negative" : "positive");
-		axis_backoff(pins, fds, level, steps, delay, lim, -1);
+		axis_backoff(pins, fds, level, driven, delay, lim, -1);
 		return;
 	}
 
-	const int (*seq)[4] = (steps < 0) ? REVERSE_STEP_SEQUENCE : STEP_SEQUENCE;
+	const int (*seq)[4] = (driven < 0) ? REVERSE_STEP_SEQUENCE : STEP_SEQUENCE;
 
 	int micro = 0, phase = -1;
 	while (remaining > 0 && !STOP) {
 		if (limit_hit(lim)) {
 			printf("%s: end stop reached, %d steps not done\n", level ? "tilt" : "pan", remaining);
-			axis_backoff(pins, fds, level, steps, delay, lim, phase);
+			axis_backoff(pins, fds, level, driven, delay, lim, phase);
 			break;
 		}
 		for (int i = 0; i < 4; i++) {
 			coil_set(fds[i], pins[i], seq[micro][i]);
 		}
 		/* REVERSE_STEP_SEQUENCE[m] is STEP_SEQUENCE[7 - m] */
-		phase = (steps < 0) ? 7 - micro : micro;
+		phase = (driven < 0) ? 7 - micro : micro;
 
 		delay_us(delay);
 		if (++micro >= 8) {
@@ -607,6 +649,7 @@ int main(int argc, char *argv[]) {
 	if (SELECT_PIN != -1) {
 		select_config();
 	}
+	invert_config();
 	limits_config(1);
 	for (int i = 0; i < 4; i++) {
 		gpio_export(PAN_PINS[i], coil_off());
@@ -628,9 +671,9 @@ int main(int argc, char *argv[]) {
 		SELECT_FD = gpio_open(SELECT_PIN);
 	}
 
-	axis_run(PAN_PINS, PAN_FDS, 0, pan_steps, delay);
+	axis_run(PAN_PINS, PAN_FDS, 0, pan_steps, delay, INVERT_PAN);
 	if (!STOP) {
-		axis_run(TILT_PINS, TILT_FDS, 1, tilt_steps, delay);
+		axis_run(TILT_PINS, TILT_FDS, 1, tilt_steps, delay, INVERT_TILT);
 	}
 	gpio_clean(0);
 
