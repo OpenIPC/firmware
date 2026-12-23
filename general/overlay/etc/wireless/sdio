@@ -26,6 +26,19 @@ if [ "$1" = "rtl8189fs-generic" ]; then
 	exit 0
 fi
 
+# Generic RTL8731BS / RTL8733BS. The driver loads without a card too, so it is
+# wlan0 that says whether there is Wi-Fi; without it the wired port takes over.
+if [ "$1" = "rtl8733bs-generic" ]; then
+	modprobe 8733bs rtw_power_mgnt=0 rtw_ips_mode=0 || exit 1
+	i=0
+	while [ ! -e /sys/class/net/wlan0 ] && [ $i -lt 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -e /sys/class/net/wlan0 ]
+	exit $?
+fi
+
 # Generic XR829
 if [ "$1" = "xr829-generic" ]; then
 	modprobe xradio_wlan
