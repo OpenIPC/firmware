@@ -6552,7 +6552,7 @@ hdal_zk=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$MMZ_DIR/hdal_crlf" dash -
     || bad "mmz_zone_kb Novatek returned [$hdal_zk] (expected 81920)"
 rm -rf "$MMZ_DIR"
 
-cur_fn=$(sed -n '/^check_unpack_ram()/,/^}/p' "$SRC")
+cur_fn=$(sed -n '/^majestic_gave_zone()/,/^}/p; /^check_unpack_ram()/,/^}/p' "$SRC")
 cur_ok=$(dash -c "
 UNPACK_RESERVE_KB=512
 $cur_fn
@@ -6658,6 +6658,99 @@ check_unpack_ram '' 'https://example/fw.tgz'
 [ -z "$cur_nommz" ] \
     && ok "check_unpack_ram with unknown size and no MMZ stays a no-op" \
     || bad "check_unpack_ram with unknown size and no MMZ unexpectedly emitted [$cur_nommz]"
+
+# An upload majestic passes on as it arrives (#3135): majestic is the download's
+# other end, so it must outlive the download, and the file is trusted no more
+# than an --archive.
+UP_DIR=$(mktemp -d)
+up_fn=$(for f in stop_majestic_for_memory majestic_gave_zone majestic_make_room; do
+    sed -n "/^$f()/,/^}/p" "$SRC"
+done)
+up_gave() { # $1 majestic_feeds, $2 owner file; majestic is running
+    dash -c "$up_fn
+pidof() { echo 1234; }
+majestic_feeds=$1 MAJESTIC_OWNER=$2
+majestic_gave_zone" 3>/dev/null
+}
+touch "$UP_DIR/owner"
+if up_gave 1 "$UP_DIR/owner" && ! up_gave 1 "$UP_DIR/none" && ! up_gave "" "$UP_DIR/owner"; then
+    ok "the media zone is taken beside a running majestic only while it passes an upload on in upgrade mode"
+else
+    bad "majestic_gave_zone let a run take the zone from a majestic that is not passing an upload on"
+fi
+if dash -c "$up_fn
+pidof() { echo 1234; }
+majestic_feeds=1
+stop_majestic_for_memory 100" >"$UP_DIR/out" 2>&1; then
+    bad "majestic was stopped while the image was still coming through it"
+elif [ -s "$UP_DIR/out" ]; then
+    bad "refusing to stop majestic mid-upload said something: $(cat "$UP_DIR/out")"
+else
+    ok "majestic is not stopped for memory while the image comes through it"
+fi
+up_room() { # $1 free RAM, $2 staged in the zone
+    dash -c "$up_fn
+FLASH_RAM_FLOOR_KB=2048 mmz_stage_mounted=$2
+usable_ram() { ram_kb=$1; }
+need_handoff() { return 0; }
+ramfs_stage_kb() { echo 1300; }
+pidof() { echo '${4:-}'; }
+die() { echo refused; exit 1; }
+stop_majestic_for_memory() { echo stop:\$1; return ${3:-0}; }
+majestic_make_room" 3>/dev/null | tr '\n' ' '
+}
+[ "$(up_room 7443 1)|$(up_room 7444 1)|$(up_room 1000 '')" = "stop:1 ||" ] \
+    && ok "after an upload majestic stays if there is room to flash beside it, and is stopped if not" \
+    || bad "majestic_make_room: [$(up_room 7443 1)|$(up_room 7444 1)|$(up_room 1000 '')] (expected 'stop:1 ||')"
+[ "$(up_room 7443 1 1 1234)|$(up_room 7443 1 1 '')" = "stop:1 refused |stop:1 " ] \
+    && ok "short of room beside a majestic that will not stop, an upload is refused before it is flashed" \
+    || bad "majestic_make_room, majestic not stopping: [$(up_room 7443 1 1 1234)|$(up_room 7443 1 1 '')]"
+# No size to go by: the zone is still taken beside the majestic feeding the
+# upload, and still only after stopping it on every other run.
+up_nosize() { # $1 majestic_feeds
+    dash -c "$up_fn
+$(sed -n '/^check_unpack_ram()/,/^}/p' "$SRC")
+UNPACK_RESERVE_KB=512 majestic_feeds=$1 MAJESTIC_OWNER=$UP_DIR/owner
+pidof() { echo 1234; }
+mmz_stage_possible() { return 0; }
+usable_ram() { ram_kb=9000; }
+mmz_zone_kb() { echo 40000; }
+need_handoff() { return 1; }
+stage_in_mmz() { echo stage; }
+stop_majestic_for_memory() { echo stop; }
+check_unpack_ram '' upload" 3>/dev/null | tr '\n' ' '
+}
+[ "$(up_nosize 1)|$(up_nosize '')" = "stage |stop stage " ] \
+    && ok "an upload of unknown size goes to the media zone too, beside the majestic feeding it" \
+    || bad "check_unpack_ram with an upload of unknown size: [$(up_nosize 1)|$(up_nosize '')]"
+up_self=$(sed -n '/^self_update()/,/^}/p' "$SRC")
+up_online() { # $1 url_uploaded, $2 has a default route (0) or not (1)
+    dash -c "$up_self
+args_q=\"'--web' '--url=http://x/upload.tgz' '-k' '-r'\" url_uploaded=$1
+sync_time() { echo ntp; }
+has_default_route() { return $2; }
+self_update_fetch() { echo fetch:\$2; return 1; }
+rm() { :; }
+self_update" 2>/dev/null | grep -E '^(ntp|fetch|Offline)' | tr '\n' ' '
+}
+[ "$(up_online 1 0)|$(up_online 1 1)|$(up_online '' 0)" = "fetch:20 |Offline operations. |ntp fetch:600 " ] \
+    && ok "an upload waits on the network no longer than an --archive does" \
+    || bad "self_update with an upload: [$(up_online 1 0)|$(up_online 1 1)|$(up_online '' 0)]"
+rm -rf "$UP_DIR"
+up_parse=$(sed -n '/^\t\t--url=\*)/,/^\t\t\t;;/p' "$SRC" | sed -n '/case "\$url" in/,/esac/p')
+up_is() { dash -c "url_uploaded=1; $(sed -n '/^\t\t--url=\*)/,/^\t\t\t;;/p' "$SRC" | grep 'url_uploaded= ')
+url='$1'; $up_parse
+echo \"\$url_uploaded\""; }
+[ "$(up_is http://127.0.0.1:80/api/v1/upgrade/image/ab/upload.tgz)" = 1 ] &&
+    [ -z "$(up_is http://127.0.0.1:8000/fw.tgz)" ] &&
+    [ -z "$(up_is http://192.0.2.1:80/api/v1/upgrade/image/ab/upload.tgz)" ] \
+    && ok "only majestic's own upload address marks a run as an upload, and a later --url= takes that back" \
+    || bad "--url= marks the wrong addresses as an upload"
+up_pins=$(grep -c '"\$remote_update" \].*"1" != "\$url_uploaded"' "$SRC")
+grep -A1 '"\$remote_update" \].*-z "\$archive" \] && \[ -z "\$rootfs_file" \] &&$' "$SRC" |
+    grep -q 'url_uploaded' && [ "$up_pins" -eq 2 ] \
+    && ok "an upload is not pinned to this camera by its name, and asks the network for nothing" \
+    || bad "an upload is trusted by name, or waits on the network ($up_pins)"
 
 echo
 if [ "$fail" -eq 0 ]; then
