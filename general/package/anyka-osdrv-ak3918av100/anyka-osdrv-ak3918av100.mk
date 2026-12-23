@@ -25,6 +25,7 @@ ANYKA_OSDRV_AK3918AV100_LICENSE = PROPRIETARY
 #   c51d13bec63e9738a4c4b0d0231484aa3c584a1f03b037c7f1591f6dbe2a5ff8  ak_isp.ko
 #   59e919019d65d70ee1833dc1811cef4b3b8a45a2b807450ec5c1d2a0e57de33f  ak_mci.ko
 #   bbc82c06ebdce7f85932947a6be0a8519bf147d67b8302e23213549f3244cba1  ak_pcm.ko
+#   3aa0ee524034ae3aaba6213a270164d6155a0dbc05801260df33d1059e8360c4  ak_tsensor.ko
 #   92787aafccfc5eec60b4a33bc5f849d4f90ef409406523a6b0f651b7d6da3829  ak_venc_adapter.ko
 #   5bbbeeccf9a3a5d381e3541fa2b1aa372799cd93e82087a6f9e45d6f04f0c8d2  ak_venc_bridge.ko
 #   892b255f26edb7b733fbd1dbad87cd191c30e45282fdc9f3718f3cca0a5b5e79  sensor_gc2063.ko
@@ -68,8 +69,10 @@ ANYKA_OSDRV_AK3918AV100_LICENSE = PROPRIETARY
 # and audio drivers probe (/dev/video-0-*, /dev/venc-chn*, /dev/pcmC0D0*);
 # the AV100 set's ak_i2c, ak_pcm, ak_ion and ak_venc_adapter do too, and its
 # ak_isp is for the AV100. None of them has run on a camera under OpenIPC
-# yet: they have booted only in qemu-bench, and the image is published so
-# that owners of these cameras can be the first to run it.
+# yet except ak_tsensor, loaded by hand on an oQo ICF001 (AK3918AV100): it
+# reads 0.0 until enabled and 56.951 C once it is. The rest have booted
+# only in qemu-bench, and the image is published so that owners of these
+# cameras can be the first to run them.
 #
 # files/lib/av100: the AnyCloud39AV100 SDK V1.12 libraries majestic drives these
 # modules with (libplat_vi, libplat_vpss, libmpi_venc and the libplat_* they

@@ -56,6 +56,16 @@ insert_ko() {
 	# P1 Pro). The stock firmware loads it at boot, as the AV130's does. Only
 	# the AV100 set carries it.
 	[ -e "${moddir}/ak_efuse.ko" ] && load ak_efuse
+	# The SoC temperature sensor, which only the AV100 set carries, depends
+	# on ak_efuse and reads 0.0 until enabled. Enabled, it reports the SoC
+	# temperature as sysfs chip_temperature.
+	if [ -e "${moddir}/ak_tsensor.ko" ]; then
+		load ak_tsensor
+		for tsensor in /sys/bus/platform/devices/*.tsensor/tsensor_enable; do
+			[ -e "${tsensor}" ] || continue
+			echo 1 > "${tsensor}"
+		done
+	fi
 	load ak_pcm
 	load ak_ion
 
