@@ -14,6 +14,10 @@ log_vendor() {
 	logger -s -p daemon.info -t "${vendor:-anyka}" "$1"
 }
 
+log_warn() {
+	logger -s -p daemon.warn -t "${vendor:-anyka}" "$1"
+}
+
 load() {
 	mod=$1
 	shift
@@ -56,6 +60,20 @@ insert_ko() {
 	# P1 Pro). The stock firmware loads it at boot, as the AV130's does. Only
 	# the AV100 set carries it.
 	[ -e "${moddir}/ak_efuse.ko" ] && load ak_efuse
+	# The SoC temperature sensor, which only the AV100 set carries, depends
+	# on ak_efuse and reads 0.0 until enabled. Enabled, it reports the SoC
+	# temperature as sysfs chip_temperature.
+	if [ -e "${moddir}/ak_tsensor.ko" ]; then
+		load ak_tsensor
+		tsensor_found=
+		for tsensor in /sys/bus/platform/devices/*.tsensor/tsensor_enable; do
+			[ -e "${tsensor}" ] || continue
+			tsensor_found=1
+			{ echo 1 > "${tsensor}"; } 2>/dev/null
+		done
+		[ -n "${tsensor_found}" ] || \
+			log_warn "ak_tsensor: no tsensor_enable attribute; temperature sensor not enabled"
+	fi
 	load ak_pcm
 	load ak_ion
 
