@@ -5,7 +5,8 @@ config BR2_PACKAGE_RTL8733BS_OPENIPC
 	  A driver for the RTL8731BS and RTL8733BS (SDIO, 2.4 and 5 GHz).
 	  Wi-Fi only: the RTL8733BS has its Bluetooth on a UART.
 
-	  https://github.com/libc0607/rtl8733bs-20250521
+	  https://github.com/OpenIPC/realtek-wlan/tree/rtl8733bs
+	  (from https://github.com/libc0607/rtl8733bs-20250521)
 
 comment "rtl8733bs needs a Linux kernel to be built"
 	depends on !BR2_LINUX_KERNEL
