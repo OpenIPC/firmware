@@ -33,8 +33,10 @@ import collections
 import datetime
 import glob
 import json
+import lzma
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -650,24 +652,39 @@ class Tree:
 # Classification
 # --------------------------------------------------------------------------
 
+# One step of firmware.bin's size, see overlay_script().
+OVERLAY_SCRIPT_LIMIT = 64 * 1024
+
+
 def overlay_script(path):
-    """Whether path is a shell script the overlay ships, as the tree has it now.
+    """The packed size of a shell script the overlay ships, None for all else.
 
     The build only strips and packs such a file, the same way for every board,
     so 158 boards prove what the smoke set does. What the script does on a
-    camera no build runs: that is shell-tests' work. Nor can one edit overflow
+    camera no build runs: that is shell-tests' work. Nor can an edit overflow
     an image the smoke set does not build: firmware.bin grows in 64 KB steps,
     and on 2026-12-22 the fullest of the nightly's 153 boards had one step free.
-    The nightly still builds every board.
+    classify() widens when the scripts a pull request touches pack to more than
+    that together. They count whole, as shipped (comments stripped), so it is
+    never less than what they add. The nightly still builds every board.
 
     A deleted script, a symlink and a file that is not a script all widen.
     """
     full = os.path.join(REPO_ROOT, path)
     if not path.startswith("general/overlay/") or os.path.islink(full) \
             or not os.path.isfile(full):
-        return False
+        return None
     with open(full, "rb") as handle:
-        return re.match(rb"#!\s*/bin/sh\b", handle.readline(80)) is not None
+        body = handle.read()
+    if not re.match(rb"#!\s*/bin/sh\b", body):
+        return None
+    stripper = os.path.join(REPO_ROOT, "general/scripts/strip-shell-comments.awk")
+    try:
+        body = subprocess.run(["awk", "-f", stripper, full], check=True,
+                              capture_output=True).stdout or body
+    except (OSError, subprocess.CalledProcessError):
+        pass  # rootfs_script.sh ships it unstripped then, too
+    return len(lzma.compress(body))
 
 
 def classify(tree, changed, labels=(), event="pull_request", draft=False,
@@ -709,6 +726,10 @@ def classify(tree, changed, labels=(), event="pull_request", draft=False,
         return _decision(full, True, reason="no file list available")
 
     boards, smoked = set(), None
+    packed = sum(overlay_script(path) or 0 for path in set(changed))
+    if packed > OVERLAY_SCRIPT_LIMIT:
+        return _decision(full, True, reason=f"overlay shell scripts of {packed} "
+                         f"bytes packed could outgrow a board's flash")
     for path in changed:
         if DOCS.match(path) or MARKDOWN.match(path) or REVIEW_CONFIG.match(path) \
                 or REPO_META.match(path):
@@ -800,7 +821,7 @@ def classify(tree, changed, labels=(), event="pull_request", draft=False,
                 continue
             return _decision(full, True, reason=f"{path} reaches no board of its own")
 
-        if overlay_script(path):
+        if overlay_script(path) is not None:
             boards.update(tree.smoke)
             smoked = smoked or "overlay shell scripts"
             continue
@@ -1256,6 +1277,14 @@ def self_test():
         got = len(classify(tree, paths)["rows"])
         if got != expected:
             problems.append(f"{what}: expected {expected} rows, got {got}")
+
+    # 5a. Overlay scripts that could add more than one step widen.
+    global OVERLAY_SCRIPT_LIMIT
+    script = "general/overlay/usr/sbin/sysupgrade"
+    limit, OVERLAY_SCRIPT_LIMIT = OVERLAY_SCRIPT_LIMIT, overlay_script(script) - 1
+    if len(classify(tree, [script])["rows"]) != full:
+        problems.append("an overlay script over OVERLAY_SCRIPT_LIMIT must widen")
+    OVERLAY_SCRIPT_LIMIT = limit
 
     # 5b. An edit to this file builds the smoke set, plus whatever it adds to
     #     the matrix, when the base revision's ALL_BOARDS is known.
