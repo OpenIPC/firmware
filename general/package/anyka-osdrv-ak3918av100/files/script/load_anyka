@@ -14,6 +14,10 @@ log_vendor() {
 	logger -s -p daemon.info -t "${vendor:-anyka}" "$1"
 }
 
+log_warn() {
+	logger -s -p daemon.warn -t "${vendor:-anyka}" "$1"
+}
+
 load() {
 	mod=$1
 	shift
@@ -61,10 +65,16 @@ insert_ko() {
 	# temperature as sysfs chip_temperature.
 	if [ -e "${moddir}/ak_tsensor.ko" ]; then
 		load ak_tsensor
+		tsensor_found=
 		for tsensor in /sys/bus/platform/devices/*.tsensor/tsensor_enable; do
 			[ -e "${tsensor}" ] || continue
-			echo 1 > "${tsensor}"
+			tsensor_found=1
+			if ! echo 1 > "${tsensor}" 2>/dev/null; then
+				log_warn "ak_tsensor: cannot write 1 to ${tsensor}"
+			fi
 		done
+		[ -n "${tsensor_found}" ] || \
+			log_warn "ak_tsensor: no tsensor_enable attribute; temperature sensor not enabled"
 	fi
 	load ak_pcm
 	load ak_ion
