@@ -12,3 +12,11 @@ config BR2_PACKAGE_MOTORS_MX2208A
 	  mx2208a (xm-mx2208a in OpenIPC/motors): pan/tilt steppers and
 	  IR-cut behind an MX2208A clocked over three GPIOs, as on XM's
 	  GK7201V300 PTZ cameras. Installed as /usr/bin/mx2208a.
+
+config BR2_PACKAGE_MOTORS_MS41909_LENS
+	bool "ms41909-lens"
+	depends on BR2_PACKAGE_MOTORS
+	help
+	  lensctl (ms41909-lens in OpenIPC/motors): zoom and focus of the
+	  Dahua IPC-HFW4431R-Z / IPC-HFW5431R-Z, a motorized lens on an
+	  MS41909 on SPI, Hi3516DV100. Installed as /usr/bin/lensctl.
