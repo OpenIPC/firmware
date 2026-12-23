@@ -9,8 +9,23 @@ case "$1" in
 
 		if [ ! -e /etc/custom.ok ] && [ -e /usr/share/openipc/customizer.sh ]; then
 			echo "Run customizer script..."
-			sh /usr/share/openipc/customizer.sh
+			# Use a file, not a pipe or $(...): a customizer may leave
+			# a delayed reboot in the background holding an inherited
+			# pipe open, and the boot must not wait for it.  Mark the
+			# run complete before logging so that a delayed reboot
+			# cannot make the next boot run the customizer again.
+			log=/tmp/customizer.log
+			sh /usr/share/openipc/customizer.sh > "$log" 2>&1
+			rc=$?
 			touch /etc/custom.ok
+			if [ -S /dev/log ]; then
+				[ -s "$log" ] && logger -s -t customizer < "$log"
+				[ "$rc" -ne 0 ] && logger -s -t customizer "customizer.sh exited $rc"
+			else
+				[ -s "$log" ] && cat "$log" >&2
+				[ "$rc" -ne 0 ] && echo "customizer.sh exited $rc" >&2
+			fi
+			rm -f "$log"
 		fi
 
 		if [ ! -e /etc/network.ok ] && [ -e /usr/share/openipc/wireless.sh ]; then
