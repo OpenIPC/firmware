@@ -68,11 +68,15 @@ ANYKA_OSDRV_AK3918AV100_LICENSE = PROPRIETARY
 # ak3918ev300l machine: the EV300L set loads and its ISP, encoder, bridge
 # and audio drivers probe (/dev/video-0-*, /dev/venc-chn*, /dev/pcmC0D0*);
 # the AV100 set's ak_i2c, ak_pcm, ak_ion and ak_venc_adapter do too, and its
-# ak_isp is for the AV100. None of them has run on a camera under OpenIPC
-# yet except ak_tsensor, loaded by hand on an oQo ICF001 (AK3918AV100): it
-# reads 0.0 until enabled and 56.951 C once it is. The rest have booted
-# only in qemu-bench, and the image is published so that owners of these
-# cameras can be the first to run them.
+# ak_isp is for the AV100. On hardware, the AV100 set is what an oQo ICF001
+# (AK3918AV100N) runs under OpenIPC: ak_mci, ak_eth and ak_hcd from
+# /etc/modules, where the SD and the USB Wi-Fi work, and load_anyka's
+# ak_efuse, ak_i2c, ak_pcm, ak_ion, ak_isp, ak_venc_adapter and
+# ak_venc_bridge, with the opensdk open_sensor_mis4001 over them: ak_isp
+# streams 2560x1440 HEVC at 20 fps (OpenIPC/firmware#3203). ak_tsensor has
+# only been loaded by hand on that ICF001, where it reads 0.0 until
+# tsensor_enable is written; the EV300L set has not left qemu, and no image
+# built from this branch has been booted.
 #
 # files/lib/av100: the AnyCloud39AV100 SDK V1.12 libraries majestic drives these
 # modules with (libplat_vi, libplat_vpss, libmpi_venc and the libplat_* they

@@ -69,9 +69,7 @@ insert_ko() {
 		for tsensor in /sys/bus/platform/devices/*.tsensor/tsensor_enable; do
 			[ -e "${tsensor}" ] || continue
 			tsensor_found=1
-			if ! ts_err=$({ echo 1 > "${tsensor}"; } 2>&1); then
-				log_warn "ak_tsensor: cannot write 1 to ${tsensor}: ${ts_err}"
-			fi
+			{ echo 1 > "${tsensor}"; } 2>/dev/null
 		done
 		[ -n "${tsensor_found}" ] || \
 			log_warn "ak_tsensor: no tsensor_enable attribute; temperature sensor not enabled"
