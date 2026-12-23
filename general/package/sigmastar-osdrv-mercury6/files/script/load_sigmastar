@@ -1,0 +1,82 @@
+#!/bin/sh
+#
+# OpenIPC.org | 2026
+#
+# mercury6 (SSC359G): SigmaStar's camera media stack, as OpenIPC/opensigmastar
+# builds it from source (sigmastar-opensdk), in the SDK's load order. mi_sys
+# runs <default_config_path>/config_tool for an optional memory map; there is
+# none here, and it carries on without one: its buffers come from the MMA heap
+# the bootargs declare (mma_heap=, set by OpenIPC's U-Boot).
+#
+# load_sigmastar [-i]    load (S70vendor passes -i)
+# load_sigmastar -r      unload, in reverse
+
+MODULE=/lib/modules/4.9.227/sigmastar
+ALL="mhal mi_common mi_sys mi_sensor mi_rgn mi_scl mi_isp mi_shadow mi_ldc mi_vif mi_venc"
+EXTRA="mi_ai mi_ao mi_ipu mi_gfx"
+SENSOR=$(fw_printenv -n sensor 2>/dev/null)
+SENSOR=${SENSOR:-gc5623}
+
+log() {
+	echo "load_sigmastar: $*" | logger -s -t OpenIPC
+}
+
+load() {
+	ko=$1
+	shift
+	[ -e /sys/module/$ko ] && return 0
+	insmod $MODULE/$ko.ko "$@" || { log "$ko failed"; return 1; }
+}
+
+iq_root() {
+	mkdir -p /tmp/iqfile
+	for n in 0 1 2 3; do
+		ln -sf "$1" /tmp/iqfile/iqfile$n.bin
+	done
+	echo /tmp/iqfile > /sys/class/mstar/ispmid0/isproot
+}
+
+insert_ko() {
+	for m in $ALL; do
+		case $m in
+			mi_sys) load $m cmdQBufSize=3072 logBufSize=256 || return 1 ;;
+			mi_venc) load $m fw_path=/etc/firmware/chagall.bin || return 1 ;;
+			*) load $m || return 1 ;;
+		esac
+	done
+	case $SENSOR in
+		gc5623)
+			load gc5623_MIPI_master chmap=2 || return 1
+			load gc5623_MIPI_slave chmap=1 || return 1
+			iq_root /etc/sensors/gc5623_iqfile.bin
+			;;
+		*)
+			log "unsupported sensor $SENSOR"
+			;;
+	esac
+	for m in $EXTRA; do
+		[ -e $MODULE/$m.ko ] && load $m
+	done
+	mdev -s
+	major=$(awk '$2=="mi_poll" {print $1}' /proc/devices)
+	[ -n "$major" ] && [ ! -e /dev/mi_poll ] && mknod /dev/mi_poll c "$major" 0
+	return 0
+}
+
+remove_ko() {
+	for m in gc5623_MIPI_slave gc5623_MIPI_master $(echo $ALL $EXTRA | tr ' ' '\n' | sed -n '1!G;h;$p'); do
+		[ -e /sys/module/$m ] && rmmod $m
+	done
+}
+
+case "$1" in
+	-r)
+		remove_ko
+		;;
+	*)
+		if ! insert_ko; then
+			log "media stack incomplete"
+			exit 1
+		fi
+		;;
+esac

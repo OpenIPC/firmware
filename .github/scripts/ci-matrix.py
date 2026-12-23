@@ -62,6 +62,8 @@ ALL_BOARDS = [
     # Sigmastar [I6C]
     "ssc377_lite", "ssc377d_lite", "ssc377de_lite", "ssc377qe_lite",
     "ssc378de_lite", "ssc378qe_lite",
+    # Sigmastar [M6]
+    "ssc359g_lite",
     # Sigmastar [I6E]: ultimate only, below
     # Ingenic
     "t10_lite", "t20_lite", "t21_lite", "t30_lite", "t23_lite", "t31_lite", "t40_lite",

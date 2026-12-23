@@ -1,0 +1,9 @@
+config BR2_PACKAGE_SIGMASTAR_OSDRV_MERCURY6
+	bool "sigmastar-osdrv-mercury6"
+	depends on BR2_OPENIPC_SOC_FAMILY = "mercury6"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_SIGMASTAR_OPENSDK
+	help
+	  Sigmastar mercury6 (SSC359G): load_sigmastar, which loads the
+	  camera media stack sigmastar-opensdk builds from
+	  https://github.com/OpenIPC/opensigmastar in the SDK's order.
