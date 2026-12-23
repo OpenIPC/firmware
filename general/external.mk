@@ -99,6 +99,7 @@ endif
 # names. On hi3516ev300 this took the 26 in-tree and wireguard modules from
 # 1827288 to 1624584 B, and all 26 loaded and worked on the camera.
 LINUX_MAKE_FLAGS += INSTALL_MOD_STRIP=--strip-unneeded
+LINUX_MAKE_FLAGS += DTOVERLAY_DTC=$(HOST_DIR)/bin/dtc
 
 include $(sort $(wildcard $(BR2_EXTERNAL)/package/*/*.mk))
 include $(sort $(wildcard $(BR2_EXTERNAL)/package/legacy/*/*.mk))

@@ -150,6 +150,8 @@ directory into its kernel, and the camera's owner picks theirs with `fw_setenv d
 (several: `a,b`, a whole tree only first) and a reboot. Neither can change `/memory` or
 `/reserved-memory`, and the bootloader's `/chosen` always wins. If a name is missing or does not
 apply, the kernel logs why and boots the family's tree unchanged.
+On Novatek the tree comes from the bootloader and has no symbols: an overlay there names its
+nodes by path (`&{/i2c@f0220000}`), not by label, and cannot change `/hdal-memory/media` either.
 
 ### Change or add a package
 
