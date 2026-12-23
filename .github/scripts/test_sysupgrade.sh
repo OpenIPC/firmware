@@ -6552,7 +6552,7 @@ hdal_zk=$(HISI_MMZ_ALLOC=/nonexistent HDAL_COMM_INFO="$MMZ_DIR/hdal_crlf" dash -
     || bad "mmz_zone_kb Novatek returned [$hdal_zk] (expected 81920)"
 rm -rf "$MMZ_DIR"
 
-cur_fn=$(sed -n '/^check_unpack_ram()/,/^}/p' "$SRC")
+cur_fn=$(sed -n '/^majestic_gave_zone()/,/^}/p; /^check_unpack_ram()/,/^}/p' "$SRC")
 cur_ok=$(dash -c "
 UNPACK_RESERVE_KB=512
 $cur_fn
@@ -6694,7 +6694,7 @@ FLASH_RAM_FLOOR_KB=2048 mmz_stage_mounted=$2
 usable_ram() { ram_kb=$1; }
 need_handoff() { return 0; }
 ramfs_stage_kb() { echo 1300; }
-pidof() { echo '$4'; }
+pidof() { echo '${4:-}'; }
 die() { echo refused; exit 1; }
 stop_majestic_for_memory() { echo stop:\$1; return ${3:-0}; }
 majestic_make_room" 3>/dev/null | tr '\n' ' '
