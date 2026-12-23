@@ -7,9 +7,9 @@ three cameras also rebuilt SigmaStar, Ingenic, Rockchip and Xiongmai. That is
 ~2000 runner-minutes to re-prove what the last nightly already proved.
 
 The rule is deliberately one-directional: a path has to be *recognised* as
-belonging to one SoC before it can narrow anything. Shared code, the overlay,
-the build system and anything this script has never heard of all widen back out
-to the full matrix. Getting the classification wrong therefore costs runner
+belonging to one SoC before it can narrow anything. Shared code, the overlay
+(its shell scripts aside, see overlay_script()), the build system and anything
+this script has never heard of all widen back out to the full matrix. Getting the classification wrong therefore costs runner
 time, never coverage.
 
 The path -> board mapping is derived from the tree rather than written down,
@@ -33,8 +33,10 @@ import collections
 import datetime
 import glob
 import json
+import lzma
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -276,7 +278,9 @@ WIDEN_ON_PURPOSE = {SELECTOR}
 # This is the one place coverage is deliberately traded for runner time: a
 # build.yml edit that breaks only a board outside this set reaches master, and
 # the nightly finds it within a day rather than the PR finding it in half an
-# hour. Everything that can change image content still builds in full.
+# hour. Everything that can change what a board compiles still builds in full;
+# an overlay shell script changes the image and not the build, see
+# overlay_script().
 SMOKE_BOARDS = [
     "hi3516ev200_lite",       # HiSilicon V4, the most-built family here
     "hi3516ev300_ultimate",   # ultimate, and squashfs beside UBI
@@ -648,6 +652,41 @@ class Tree:
 # Classification
 # --------------------------------------------------------------------------
 
+# One step of firmware.bin's size, see overlay_script().
+OVERLAY_SCRIPT_LIMIT = 64 * 1024
+
+
+def overlay_script(path):
+    """The packed size of a shell script the overlay ships, None for all else.
+
+    The build only strips and packs such a file, the same way for every board,
+    so 158 boards prove what the smoke set does. What the script does on a
+    camera no build runs: that is shell-tests' work. Nor can an edit overflow
+    an image the smoke set does not build: firmware.bin grows in 64 KB steps,
+    and on 2026-12-22 the fullest of the nightly's 153 boards had one step free.
+    classify() widens when the scripts a pull request touches pack to more than
+    that together. They count whole, as shipped (comments stripped), so it is
+    never less than what they add. The nightly still builds every board.
+
+    A deleted script, a symlink and a file that is not a script all widen.
+    """
+    full = os.path.join(REPO_ROOT, path)
+    if not path.startswith("general/overlay/") or os.path.islink(full) \
+            or not os.path.isfile(full):
+        return None
+    with open(full, "rb") as handle:
+        body = handle.read()
+    if not re.match(rb"#!\s*/bin/sh\b", body):
+        return None
+    stripper = os.path.join(REPO_ROOT, "general/scripts/strip-shell-comments.awk")
+    try:
+        body = subprocess.run(["awk", "-f", stripper, full], check=True,
+                              capture_output=True).stdout or body
+    except (OSError, subprocess.CalledProcessError):
+        pass  # rootfs_script.sh ships it unstripped then, too
+    return len(lzma.compress(body))
+
+
 def classify(tree, changed, labels=(), event="pull_request", draft=False,
              base_boards=None, index_packages=None, nightly=False, weekday=None):
     """Map a list of changed paths to {rows, needs_build, reason}.
@@ -687,6 +726,10 @@ def classify(tree, changed, labels=(), event="pull_request", draft=False,
         return _decision(full, True, reason="no file list available")
 
     boards, smoked = set(), None
+    packed = sum(overlay_script(path) or 0 for path in set(changed))
+    if packed > OVERLAY_SCRIPT_LIMIT:
+        return _decision(full, True, reason=f"overlay shell scripts of {packed} "
+                         f"bytes packed could outgrow a board's flash")
     for path in changed:
         if DOCS.match(path) or MARKDOWN.match(path) or REVIEW_CONFIG.match(path) \
                 or REPO_META.match(path):
@@ -778,8 +821,13 @@ def classify(tree, changed, labels=(), event="pull_request", draft=False,
                 continue
             return _decision(full, True, reason=f"{path} reaches no board of its own")
 
-        # The overlay, the Makefile, general/scripts, general/linux, the
-        # Buildroot fragment, a vendor Config.in, this file --- or something
+        if overlay_script(path) is not None:
+            boards.update(tree.smoke)
+            smoked = smoked or "overlay shell scripts"
+            continue
+
+        # The rest of the overlay, the Makefile, general/scripts, general/linux,
+        # the Buildroot fragment, a vendor Config.in, this file --- or something
         # new. Widen.
         return _decision(full, True, reason=f"{path} affects every board")
 
@@ -1119,7 +1167,16 @@ def self_test():
         # Everything shared, global, or unknown widens.
         (["Makefile"], full, "build system"),
         (["general/openipc.fragment"], full, "fragment appended to every defconfig"),
-        (["general/overlay/etc/init.d/rcS"], full, "overlay ships in every rootfs"),
+        (["general/overlay/etc/passwd"], full, "overlay ships in every rootfs"),
+        # A shell script there is packed the same way for every board.
+        (["general/overlay/usr/sbin/sysupgrade", ".github/scripts/test_sysupgrade.sh"],
+         smoke, "an overlay shell script and its test"),
+        (["general/overlay/etc/init.d/rcS"], smoke, "an overlay init script"),
+        (["general/overlay/usr/sbin/no-such-script"], full, "a deleted overlay script widens"),
+        (["general/overlay/usr/sbin/sysupgrade", "general/overlay/etc/passwd"],
+         full, "an overlay script beside another overlay file widens"),
+        (["general/overlay/usr/sbin/sysupgrade", "general/scripts/rootfs_script.sh"],
+         full, "a script that runs in the build still widens"),
         (["general/scripts/rootfs_script.sh"], full, "post-build hook"),
         (["general/package/Config.in"], full, "package registry"),
         (["general/package/all-patches/gcc/11.4.0/0001-libsanitizer-musl-compat.patch"],
@@ -1220,6 +1277,14 @@ def self_test():
         got = len(classify(tree, paths)["rows"])
         if got != expected:
             problems.append(f"{what}: expected {expected} rows, got {got}")
+
+    # 5a. Overlay scripts that could add more than one step widen.
+    global OVERLAY_SCRIPT_LIMIT
+    script = "general/overlay/usr/sbin/sysupgrade"
+    limit, OVERLAY_SCRIPT_LIMIT = OVERLAY_SCRIPT_LIMIT, overlay_script(script) - 1
+    if len(classify(tree, [script])["rows"]) != full:
+        problems.append("an overlay script over OVERLAY_SCRIPT_LIMIT must widen")
+    OVERLAY_SCRIPT_LIMIT = limit
 
     # 5b. An edit to this file builds the smoke set, plus whatever it adds to
     #     the matrix, when the base revision's ALL_BOARDS is known.

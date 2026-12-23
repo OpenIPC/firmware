@@ -375,7 +375,8 @@ the first time.
 
 `.github/scripts/ci-matrix.py` derives the build matrix from the paths a pull request touches,
 using the real Kconfig `select` and `_DEPENDENCIES` graph. Recognising a path can only *narrow*
-the matrix; shared code, the overlay, the build system and anything it has never heard of widen
+the matrix; shared code, the overlay (its shell scripts aside: they build the smoke set, and the
+nightly builds the rest), the build system and anything it has never heard of widen
 back to everything. A misclassification therefore costs runner time, never coverage.
 
 Two things worth knowing before you open the pull request:
