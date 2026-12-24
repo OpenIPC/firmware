@@ -163,7 +163,7 @@ ALL_BOARDS = [
     "xm8520d_lite", "xm8521dv200_lite", "xm8536d_lite", "xm8536e_lite",
     # Ultimate
     "ssc333_ultimate", "ssc335_ultimate", "ssc335de_ultimate", "ssc337_ultimate",
-    "ssc337de_ultimate", "ssr621q_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc377d_ultimate",
+    "ssc337de_ultimate", "ssr621q_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc339g_ultimate", "ssc377d_ultimate",
     "ssc378de_ultimate",
     "t20_ultimate", "t21_ultimate", "t31_ultimate", "t40_ultimate", "t41_ultimate",
     "hi3516av100_ultimate", "hi3516dv100_ultimate", "hi3518ev200_ultimate",
@@ -1079,7 +1079,7 @@ def self_test():
         (["general/package/uclibc-compat/src/uclibc-compat-static.c"],
          5, "reached via .mk _DEPENDENCIES"),
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
-         23, "reached via Config.in select"),
+         24, "reached via Config.in select"),
         # Too many families for one board each: one per kind of build.
         (["general/package/majestic/majestic.mk"], 13, "a sample of majestic's 122 boards"),
         (["general/package/motors/Config.in", "general/package/motors/motors.mk"],

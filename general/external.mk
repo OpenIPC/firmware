@@ -55,12 +55,16 @@ WPA_SUPPLICANT_CONFIG_DISABLE += CONFIG_TDLS CONFIG_IEEE80211R
 # without a FIT -- or a U-Boot with UBIFS but no FIT, given a uImage build --
 # needs nothing else.
 #
+# Keyed on the UBI image's own config file, not on the family having one:
+# SigmaStar's infinity6e has an ubinize-nand.cfg for the ssc339g, while its
+# other parts keep a kernel volume (ubinize_sigmastar.cfg).
+#
 # Copied into the UBIFS image's own copy of the target tree only, so the
 # squashfs the NOR package ships stays as it was. The kernel exists by then:
 # the uImage from the kernel build, the FIT from rootfs_script.sh, which runs
 # before any filesystem is generated. Same include-order dependency as above:
 # the hook list is expanded when the rule runs.
-ifneq ($(wildcard $(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/nand-fit.its $(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/ubinize-nand.cfg),)
+ifneq ($(filter %/ubinize-nand.cfg,$(call qstrip,$(BR2_TARGET_ROOTFS_UBI_CUSTOM_CONFIG_FILE))),)
 define OPENIPC_UBIFS_BOOT
 	mkdir -p $(TARGET_DIR)/boot
 	if [ -f $(BINARIES_DIR)/fitImage ]; then \
