@@ -15,26 +15,36 @@ help() {
 	echo -e "==================\n"
 }
 
+# Fullhan's Linux 3.0 kernels (FH885x V100) name the lines, so an exported pin
+# is GPION there, not gpioN (#3270).
+line() {
+	if [ -d /sys/class/gpio/GPIO$1 ]; then
+		echo /sys/class/gpio/GPIO$1
+	else
+		echo /sys/class/gpio/gpio$1
+	fi
+}
+
 exp() {
-	if [ ! -d /sys/class/gpio/gpio$1 ]; then
+	if [ ! -d $(line $1) ]; then
 		[ ! -f /sys/class/gpio/export ] && echo "Error: No export file!" && exit
 		echo $1 > /sys/class/gpio/export
-		[ ! -f /sys/class/gpio/gpio$1/direction ] && echo "Error: No direction file!" && exit
-		echo out > /sys/class/gpio/gpio$1/direction
+		[ ! -f $(line $1)/direction ] && echo "Error: No direction file!" && exit
+		echo out > $(line $1)/direction
 	fi
 }
 
 write(){
-	echo $1 > /sys/class/gpio/gpio$2/value
+	echo $1 > $(line $2)/value
 }
 
 read() {
-	[ ! -f /sys/class/gpio/gpio$1/value ] && echo "Error: GPIO-$1 is not set" && exit
-	echo $(cat /sys/class/gpio/gpio$1/value)
+	[ ! -f $(line $1)/value ] && echo "Error: GPIO-$1 is not set" && exit
+	echo $(cat $(line $1)/value)
 }
 
 unexport() {
-	if [ -d /sys/class/gpio/gpio$1 ]; then
+	if [ -d $(line $1) ]; then
 		echo $1 > /sys/class/gpio/unexport
 	else
 		echo "GPIO-${1} is not exported."
@@ -48,7 +58,7 @@ search() {
 		exp ${pin} && echo "  Exported GPIO-${pin} from kernel space" && echo "	Set GPIO-${pin} to OUTPUT mode"
 		write 0 ${pin} && echo "	  Set GPIO-${pin} to LO level" ; sleep 1
 		write 1 ${pin} && echo "	  Set GPIO-${pin} to HI level" ; sleep 1
-		echo in > /sys/class/gpio/gpio${pin}/direction && echo "	Set GPIO-${pin} to INPUT mode"
+		echo in > $(line ${pin})/direction && echo "	Set GPIO-${pin} to INPUT mode"
 		unexport ${pin} && echo "  Unexported GPIO-${pin}"
 		logger HELLO - ${pin}
 	done

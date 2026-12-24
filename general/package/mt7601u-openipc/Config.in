@@ -2,4 +2,7 @@ config BR2_PACKAGE_MT7601U_OPENIPC
 	bool "mt7601u-openipc"
 	depends on BR2_LINUX_KERNEL
 	help
-	  Wireless driver MT7601U
+	  Wireless driver MT7601U: MediaTek's own STA driver (mt7601sta.ko),
+	  for kernels older than the mt7601u driver (Linux 4.2).
+
+	  https://github.com/openipc/mt7601u
