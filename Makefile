@@ -241,8 +241,10 @@ ifeq ($(BR2_TARGET_ROOTFS_UBI),y)
 # SigmaStar: rootfs.ubi is the whole UBI image (kernel, rootfs, rootfs_data
 # and `other` volumes) a fresh install writes from RAM, held to the 24M the
 # installer stages, as the FIT NAND images below are. The infinity6e ultimate
-# images carry the NPU's models and take it past 16M.
-ifneq ($(filter "sigmastar",$(BR2_OPENIPC_SOC_VENDOR)),)
+# images carry the NPU's models and take it past 16M. A board whose UBI config is
+# its family's ubinize-nand.cfg (ssc339g) has the kernel inside a UBIFS rootfs
+# instead, and is packaged as those are, below.
+ifneq ($(and $(filter "sigmastar",$(BR2_OPENIPC_SOC_VENDOR)),$(filter-out %/ubinize-nand.cfg",$(BR2_TARGET_ROOTFS_UBI_CUSTOM_CONFIG_FILE))),)
 	@$(call PREPARE_REPACK,,,rootfs.ubi,24576,nand)
 else ifneq ($(wildcard $(PWD)/br-ext-chip-$(subst ",,$(BR2_OPENIPC_SOC_VENDOR))/board/$(subst ",,$(BR2_OPENIPC_SOC_FAMILY))/nand-fit.its),)
 # FIT NAND (board/<family>/nand-fit.its): the kernel lives inside the UBIFS
