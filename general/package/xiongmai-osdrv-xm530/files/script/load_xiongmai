@@ -47,11 +47,23 @@ insert_audio() {
 	insmod acodec.ko
 }
 
-# open_mve, like mve_base, runs on the vendor's mve_rsrc.
+# open_mve is both of the vendor's modules in one, and does not load beside
+# mve_rsrc, which would hold the engine.
 insert_h265() {
 	echo "insert h265"
-	insmod mve_rsrc.ko
-	modprobe open_mve 2>/dev/null || insmod mve_base.ko
+	err=$(modprobe open_mve 2>&1) || {
+		logger -s -p daemon.warn -t xiongmai \
+			"open_mve did not load ($err); loading the vendor's mve_rsrc and mve_base"
+		insmod mve_rsrc.ko
+		insmod mve_base.ko
+	}
+}
+
+remove_h265() {
+	rmmod -w open_mve 2>/dev/null || {
+		rmmod -w mve_base 2>/dev/null
+		rmmod -w mve_rsrc 2>/dev/null
+	}
 }
 
 insert_vo() {
@@ -172,6 +184,7 @@ insert_ko() {
 }
 
 remove_ko() {
+	remove_h265
 	remove_audio
 	rmmod -w xm_rtc
 	remove_h264

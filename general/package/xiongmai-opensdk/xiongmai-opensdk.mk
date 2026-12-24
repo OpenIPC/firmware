@@ -5,7 +5,7 @@
 ################################################################################
 
 XIONGMAI_OPENSDK_SITE = $(call github,openipc,openxiongmai,$(XIONGMAI_OPENSDK_VERSION))
-XIONGMAI_OPENSDK_VERSION = 19e7466e64533e669e5b85df9b176a5285af2b00
+XIONGMAI_OPENSDK_VERSION = a4224855a7d831140d28daf2c022337138b642fc
 
 XIONGMAI_OPENSDK_LICENSE = GPL-3.0 (libraries), GPL-2.0 (open_vi, open_mmz, open_isp, open_rgn, open_h264, open_log, open_i2s, open_mve kernel modules)
 XIONGMAI_OPENSDK_LICENSE_FILES = LICENSE
@@ -21,9 +21,9 @@ endif
 # drivers/xm530_isp (open_isp.ko), its xm530_isp.ko, and drivers/xm530_rgn
 # (open_rgn.ko), its xm530_rgn.ko. drivers/hx280enc (open_h264.ko),
 # drivers/xm_v200_log (open_log.ko, LOG_CHIP=xm530), drivers/xm530_i2s
-# (open_i2s.ko) and drivers/xm530_mve (open_mve.ko, on the vendor's
-# mve_rsrc.ko) replace xm530_h264.ko, log.ko, xm_i2s.ko and mve_base.ko,
-# which leak slab on every open of their /proc/umap file (#2956). The
+# (open_i2s.ko) and drivers/xm530_mve (open_mve.ko) replace xm530_h264.ko,
+# log.ko, xm_i2s.ko and mve_base.ko, which leak slab on every open of their
+# /proc/umap file (#2956). open_mve.ko also replaces mve_rsrc.ko. The
 # kernel-module infrastructure installs them under /lib/modules/<kver>/extra/;
 # xiongmai-osdrv-xm530 then leaves out the vendor mmz.ko.
 XIONGMAI_OPENSDK_MODULE_SUBDIRS = drivers/xm_vi drivers/xm_mmz drivers/xm530_isp drivers/xm530_rgn \
