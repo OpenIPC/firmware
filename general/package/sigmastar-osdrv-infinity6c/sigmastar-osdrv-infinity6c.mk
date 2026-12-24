@@ -9,10 +9,14 @@ SIGMASTAR_OSDRV_INFINITY6C_SITE =
 SIGMASTAR_OSDRV_INFINITY6C_LICENSE = MIT
 SIGMASTAR_OSDRV_INFINITY6C_LICENSE_FILES = LICENSE
 
+SIGMASTAR_OSDRV_INFINITY6C_BINS = $(wildcard $(SIGMASTAR_OSDRV_INFINITY6C_PKGDIR)/files/sensor/configs/$(if $(OPENIPC_SNS_MODEL),$(OPENIPC_SNS_MODEL),*).bin)
+
 # Text tuning majestic lays over a bin after loading it: <sensor>.ini always,
 # <sensor>_hdr.ini when the sensor runs HDR (isp.wdrMode), <sensor>_night.ini
-# last while the night picture is grey. Only the selected sensor's, as with
-# the bins; most sensors have none.
+# last while the night picture is grey. A sensor with no bin is tuned from
+# <sensor>.ini alone (sc450ai); one with neither fails the install, or a
+# misspelled sensor would build an image with no tuning.
+# Only the selected sensor's, as with the bins; most sensors have none.
 SIGMASTAR_OSDRV_INFINITY6C_PROFILES = $(wildcard $(addprefix \
 	$(SIGMASTAR_OSDRV_INFINITY6C_PKGDIR)/files/sensor/configs/, \
 	$(if $(OPENIPC_SNS_MODEL),$(OPENIPC_SNS_MODEL).ini $(OPENIPC_SNS_MODEL)_hdr.ini $(OPENIPC_SNS_MODEL)_night.ini,*.ini)))
@@ -25,7 +29,9 @@ define SIGMASTAR_OSDRV_INFINITY6C_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/firmware $(SIGMASTAR_OSDRV_INFINITY6C_PKGDIR)/files/sensor/firmware/*
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
-	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(SIGMASTAR_OSDRV_INFINITY6C_PKGDIR)/files/sensor/configs/$(if $(OPENIPC_SNS_MODEL),$(OPENIPC_SNS_MODEL),*).bin
+	$(if $(SIGMASTAR_OSDRV_INFINITY6C_BINS)$(filter %/$(OPENIPC_SNS_MODEL).ini,$(SIGMASTAR_OSDRV_INFINITY6C_PROFILES)),,\
+		@echo "No tuning for sensor $(OPENIPC_SNS_MODEL) in files/sensor/configs" >&2; exit 1)
+	$(if $(SIGMASTAR_OSDRV_INFINITY6C_BINS),$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(SIGMASTAR_OSDRV_INFINITY6C_BINS))
 	$(if $(SIGMASTAR_OSDRV_INFINITY6C_PROFILES),$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(SIGMASTAR_OSDRV_INFINITY6C_PROFILES))
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin

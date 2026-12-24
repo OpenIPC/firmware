@@ -371,7 +371,7 @@ pr_compliances:
       this gate would be unsatisfiable again; those provenance stamps do not count. The
       lists below are examples, not the definition, and a path fitting neither is not
       exempt — the same fail-safe direction ci-matrix.py takes when an unrecognised path
-      widens the matrix rather than narrowing it.
+      builds the smoke set rather than nothing.
       Exempt: documentation; review configuration; repository metadata; the pull request
       template; CODEOWNERS; and CI machinery that only selects, lints or tests, such as
       ci-matrix.py, the test_ and lint- scripts, check_target_modules.sh, and the workflows
