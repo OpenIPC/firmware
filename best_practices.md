@@ -535,7 +535,7 @@ image each missed something, and each miss was a hole in the gate, while enumera
 exempt side instead immediately started demanding camera output for `CODEOWNERS`. A
 property holds where a list does not. Where the property is genuinely unclear, the change
 is not exempt — the same fail-safe direction `ci-matrix.py` takes when an unrecognised
-path widens the matrix instead of narrowing it.
+path builds the smoke set instead of nothing.
 
 Exempt in practice: documentation, review configuration, repository metadata, the pull
 request template, `CODEOWNERS`, and the CI machinery that only selects, lints or tests.
