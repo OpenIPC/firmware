@@ -26,12 +26,23 @@ define MOTORS_INSTALL_MX2208A
 endef
 endif
 
+# ms41909-lens is one Dahua camera's lens.
+ifeq ($(BR2_PACKAGE_MOTORS_MS41909_LENS),y)
+define MOTORS_BUILD_MS41909_LENS
+	(cd $(@D)/ms41909-lens; $(TARGET_CC) -Os -s main.c -o lensctl)
+endef
+define MOTORS_INSTALL_MS41909_LENS
+	$(INSTALL) -m 0755 -D $(@D)/ms41909-lens/lensctl $(TARGET_DIR)/usr/bin/lensctl
+endef
+endif
+
 define MOTORS_BUILD_CMDS
 	(cd $(@D)/camhi-motor; $(TARGET_CC) -Os -s main.c -o camhi-motor)
 	(cd $(@D)/i2c-motor; $(TARGET_CC) -Os -s main.c -o i2c-motor)
 	(cd $(@D)/xm-kmotor; $(TARGET_CC) -Os -s main.c -o xm-kmotor)
 	(cd $(@D)/ingenic-motor; $(TARGET_CC) -Os -s main.c -o ingenic-motor)
 	$(MOTORS_BUILD_MX2208A)
+	$(MOTORS_BUILD_MS41909_LENS)
 endef
 
 define MOTORS_INSTALL_TARGET_CMDS
@@ -40,6 +51,7 @@ define MOTORS_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0755 -D $(@D)/xm-kmotor/xm-kmotor $(TARGET_DIR)/usr/bin/xm-kmotor
 	$(INSTALL) -m 0755 -D $(@D)/ingenic-motor/ingenic-motor $(TARGET_DIR)/usr/bin/ingenic-motor
 	$(MOTORS_INSTALL_MX2208A)
+	$(MOTORS_INSTALL_MS41909_LENS)
 endef
 
 $(eval $(generic-package))
