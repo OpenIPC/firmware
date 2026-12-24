@@ -41,7 +41,9 @@ IPCTOOL_MAKE_OPTS += VERBOSE=1
 # so it asks for none of the optional HALs. Goke's 7205 family is reached
 # through the HiSilicon path; the 710x one (GK7101/GK7102) has no UART0 in
 # /proc/iomem and only exists as its own generic-path HAL, so only the 710x
-# families ask for it.
+# families ask for it. Realtek's RTS3903 (Taroko/RLX) likewise has no UART0
+# in /proc/iomem and is identified in ipctool by its cpuinfo platform/core
+# lines, with the universal sensor bus and memory readers as its HAL.
 ifneq ($(filter gk710%,$(OPENIPC_SOC_FAMILY)),)
 IPCTOOL_VENDORS_goke       = goke
 else
@@ -55,6 +57,7 @@ IPCTOOL_VENDORS_grainmedia = gm
 IPCTOOL_VENDORS_hisilicon  = none
 IPCTOOL_VENDORS_ingenic    = ingenic
 IPCTOOL_VENDORS_novatek    = novatek
+IPCTOOL_VENDORS_realtek    = realtek
 IPCTOOL_VENDORS_rockchip   = rockchip
 IPCTOOL_VENDORS_sigmastar  = sstar
 IPCTOOL_VENDORS_xiongmai   = xm
@@ -102,6 +105,7 @@ IPCTOOL_HISI_VENDOR_fullhan    = none
 IPCTOOL_HISI_VENDOR_grainmedia = none
 IPCTOOL_HISI_VENDOR_ingenic    = none
 IPCTOOL_HISI_VENDOR_novatek    = none
+IPCTOOL_HISI_VENDOR_realtek    = none
 IPCTOOL_HISI_VENDOR_rockchip   = none
 IPCTOOL_HISI_VENDOR_sigmastar  = none
 IPCTOOL_HISI_VENDOR_xiongmai   = none
