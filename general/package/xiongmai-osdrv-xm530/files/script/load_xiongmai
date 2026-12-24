@@ -51,7 +51,9 @@ insert_audio() {
 # mve_rsrc, which would hold the engine.
 insert_h265() {
 	echo "insert h265"
-	modprobe open_mve 2>/dev/null || {
+	err=$(modprobe open_mve 2>&1) || {
+		logger -s -p daemon.warn -t xiongmai \
+			"open_mve did not load ($err); loading the vendor's mve_rsrc and mve_base"
 		insmod mve_rsrc.ko
 		insmod mve_base.ko
 	}
@@ -59,8 +61,8 @@ insert_h265() {
 
 remove_h265() {
 	rmmod -w open_mve 2>/dev/null || {
-		rmmod -w mve_base
-		rmmod -w mve_rsrc
+		rmmod -w mve_base 2>/dev/null
+		rmmod -w mve_rsrc 2>/dev/null
 	}
 }
 

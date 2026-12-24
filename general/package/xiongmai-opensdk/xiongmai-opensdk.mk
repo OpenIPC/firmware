@@ -22,8 +22,8 @@ endif
 # (open_rgn.ko), its xm530_rgn.ko. drivers/hx280enc (open_h264.ko),
 # drivers/xm_v200_log (open_log.ko, LOG_CHIP=xm530), drivers/xm530_i2s
 # (open_i2s.ko) and drivers/xm530_mve (open_mve.ko) replace xm530_h264.ko,
-# log.ko, xm_i2s.ko and mve_base.ko with its mve_rsrc.ko, which leak slab on
-# every open of their /proc/umap file (#2956). The
+# log.ko, xm_i2s.ko and mve_base.ko, which leak slab on every open of their
+# /proc/umap file (#2956). open_mve.ko also replaces mve_rsrc.ko. The
 # kernel-module infrastructure installs them under /lib/modules/<kver>/extra/;
 # xiongmai-osdrv-xm530 then leaves out the vendor mmz.ko.
 XIONGMAI_OPENSDK_MODULE_SUBDIRS = drivers/xm_vi drivers/xm_mmz drivers/xm530_isp drivers/xm530_rgn \
