@@ -40,7 +40,6 @@ define SIGMASTAR_OPENSDK_INSTALL_LIBS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(@D)/userspace/out/*.so
 	$(INSTALL) -m 644 -D $(@D)/firmware/mercury6/chagall.bin $(TARGET_DIR)/etc/firmware/chagall.bin
-	$(INSTALL) -m 644 -D $(@D)/firmware/mercury6/iqfile/imx307_api.bin $(TARGET_DIR)/etc/sensors/gc5623.bin
 	$(INSTALL) -m 644 -D $(@D)/firmware/mercury6/iqfile/imx307_iqfile.bin $(TARGET_DIR)/etc/sensors/gc5623_iqfile.bin
 endef
 endif
