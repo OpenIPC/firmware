@@ -70,14 +70,15 @@ static int coil_off(void) {
  * The lock is an abstract socket name: one process can hold it, and the kernel
  * frees it when that process is gone, however it ended. flock() would do the
  * same, but many of our kernels are built without CONFIG_FILE_LOCKING. The
- * descriptor is never closed here, so the lock outlasts the pin release;
+ * descriptor stays open on success, so the lock outlasts the pin release;
  * SOCK_CLOEXEC keeps it out of the fw_printenv children.
  *
  * A second move is refused, not queued: queued pad presses would go on turning
  * the head after the button is let go.
  *
- * Returns 0 only when another move holds the lock. Any other failure lets the
- * move run without it: a head that never moves is no better. */
+ * Returns 0 with the lock held, otherwise the errno, and then the caller must
+ * not touch a pin: EADDRINUSE is another move, and after any other error there
+ * is no telling whether one is running. */
 static int move_lock(void) {
 	static const char name[] = "gpio-motors";
 	struct sockaddr_un addr;
@@ -87,14 +88,15 @@ static int move_lock(void) {
 	socklen_t len = offsetof(struct sockaddr_un, sun_path) + sizeof(name);
 
 	int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-	if (fd != -1 && bind(fd, (struct sockaddr *)&addr, len) == 0) {
-		return 1;
+	if (fd == -1) {
+		return errno;
 	}
-	if (fd != -1 && errno == EADDRINUSE) {
-		return 0;
+	if (bind(fd, (struct sockaddr *)&addr, len) == -1) {
+		int err = errno;
+		close(fd);
+		return err;
 	}
-	fprintf(stderr, "Unable to take the move lock: [%d] %s - moving without it\n", errno, strerror(errno));
-	return 1;
+	return 0;
 }
 
 /* CLOCK_MONOTONIC resolution, read once in main(): 1ns on kernels with
@@ -670,8 +672,13 @@ int main(int argc, char *argv[]) {
 	}
 	int delay = delay_ms * 1000;
 
-	if (!move_lock()) {
+	int err = move_lock();
+	if (err == EADDRINUSE) {
 		fprintf(stderr, "another move is in progress - not moving\n");
+		return 1;
+	}
+	if (err != 0) {
+		fprintf(stderr, "Unable to take the move lock: [%d] %s - not moving\n", err, strerror(err));
 		return 1;
 	}
 

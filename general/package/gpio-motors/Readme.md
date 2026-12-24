@@ -91,7 +91,9 @@ gpio-motors -20 10 30
 
 Only one move runs at a time. A move started while another is still running
 does nothing, prints `another move is in progress - not moving` and exits with
-status 1. `gpio-motors status` works during a move.
+status 1. A move that cannot check for another one, because the system is out of
+memory for example, does not run either. `gpio-motors status` works during a
+move.
 
 ## End switches (optional)
 
