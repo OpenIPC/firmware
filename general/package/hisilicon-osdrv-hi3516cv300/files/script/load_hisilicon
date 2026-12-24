@@ -199,7 +199,10 @@ insert_sns()
 				isp_div=1;                            # isp div clk, freq = viu_clk_freq / div
 			elif [ ${chipid} = "hi3516cv300" ]; then
 				viu_frequency=198000000;              # 198M, viu clock frequency
-				isp_div=2;                            # isp div clk, freq = viu_clk_freq / div
+				# The whole VIU clock: frame WDR merges the second of each pair of
+				# exposures as it arrives, at 60 fps line rate, and at half the
+				# clock VI drops every frame (CcErrCnt in /proc/umap/vi).
+				isp_div=1;                            # isp div clk, freq = viu_clk_freq / div
 			else
 				echo "Wrong chip-id: ${chipid}";
 				exit 1;
