@@ -89,6 +89,10 @@ gpio-motors 20 10 30
 gpio-motors -20 10 30
 ```
 
+Only one move runs at a time. A move started while another is still running
+does nothing, prints `another move is in progress - not moving` and exits with
+status 1. `gpio-motors status` works during a move.
+
 ## End switches (optional)
 
 Heads with end switches can stop on them instead of running into the
