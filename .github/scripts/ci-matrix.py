@@ -273,13 +273,15 @@ MAX_AFFECTED = 24
 # not the particular boards.
 #
 # Coverage is deliberately traded for runner time here: a shared change that
-# breaks only a board outside this set, or overflows only that board's flash,
-# reaches master, and the nightly finds it within a day.
+# breaks only a board outside this set reaches master, and the nightly finds it
+# within a day.
 SMOKE_BOARDS = [
     "hi3516ev200_lite",       # HiSilicon V4, the most-built family here
     "hi3516ev300_ultimate",   # ultimate, and squashfs beside UBI
     "hi3516av300_neo",        # the neo variant, and the gnueabi toolchain
     "hi3519dv500_ultimate",   # the only aarch64 board
+    "hi3516cv6xx_ultimate",   # the fullest flash: 64 KB free on 2026-12-22 (#3332), so
+                              # a change that grows every image overflows here first
     "gk7205v200_lite",        # Goke
     "ssc338q_ultimate",       # SigmaStar, and the SigmaStar NOR+NAND image
     "t31_lite",               # Ingenic, the only mips
@@ -720,7 +722,8 @@ def classify(tree, changed, labels=(), event="pull_request", draft=False,
         if script and script.group(1) == SELECTOR and base_boards is not None:
             # A board this adds to the matrix is one nothing has built yet.
             named.update(b for b in tree.built if b not in base_boards)
-        if script and script.group(1) in NO_BUILD_SCRIPTS:
+        if script and script.group(1) in NO_BUILD_SCRIPTS and \
+                (script.group(1) != SELECTOR or base_boards is not None):
             continue
 
         defconfig = DEFCONFIG.match(path)
@@ -1124,7 +1127,7 @@ def self_test():
          len(set(tree.smoke) | set(tree.boards_for_package("linux-patcher"))),
          "a package enabled by a Kconfig default"),
         (["br-ext-chip-hisilicon/external.mk"], smoke, "vendor external tree"),
-        ([".github/scripts/ci-matrix.py"], 0, "this file: the self-test is its proof"),
+        ([".github/scripts/ci-matrix.py"], smoke, "this file, not knowing what it adds"),
         ([".github/workflows/some-new-thing.yml"], smoke, "an unknown workflow"),
         ([".github/scripts/some-new-thing.sh"], smoke, "an unknown script"),
         ([], smoke, "no file list"),
@@ -1385,15 +1388,18 @@ def main():
             try:
                 changed, index_patch = changed_files_from_api()
             except (urllib.error.URLError, OSError, ValueError) as exc:
-                # Never fail the run over this; no list means the smoke set.
-                print(f"ci-matrix: cannot list PR files ({exc})", file=sys.stderr)
+                # A guess would go green without building what the PR changes.
+                # CI Gate fails with this job; re-running it is the fix.
+                print(f"ci-matrix: cannot list PR files, re-run this job ({exc})",
+                      file=sys.stderr)
+                return 1
             if changed and f".github/scripts/{SELECTOR}" in changed:
                 try:
                     base_boards = base_all_boards()
                 except (urllib.error.URLError, OSError, ValueError) as exc:
-                    # None: a board it adds is still built for its defconfig.
-                    print(f"ci-matrix: cannot read the base {SELECTOR} ({exc})",
-                          file=sys.stderr)
+                    print(f"ci-matrix: cannot read the base {SELECTOR}, re-run "
+                          f"this job ({exc})", file=sys.stderr)
+                    return 1
 
     decision = classify(tree, changed or [], labels, event, draft, base_boards,
                         package_index_change(index_patch), nightly, weekday)
