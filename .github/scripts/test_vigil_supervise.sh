@@ -97,6 +97,19 @@ case "$mode" in
 esac
 EOF
 printf '#!/bin/sh\necho "$*" >> "%s/log"\n' "$SB" > "$SB/bin/logger"
+# The kernel's and the system's log, for the entry a death leaves.
+cat > "$SB/bin/dmesg" <<'EOF'
+#!/bin/sh
+echo "[    1.000000] usb 1-1: new high-speed USB device"
+echo "[  900.000000] Out of memory: Kill process 77 (vigild) score 600 or sacrifice child"
+echo "[  900.000100] Killed process 77 (vigild) total-vm:90000kB, anon-rss:50000kB, file-rss:0kB"
+EOF
+cat > "$SB/bin/logread" <<'EOF'
+#!/bin/sh
+i=0
+while [ $i -lt 30 ]; do i=$((i + 1)); echo "Dec 24 04:57:00 nvr daemon.info vigil[77]: line $i"; done
+echo "Dec 24 04:57:00 nvr authpriv.info dropbear[9]: not vigil's"
+EOF
 chmod +x "$SB/bin"/*
 export PATH="$SB/bin:$PATH" SB_DIR="$SB"
 
@@ -119,6 +132,32 @@ else
 fi
 grep -q 'not starting it again' "$SB/log" 2>/dev/null && ok "and the log says so" || bad "log: $(cat "$SB/log" 2>/dev/null)"
 
+#    Each death, the first too, leaves an entry on flash: when and why, the
+#    kernel's lines about it, the memory, the end of vigild's own log.
+D="$SB/crash/vigil.deaths"
+[ "$(grep -cE '^== utc=[0-9-]+ [0-9:]+ up=[0-9]+ ran=[0-9]+s signal=11$' "$D" 2>/dev/null)" = 5 ] \
+    && [ "$(stat -c %a "$D")" = 600 ] && ok "each of the five deaths is in vigil.deaths, root only" \
+    || bad "deaths: $(ls -l "$SB/crash"); $(grep '^==' "$D" 2>&1)"
+[ "$(grep -c 'Killed process 77 (vigild)' "$D")" = 5 ] && [ "$(grep -c '^MemTotal:[0-9]* .*kB$' "$D")" = 5 ] \
+    && [ "$(grep -c 'vigil\[77\]: line 30' "$D")" = 5 ] && [ "$(grep -c 'vigil\[77\]' "$D")" = 60 ] \
+    && ! grep -q -e usb -e dropbear "$D" && ok "...with the kernel's word on it, the memory and vigild's last lines, no other's" \
+    || bad "entry: $(head -20 "$D")"
+
+#    Bounded: a full file becomes .1, over the one before it.
+reset term
+head -c 16384 /dev/zero | tr '\0' x > "$D"; echo older > "$D.1"
+echo segv > "$SB/mode"
+supervise
+[ "$(wc -c < "$D.1")" = 16384 ] && [ "$(grep -c '^== ' "$D")" = 5 ] && ok "a full vigil.deaths becomes .1, over the older one" \
+    || bad "rolled: $(ls -l "$SB/crash")"
+
+#    A flash that cannot be written changes nothing else.
+reset segv
+rmdir "$SB/crash" && : > "$SB/crash"
+supervise 2>/dev/null
+[ "$(starts)" = 5 ] && ok "with nowhere to write it, vigild is started again all the same" || bad "no crash dir: $(starts) starts"
+rm -f "$SB/crash"; mkdir "$SB/crash"
+
 # 2. Stopped on purpose, or ending by itself: never started again; a failure
 #    of its own is logged with its status.
 for m in term exit noso; do
@@ -126,7 +165,10 @@ for m in term exit noso; do
     supervise
     [ "$(starts)" = 1 ] && [ ! -f "$SB/crash/vigil.loop" ] && ok "a vigild that ends with '$m' is not started again" \
         || bad "$m: $(starts) starts"
+    [ $m = noso ] || { [ ! -e "$D" ] && ok "...and '$m' leaves no entry" || bad "$m left an entry: $(cat "$D")"; }
 done
+grep -q ' status=127$' "$D" 2>/dev/null && ok "an exit of its own with a failure leaves an entry with its status" \
+    || bad "no entry for status 127: $(ls "$SB/crash")"
 grep -q 'exited with status 127' "$SB/log" 2>/dev/null && ok "an exit of its own is logged with its status" \
     || bad "exit status not logged: $(cat "$SB/log" 2>/dev/null)"
 
