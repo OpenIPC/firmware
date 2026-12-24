@@ -2,9 +2,12 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -56,6 +59,44 @@ static void on_stop(int sig) {
 
 static int coil_off(void) {
 	return !COIL_ACTIVE;
+}
+
+/* One move at a time (#3350). Two moves share the same pins, and the first to
+ * finish unexports them under the other. On Linux 3.3 that is worse than a
+ * failed write: gpio_unexport() holds the sysfs GPIO lock while it waits for
+ * the other move's write, which is waiting for that lock, and both processes
+ * hang until a reboot.
+ *
+ * The lock is an abstract socket name: one process can hold it, and the kernel
+ * frees it when that process is gone, however it ended. flock() would do the
+ * same, but many of our kernels are built without CONFIG_FILE_LOCKING. The
+ * descriptor stays open on success, so the lock outlasts the pin release;
+ * SOCK_CLOEXEC keeps it out of the fw_printenv children.
+ *
+ * A second move is refused, not queued: queued pad presses would go on turning
+ * the head after the button is let go.
+ *
+ * Returns 0 with the lock held, otherwise the errno, and then the caller must
+ * not touch a pin: EADDRINUSE is another move, and after any other error there
+ * is no telling whether one is running. */
+static int move_lock(void) {
+	static const char name[] = "gpio-motors";
+	struct sockaddr_un addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	memcpy(addr.sun_path + 1, name, sizeof(name) - 1);	/* leading NUL: abstract */
+	socklen_t len = offsetof(struct sockaddr_un, sun_path) + sizeof(name);
+
+	int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd == -1) {
+		return errno;
+	}
+	if (bind(fd, (struct sockaddr *)&addr, len) == -1) {
+		int err = errno;
+		close(fd);
+		return err;
+	}
+	return 0;
 }
 
 /* CLOCK_MONOTONIC resolution, read once in main(): 1ns on kernels with
@@ -630,6 +671,16 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 	int delay = delay_ms * 1000;
+
+	int err = move_lock();
+	if (err == EADDRINUSE) {
+		fprintf(stderr, "another move is in progress - not moving\n");
+		return 1;
+	}
+	if (err != 0) {
+		fprintf(stderr, "Unable to take the move lock: [%d] %s - not moving\n", err, strerror(err));
+		return 1;
+	}
 
 	struct timespec res;
 	if (clock_getres(CLOCK_MONOTONIC, &res) == 0) {
