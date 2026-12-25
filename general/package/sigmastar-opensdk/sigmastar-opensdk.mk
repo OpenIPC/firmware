@@ -10,7 +10,7 @@ SIGMASTAR_OPENSDK_SITE = $(call github,openipc,opensigmastar,$(SIGMASTAR_OPENSDK
 ifeq ($(OPENIPC_SOC_FAMILY),mercury6)
 SIGMASTAR_OPENSDK_VERSION = 0d2225926bbc9aa79d84f1fe7d8a5868a2887867
 else
-SIGMASTAR_OPENSDK_VERSION = 669fbe54237303da1b5af57b5c7d864624349bd5
+SIGMASTAR_OPENSDK_VERSION = f66e5db7cdda5caa19949ada45b233142e13b1dd
 endif
 
 # The repository is GPL-3.0 and open_hdmi GPL-2.0; the relinked SDK modules
