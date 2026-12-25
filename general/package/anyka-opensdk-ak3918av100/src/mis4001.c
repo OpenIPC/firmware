@@ -65,6 +65,19 @@
 #define REG_FLIP_VEND	0x3113	/* vertical window end, +1 on vflip */
 #define REG_FLIP_HSTART	0x3115	/* horizontal window start, +1 on mirror */
 #define REG_FLIP_HEND	0x3117	/* horizontal window end, +1 on mirror */
+/*
+ * The window base the init sequences leave behind: mis4001_init_regs and
+ * mis4001_vendor_regs program the same four values (0x3111=0xfc,
+ * 0x3113=0x9d, 0x3115=0x10, 0x3117=0x0f).  The vendor set_flip starts
+ * from what the applied sequence left in the sensor; until the post-init
+ * readback these are also what the flip cache carries (seeding the
+ * power-on state instead - one above this base with 0x3007=03 - made a
+ * flip before the first init program windows shifted one further).
+ */
+#define FLIP_BASE_VSTART	0xfc
+#define FLIP_BASE_VEND		0x9d
+#define FLIP_BASE_HSTART	0x10
+#define FLIP_BASE_HEND		0x0f
 #define REG_EXP_H	0x3100
 #define REG_EXP_L	0x3101
 #define REG_AGAIN	0x3102	/* (stage << 5) | fine, 1x = 0x00 */
@@ -265,7 +278,8 @@ static int mis4001_stream(struct mis4001_priv *priv, int on)
  * left in the sensor and adds +1 to the pair of the flipped axis - bit0
  * to the vertical pair 0x3111/0x3113, bit1 to the horizontal pair
  * 0x3115/0x3117 - and writes 0x3007 = (flip<<1)|mirror last.  The base
- * is cached at init; until then the power-on values stand in.
+ * is latched from a validated post-init readback; until the first init
+ * the init sequences' own window base stands in (FLIP_BASE_*).
  */
 static int mis4001_set_flip(struct mis4001_priv *priv, int state)
 {
@@ -343,7 +357,7 @@ static int mis4001_probe_id_func(void *arg)
 static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 {
 	struct mis4001_priv *priv = arg;
-	u8 tmp, vts_h, vts_l;
+	u8 tmp, vts_h, vts_l, vs = 0, ve = 0, hs = 0, he = 0;
 	int ret;
 
 	ret = mis4001_probe_id_func(arg);
@@ -389,21 +403,32 @@ static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 		pr_err(DRIVER_NAME ": unsupported mode %d\n", mode);
 		return -EINVAL;
 	}
-	mutex_unlock(&priv->init_lock);
 
 	/* the vendor flip starts from the window values the applied
 	 * sequence left in the sensor (sensor_mis4001.ko caches them to
-	 * priv+0x154..0x157 right after init); read them back now, the
-	 * probe-time defaults below only stand in for a flip that arrives
-	 * before the first init */
-	if (!mis4001_read(priv->client, REG_FLIP_VSTART, &tmp))
-		priv->flip_vstart = tmp;
-	if (!mis4001_read(priv->client, REG_FLIP_VEND, &tmp))
-		priv->flip_vend = tmp;
-	if (!mis4001_read(priv->client, REG_FLIP_HSTART, &tmp))
-		priv->flip_hstart = tmp;
-	if (!mis4001_read(priv->client, REG_FLIP_HEND, &tmp))
-		priv->flip_hend = tmp;
+	 * priv+0x154..0x157 right after init).  Read them back under the
+	 * init lock and accept the set only when every register answers
+	 * non-zero: reads returning zeros/garbage while the sensor runs
+	 * are a known failure mode on this camera (issue #3185), and a
+	 * zero- or stale-based cache would program broken windows on the
+	 * next flip.  Both built-in sequences leave the same base - also
+	 * the probe-time seed - so on any doubt that stands. */
+	if (!mis4001_read(priv->client, REG_FLIP_VSTART, &vs) &&
+	    !mis4001_read(priv->client, REG_FLIP_VEND, &ve) &&
+	    !mis4001_read(priv->client, REG_FLIP_HSTART, &hs) &&
+	    !mis4001_read(priv->client, REG_FLIP_HEND, &he) &&
+	    vs && ve && hs && he) {
+		priv->flip_vstart = vs;
+		priv->flip_vend   = ve;
+		priv->flip_hstart = hs;
+		priv->flip_hend   = he;
+	} else {
+		pr_warn(DRIVER_NAME
+			": flip window readback %02x/%02x/%02x/%02x unusable, keeping %02x/%02x/%02x/%02x\n",
+			vs, ve, hs, he, priv->flip_vstart, priv->flip_vend,
+			priv->flip_hstart, priv->flip_hend);
+	}
+	mutex_unlock(&priv->init_lock);
 
 	/* latch the frame timing the sequence left in the sensor.  VTS is
 	 * published only when both bytes read: a half-read value would
@@ -1103,13 +1128,15 @@ static int mis4001_probe(struct i2c_client *client,
 	if (!priv)
 		return -ENOMEM;
 	mutex_init(&priv->init_lock);
-	/* the flip window base, the values the sensor comes up with
-	 * (power-on state: 0x3007=03, windows one above the mode-1 table
-	 * base) until the post-init read in sen_init refreshes them */
-	priv->flip_vstart = 0xfd;
-	priv->flip_vend   = 0x9e;
-	priv->flip_hstart = 0x11;
-	priv->flip_hend   = 0x10;
+	/* the flip window base until the post-init readback in sen_init
+	 * refreshes it: the values both init sequences program (the
+	 * power-on state is one above this with 0x3007=03; seeding that
+	 * instead made a flip before the first init program windows
+	 * shifted one further) */
+	priv->flip_vstart = FLIP_BASE_VSTART;
+	priv->flip_vend   = FLIP_BASE_VEND;
+	priv->flip_hstart = FLIP_BASE_HSTART;
+	priv->flip_hend   = FLIP_BASE_HEND;
 
 	/* "reset-gpio" / "pwdn-gpio", the properties the vendor DTs carry.
 	 * Both configured as outputs right away - reset deasserted, pwdn
