@@ -32,9 +32,11 @@ sed -e "s|DAEMON_PATH=\"/usr/bin/\$DAEMON\"|DAEMON_PATH=\"$SB/bin/vigild\"|" \
     -e "s|CONFIG=/etc/vigil.yaml|CONFIG=$SB/etc/vigil.yaml|" \
     -e "s|LEGACY=/etc/vigil.json|LEGACY=$SB/etc/vigil.json|" \
     -e "s|ROM=/rom|ROM=$SB/rom|" \
+    -e "s|WDOG=/dev/watchdog|WDOG=/dev/null|" \
+    -e "s|printf \. >&9|{ printf . >\&9; : >> \"$SB/fed\"; }|" \
     "$SRC" > "$SB/S95vigil"
 for p in 'DAEMON_PATH="/usr/bin/$DAEMON"' /var/run/ CRASH=/etc/crash UPGRADE_LOCK=/tmp/sysupgrade.lock 'BACKOFF="5 30 120"' \
-    CONFIG=/etc/vigil.yaml LEGACY=/etc/vigil.json ROM=/rom; do
+    CONFIG=/etc/vigil.yaml LEGACY=/etc/vigil.json ROM=/rom WDOG=/dev/watchdog 'printf . >&9'; do
     grep -qF "$p" "$SRC" || bad "$p is gone from S95vigil; this test is testing nothing there"
 done
 chmod +x "$SB/S95vigil"
@@ -89,7 +91,7 @@ done
 case "$mode" in
     start) [ -f "${SB_DIR}/slowstart" ] && sleep 1; exec "$exe" "$@" ;;
     stop)
-        pids=$(pgrep -f "^/bin/sh $exe|^sleep 1000" 2>/dev/null)
+        pids=$(pgrep -f "^/bin/sh $exe|^sleep 1000\$" 2>/dev/null)
         [ -n "$pids" ] || exit 1
         [ -n "$test" ] && exit 0
         kill -s "$sig" $pids 2>/dev/null
@@ -106,6 +108,7 @@ echo "[  900.000100] Killed process 77 (vigild) total-vm:90000kB, anon-rss:50000
 EOF
 cat > "$SB/bin/logread" <<'EOF'
 #!/bin/sh
+[ -f "${SB_DIR}/slowlog" ] && { : > "${SB_DIR}/logasked"; while [ -f "${SB_DIR}/slowlog" ]; do sleep 0.1; done; }
 i=0
 while [ $i -lt 30 ]; do i=$((i + 1)); echo "Dec 24 04:57:00 nvr daemon.info vigil[77]: line $i"; done
 echo "Dec 24 04:57:00 nvr authpriv.info dropbear[9]: not vigil's"
@@ -119,10 +122,14 @@ reset() {
         "$SB/run"/* "$SB/etc"/* 2>/dev/null
     echo "$1" > "$SB/mode"
 }
-supervise() { timeout 20 sh "$SB/S95vigil" supervise; }
+supervise() { timeout 20 sh "$SB/S95vigil" supervise; noted; }
+# A death's entry is written in the background: until none is being written.
+noted() { for _ in $(seq 100); do pgrep -f "$SB/S95vigil supervise" > /dev/null || return 0; sleep 0.1; done; }
 args() { tr '\n' ' ' < "$SB/args" 2>/dev/null | sed 's/ $//'; }
 
 # 1. A vigild that dies at every start: started again, then given up on.
+#    (Waits between them, as on a board: each entry is done before the next.)
+export TEST_BACKOFF="0.5 0.5 0.5"
 reset segv
 supervise
 if [ "$(starts)" = 5 ] && grep -q '^signal=11$' "$SB/crash/vigil.loop" 2>/dev/null; then
@@ -150,6 +157,35 @@ echo segv > "$SB/mode"
 supervise
 [ "$(wc -c < "$D.1")" = 16384 ] && [ "$(grep -c '^== ' "$D")" = 5 ] && ok "a full vigil.deaths becomes .1, over the older one" \
     || bad "rolled: $(ls -l "$SB/crash")"
+unset TEST_BACKOFF
+
+#    A log that hangs while the entry is written holds up neither the feeding
+#    of the watchdog the crash left armed, nor a stop, nor its disarming.
+rm -f "$SB/fed" "$SB/logasked"
+reset segv
+: > "$SB/slowlog"
+: > "$SB/run/vigild.watchdog"
+TEST_BACKOFF="3 3 3" sh "$SB/S95vigil" supervise &
+sup=$!
+for _ in $(seq 30); do [ -e "$SB/fed" ] && [ -e "$SB/logasked" ] && break; sleep 0.1; done
+[ -e "$SB/fed" ] && [ -e "$SB/logasked" ] && ok "a log that hangs: the watchdog is fed all the same" \
+    || bad "hung log: fed $(ls "$SB/fed" 2>&1), log asked $(ls "$SB/logasked" 2>&1)"
+kill "$sup"
+for _ in $(seq 20); do kill -0 "$sup" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$sup" 2>/dev/null && bad "hung log: the supervisor does not stop" || ok "...and the supervisor stops at once"
+rm -f "$SB/slowlog"
+wait "$sup"; noted
+reset noso
+: > "$SB/slowlog"
+: > "$SB/run/vigild.watchdog"
+sh "$SB/S95vigil" supervise &
+sup=$!
+for _ in $(seq 30); do [ -e "$SB/run/vigild.watchdog" ] || break; sleep 0.1; done
+[ ! -e "$SB/run/vigild.watchdog" ] && ok "...and one that is not started again has its watchdog disarmed" \
+    || bad "hung log: the watchdog is still armed: $(cat "$SB/log" 2>/dev/null)"
+rm -f "$SB/slowlog"
+wait "$sup"; noted
+grep -q ' status=127$' "$D" 2>/dev/null && ok "...and its entry is there once the log answers" || bad "no entry: $(cat "$D" 2>&1)"
 
 #    A flash that cannot be written changes nothing else.
 reset segv
@@ -303,12 +339,12 @@ for _ in $(seq 50); do [ "$(starts)" -ge 1 ] && break; sleep 0.1; done
 sleep 0.3
 out=$(timeout 30 sh "$SB/S95vigil" stop)
 sleep 0.3
-if [ "$out" = "Stopping vigild: OK" ] && ! pgrep -f "^sleep 1000" > /dev/null; then
+if [ "$out" = "Stopping vigild: OK" ] && ! pgrep -f "^sleep 1000$" > /dev/null; then
     ok "a vigild that ignores SIGTERM is killed, and stop succeeds"
 else
-    bad "deaf vigild: stop said '$out', still running: $(pgrep -f '^sleep 1000')"
+    bad "deaf vigild: stop said '$out', still running: $(pgrep -f '^sleep 1000$')"
 fi
-pkill -f "^sleep 1000" 2>/dev/null
+pkill -f "^sleep 1000$" 2>/dev/null
 
 # 8. A stop that lands while the supervisor is launching vigild, then a start
 #     at once: one supervisor, one vigild, and the pid file names the live
@@ -323,7 +359,7 @@ sh "$SB/S95vigil" start > /dev/null
 rm -f "$SB/slowstart"
 sleep 2
 sups=$(pgrep -f "$SB/S95vigil supervise" | wc -l)
-daemons=$(pgrep -f "^sleep 1000" | wc -l)
+daemons=$(pgrep -f "^sleep 1000$" | wc -l)
 named=$(cat "$SB/run/vigil-supervise.pid" 2>/dev/null)
 if [ "$sups" = 1 ] && [ "$daemons" = 1 ] && [ -n "$named" ] && kill -0 "$named" 2>/dev/null &&
     pgrep -f "$SB/S95vigil supervise" | grep -qx "$named"; then
@@ -344,7 +380,7 @@ sleep 0.3
 pgrep -f "$SB/S95vigil supervise" > /dev/null && ok "start leaves a supervisor running vigild" || bad "no supervisor after start"
 sh "$SB/S95vigil" stop > /dev/null
 sleep 0.5
-if ! pgrep -f "$SB/S95vigil supervise" > /dev/null && ! pgrep -f "^sleep 1000" > /dev/null && [ "$(starts)" = 1 ]; then
+if ! pgrep -f "$SB/S95vigil supervise" > /dev/null && ! pgrep -f "^sleep 1000$" > /dev/null && [ "$(starts)" = 1 ]; then
     ok "stop ends the supervisor and vigild, and nothing starts it again"
 else
     bad "after stop: supervisor $(pgrep -f "$SB/S95vigil supervise"), starts $(starts)"

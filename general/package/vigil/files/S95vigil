@@ -216,11 +216,12 @@ crashed() {
 # out-of-memory killer names what it killed and its size; their [seconds]
 # compare with up=), the memory left once it is gone, and the last of its own
 # log, which holds addresses but never a password; root only all the same.
-# Written at once, before the wait for the next start, which the board may not
-# live through; the sync in the background, as it waits for the recording disk
-# too, which may be what is slow. Bounded: past $DEATHS_MAX the file becomes
-# .1, over the one before it. A flash that is full or read-only changes nothing
-# else.
+# Begun at once, before the wait for the next start, which the board may not
+# live through, but run in the background: a slow flash, and the sync, which
+# waits for the recording disk too, must hold up neither the feeding of the
+# watchdog vigild left armed, nor its disarming, nor a stop. Bounded: past
+# $DEATHS_MAX the file becomes .1, over the one before it. A flash that is full
+# or read-only changes nothing else.
 note() {
 	mkdir -p "$CRASH" 2>/dev/null || return 0
 	size=$(wc -c 2>/dev/null < "$DEATHS")
@@ -234,7 +235,7 @@ note() {
 			logread | grep -F 'vigil[' | tail -n 12 | cut -c1-240
 		} >> "$DEATHS"
 	) 2>/dev/null
-	sync &
+	sync
 	return 0
 }
 
@@ -334,7 +335,7 @@ supervise() {
 			# with a blank screen should leave a reason in the log.
 			if [ "$rc" -ne 0 ] && [ "$rc" -le 128 ]; then
 				logger -t vigil "vigild exited with status $rc; not starting it again" 2>/dev/null
-				[ -f "$UPGRADE_LOCK" ] || note "status=$rc" $((now - began))
+				[ -f "$UPGRADE_LOCK" ] || note "status=$rc" $((now - began)) &
 			fi
 			# A stop disarms the watchdog itself; this is for an exit that
 			# did not (a signal not counted as a crash), under an upgrade's
@@ -344,7 +345,7 @@ supervise() {
 		fi
 		sig=$((rc - 128))
 		[ -f "$UPGRADE_LOCK" ] && { wdog_release "upgrade"; break; }
-		note "signal=$sig" $((now - began))
+		note "signal=$sig" $((now - began)) &
 		recent=
 		n=0
 		for t in $crashes $now; do
