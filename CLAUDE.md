@@ -152,6 +152,9 @@ directory into its kernel, and the camera's owner picks theirs with `fw_setenv d
 apply, the kernel logs why and boots the family's tree unchanged.
 On Novatek the tree comes from the bootloader and has no symbols: an overlay there names its
 nodes by path (`&{/i2c@f0220000}`), not by label, and cannot change `/hdal-memory/media` either.
+On the RV1109/RV1126 only OpenIPC's U-Boot (the NAND images) passes the variable on. An eMMC camera
+keeps the vendor U-Boot, and `fw_setenv` there writes a file that U-Boot never reads, so an owner
+cannot pick an overlay on it.
 
 ### Change or add a package
 
