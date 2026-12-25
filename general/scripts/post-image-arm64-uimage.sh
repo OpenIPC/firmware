@@ -54,6 +54,9 @@ if [ -f "${BINARIES_DIR}/${image}" ]; then
 	elif [ "${comp}" = "lzma" ]; then
 		lzma -9 -c "${BINARIES_DIR}/Image" > "${BINARIES_DIR}/Image.gz"
 		comptype=3
+	elif [ "${comp}" = "lzma-arm64" ]; then
+		lzma --lzma1=preset=9e,lc=2,lp=2,pb=2 -c "${BINARIES_DIR}/Image" > "${BINARIES_DIR}/Image.gz"
+		comptype=3
 	else
 		gzip -9 -n -c "${BINARIES_DIR}/Image" > "${BINARIES_DIR}/Image.gz"
 		comptype=1

@@ -51,7 +51,9 @@ config BR2_OPENIPC_ARM64_UIMAGE_COMP
 	string "Compression of the arm64 multi-file uImage"
 	default "gzip"
 	help
-	  "gzip" or "lzma". post-image-split.sh compresses an arm64 Image
+	  "gzip", "lzma" or "lzma-arm64" (the same format, with literal
+	  settings for 4-byte instructions: 1.5% smaller on the AX620E, whose
+	  uImage has 2 MiB). post-image-split.sh compresses an arm64 Image
 	  with this before wrapping it with the DTB; pick what the board's
 	  U-Boot bootm can unpack (the Axera AX620E Xiongmai U-Boot has no
 	  gunzip).
