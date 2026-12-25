@@ -93,6 +93,15 @@
 
 #define SENSOR_DEFAULT_VTS	1500	/* 0x5dc */
 #define SENSOR_DEFAULT_HTS	3000	/* 0xbb8 */
+/*
+ * Frame length sanity floor: the timing registers have been seen reading
+ * back all-zero on this camera while the sensor is running (issue
+ * #3185), and a zero or tiny VTS would clamp the exposure limit to zero
+ * and zero the exposure with it.  The exposure callback floors at 2
+ * lines and the limit is VTS - 5, so anything below 7 is unusable
+ * anyway; no real frame of this mode comes anywhere near.
+ */
+#define SENSOR_MIN_VTS		16
 #define SENSOR_MAX_FPS		30
 #define SENSOR_MIN_FPS		5
 
@@ -246,6 +255,13 @@ static int mis4001_write_array(struct i2c_client *client,
 	return 0;
 }
 
+/* the assembled VTS must be a sane frame length (SENSOR_MIN_VTS): an
+ * all-zero read is a known failure mode on this camera, not a timing */
+static bool mis4001_vts_valid(u32 vts)
+{
+	return vts >= SENSOR_MIN_VTS;
+}
+
 /* ------------------------------------------------------- power / stream */
 
 /* the gpio direction is configured once at probe (output, powered); 1
@@ -357,7 +373,8 @@ static int mis4001_probe_id_func(void *arg)
 static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 {
 	struct mis4001_priv *priv = arg;
-	u8 tmp, vts_h, vts_l, vs = 0, ve = 0, hs = 0, he = 0;
+	u8 tmp, vts_h = 0, vts_l = 0, vs = 0, ve = 0, hs = 0, he = 0;
+	u32 vts;
 	int ret;
 
 	ret = mis4001_probe_id_func(arg);
@@ -428,31 +445,33 @@ static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 			vs, ve, hs, he, priv->flip_vstart, priv->flip_vend,
 			priv->flip_hstart, priv->flip_hend);
 	}
-	mutex_unlock(&priv->init_lock);
 
 	/* latch the frame timing the sequence left in the sensor.  VTS is
-	 * published only when both bytes read: a half-read value would
-	 * poison the max exposure math.  On failure the probe-time
-	 * default (SENSOR_DEFAULT_VTS) stays.  cur_exp/hts are only
+	 * published only when both bytes read back a sane frame length
+	 * (mis4001_vts_valid()): an all-zero read would clamp the exposure
+	 * limit to zero.  On failure the previous value - the probe-time
+	 * default on the first init - stands.  cur_exp/hts are only
 	 * informational, so their reads stay best-effort per byte. */
 	if (!mis4001_read(priv->client, REG_EXP_H, &tmp))
 		priv->cur_exp = (u32)tmp << 8;
 	if (!mis4001_read(priv->client, REG_EXP_L, &tmp))
 		priv->cur_exp |= tmp;
+	vts = 0;
 	if (!mis4001_read(priv->client, REG_VTS_H, &vts_h) &&
 	    !mis4001_read(priv->client, REG_VTS_L, &vts_l))
-		priv->vts = ((u32)vts_h << 8) | vts_l;
+		vts = ((u32)vts_h << 8) | vts_l;
+	if (mis4001_vts_valid(vts))
+		priv->vts = vts;
 	else
-		pr_warn(DRIVER_NAME ": vts read failed, keeping default %u\n",
-			priv->vts);
+		pr_warn(DRIVER_NAME ": vts read %u unusable, keeping %u\n",
+			vts, priv->vts);
 	if (!mis4001_read(priv->client, REG_HTS_H, &tmp))
 		priv->hts = (u32)tmp << 8;
 	if (!mis4001_read(priv->client, REG_HTS_L, &tmp))
 		priv->hts |= tmp;
-	if (!priv->vts)
-		priv->vts = SENSOR_DEFAULT_VTS;
 	if (!priv->hts)
 		priv->hts = SENSOR_DEFAULT_HTS;
+	mutex_unlock(&priv->init_lock);
 
 	priv->cur_fps = SENSOR_MAX_FPS;
 	priv->running = true;
@@ -715,10 +734,19 @@ static int mis4001_power_off_func(void *arg)
 }
 
 /*
- * Frame rate changes do not touch the sensor timing on this stack: the
- * vendor driver only keeps the requested fps for the exposure limit, and
- * the sensor stretches the frame itself when the exposure exceeds VTS
- * (night mode asks for 10 fps and max exposure 4490 lines).
+ * Frame rate changes do not touch VTS on this stack: the stock driver
+ * answers GET_MAX_EXP_FOR_FPS with the live VTS - 5 regardless of fps
+ * (mis4001_max_exp()), so exposure in lines stays capped at the shipped
+ * 1500-line timing.  What the stock SET_FPS instead stretches is the
+ * line length 0x310e/0x310f - hts_at_init * 20 / fps (HTS 3000:
+ * 30 fps -> 2000, 20 -> 3000, 10 -> 6000; oddball divisors for 12/14) -
+ * and it re-applies the flip windows afterwards; each line gets longer,
+ * so the exposure budget in seconds still grows at a lower fps.  That
+ * HTS rewrite is deliberately not reproduced here (ab-compare.md
+ * candidate 2): ak_isp asks fps 20 at stream start - for which the
+ * stock write is a no-op, 3000 -> 3000 - and fps 10 on its night path,
+ * and doing the stretch right needs the per-sequence init fps and the
+ * 0x300b gate verified on the camera first.
  */
 static int mis4001_apply_fps(struct mis4001_priv *priv, const int fps)
 {
@@ -749,17 +777,27 @@ static int mis4001_set_fps_func(void *arg, const int fps)
 static int mis4001_max_exp(struct mis4001_priv *priv, int fps)
 {
 	u8 vts_h, vts_l;
+	u32 vts = 0;
 	int max;
 
 	(void)fps;	/* the vendor limit does not depend on fps */
 
 	if (!mis4001_read(priv->client, REG_VTS_H, &vts_h) &&
 	    !mis4001_read(priv->client, REG_VTS_L, &vts_l))
-		max = (int)(((u32)vts_h << 8) | vts_l) - 5;
-	else
-		max = (int)(priv->vts ? priv->vts : SENSOR_DEFAULT_VTS) - 5;
+		vts = ((u32)vts_h << 8) | vts_l;
+	/* a successful but zero/tiny read (the failure mode seen on this
+	 * camera while running, issue #3185) must not zero the limit and
+	 * the exposure written from it: fall back to the init-latched
+	 * VTS, then to the default */
+	if (!mis4001_vts_valid(vts))
+		vts = priv->vts;
+	if (!mis4001_vts_valid(vts))
+		vts = SENSOR_DEFAULT_VTS;
 
-	return max < 0 ? 0 : max;
+	/* vts >= SENSOR_MIN_VTS keeps the answer above the exposure
+	 * callback's own floor of 2 lines */
+	max = (int)vts - 5;
+	return max < 2 ? 2 : max;
 }
 
 /* static callback table - the field order is the ABI of ak_isp.ko */
