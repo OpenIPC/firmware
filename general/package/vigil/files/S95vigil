@@ -34,6 +34,9 @@ ROM=/rom
 # otherwise hold the board in a restart loop.
 SUPERVISOR=/var/run/vigil-supervise.pid
 CRASH=/etc/crash
+# vigil: and each death, the first too, leaves an entry in this file (note).
+DEATHS=$CRASH/vigil.deaths
+DEATHS_MAX=16384
 UPGRADE_LOCK=/tmp/sysupgrade.lock
 BACKOFF="5 30 120"
 WINDOW=600
@@ -207,6 +210,43 @@ crashed() {
 	return 1
 }
 
+# vigil: why vigild ended, kept on flash: a recorder runs for months, and the
+# system log is in memory, a few hours long, and gone with a reboot. $1 is the
+# reason and $2 the seconds it ran. With it the kernel's lines since it started
+# (the out-of-memory killer names what it killed and its size) and none of an
+# older death's: their [seconds] against the uptime, with room for the two
+# clocks drifting apart, a thousandth at most; the memory left once it is gone, and the last of its own
+# log, which holds addresses but never a password; root only all the same.
+# Begun at once, before the wait for the next start, which the board may not
+# live through, but run in the background: a log or a flash that hangs, and the
+# sync, which waits for the recording disk too, must hold up neither the
+# feeding of the watchdog vigild left armed, nor its disarming, nor a stop. The
+# file is not open while the logs are read, and a stop or the next death ends
+# one still at it, its first two lines written: an upgrade that follows a stop
+# finds nobody writing the flash. Bounded: past $DEATHS_MAX the file becomes
+# .1, over the one before it. A flash that is full or read-only changes nothing
+# else.
+note() {
+	mkdir -p "$CRASH" 2>/dev/null || return 0
+	umask 077
+	up=$(cut -d. -f1 /proc/uptime)
+	size=$(wc -c 2>/dev/null < "$DEATHS")
+	[ "${size:-0}" -ge "$DEATHS_MAX" ] && mv -f "$DEATHS" "$DEATHS.1" 2>/dev/null
+	{
+		echo "== utc=$(date -u '+%Y-%m-%d %H:%M:%S') up=$up ran=${2}s $1"
+		awk '/^(MemTotal|MemFree|MemAvailable|Slab|SUnreclaim):/ { printf "%s%s", s, $1 $2; s = " " } END { print " kB" }' /proc/meminfo
+	} >> "$DEATHS"
+	logs=$(
+		dmesg | awk -v since=$((up - $2 - up / 1000 - 5)) '{ t = $0 } sub(/^[^[]*\[ */, "", t) && t ~ /^[0-9]+\./ && t + 0 < since { next } 1' |
+			grep -E "$DAEMON|Out of memory|oom-killer|Killed process" | tail -n 8 | cut -c1-240
+		logread | grep -F 'vigil[' | tail -n 12 | cut -c1-240
+	)
+	[ -f "$UPGRADE_LOCK" ] && return 0
+	[ -n "$logs" ] && printf '%s\n' "$logs" >> "$DEATHS"
+	sync
+	return 0
+}
+
 # vigil: a board that ran an image whose vigild kept JSON may carry the
 # $LEGACY its API wrote (in the overlay: no image ships it now). vigild
 # itself converts it once into $CONFIG -- it reads the JSON and writes the
@@ -281,9 +321,10 @@ supervise() {
 	# A stop while it waits ends the wait, not just the run after it.
 	# The pidfile goes only while it still names this supervisor: by then a
 	# new start may have written its own.
-	trap 'kill $waiting 2>/dev/null; release; exit 0' TERM INT
+	trap 'kill $waiting $noting 2>/dev/null; release; exit 0' TERM INT
 	echo $$ > "$SUPERVISOR"
 	waiting=
+	noting=
 	crashes=
 	while :; do
 		# An upgrade has the board: it reboots it when done. Asked
@@ -294,13 +335,17 @@ supervise() {
 		# vigil: vigild records only onto a mounted disk, and waits for one
 		# by itself (OpenIPC/vigil#14), so the file is all it needs.
 		set -- -s -f "$CONFIG"
+		began=$(cut -d. -f1 /proc/uptime)
 		start-stop-daemon -S -q -x "$DAEMON_PATH" -a "$DAEMON" -- "$@"
 		rc=$?
+		now=$(cut -d. -f1 /proc/uptime)
 		if ! { [ "$rc" -gt 128 ] && crashed $((rc - 128)); }; then
 			# vigil: an exit of its own is not restarted, but is said: an NVR
 			# with a blank screen should leave a reason in the log.
-			[ "$rc" -ne 0 ] && [ "$rc" -le 128 ] &&
+			if [ "$rc" -ne 0 ] && [ "$rc" -le 128 ]; then
 				logger -t vigil "vigild exited with status $rc; not starting it again" 2>/dev/null
+				[ -f "$UPGRADE_LOCK" ] || note "status=$rc" $((now - began)) 2>/dev/null &
+			fi
 			# A stop disarms the watchdog itself; this is for an exit that
 			# did not (a signal not counted as a crash), under an upgrade's
 			# lock too: nothing else would disarm it before the flash.
@@ -309,7 +354,9 @@ supervise() {
 		fi
 		sig=$((rc - 128))
 		[ -f "$UPGRADE_LOCK" ] && { wdog_release "upgrade"; break; }
-		now=$(cut -d. -f1 /proc/uptime)
+		[ -n "$noting" ] && kill "$noting" 2>/dev/null
+		note "signal=$sig" $((now - began)) 2>/dev/null &
+		noting=$!
 		recent=
 		n=0
 		for t in $crashes $now; do
