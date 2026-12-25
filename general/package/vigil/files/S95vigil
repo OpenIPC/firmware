@@ -212,9 +212,10 @@ crashed() {
 
 # vigil: why vigild ended, kept on flash: a recorder runs for months, and the
 # system log is in memory, a few hours long, and gone with a reboot. $1 is the
-# reason and $2 the seconds it ran. With it the kernel's lines about it (the
-# out-of-memory killer names what it killed and its size; their [seconds]
-# compare with up=), the memory left once it is gone, and the last of its own
+# reason and $2 the seconds it ran. With it the kernel's lines since it started
+# (the out-of-memory killer names what it killed and its size) and none of an
+# older death's: their [seconds] against the uptime, with room for the two
+# clocks drifting apart, a thousandth at most; the memory left once it is gone, and the last of its own
 # log, which holds addresses but never a password; root only all the same.
 # Begun at once, before the wait for the next start, which the board may not
 # live through, but run in the background: a slow flash, and the sync, which
@@ -224,14 +225,16 @@ crashed() {
 # or read-only changes nothing else.
 note() {
 	mkdir -p "$CRASH" 2>/dev/null || return 0
+	up=$(cut -d. -f1 /proc/uptime)
 	size=$(wc -c 2>/dev/null < "$DEATHS")
 	[ "${size:-0}" -ge "$DEATHS_MAX" ] && mv -f "$DEATHS" "$DEATHS.1" 2>/dev/null
 	(
 		umask 077
 		{
-			echo "== utc=$(date -u '+%Y-%m-%d %H:%M:%S') up=$(cut -d. -f1 /proc/uptime) ran=${2}s $1"
+			echo "== utc=$(date -u '+%Y-%m-%d %H:%M:%S') up=$up ran=${2}s $1"
 			awk '/^(MemTotal|MemFree|MemAvailable|Slab|SUnreclaim):/ { printf "%s%s", s, $1 $2; s = " " } END { print " kB" }' /proc/meminfo
-			dmesg | grep -E "$DAEMON|Out of memory|oom-killer|Killed process" | tail -n 8 | cut -c1-240
+			dmesg | awk -v since=$((up - $2 - up / 1000 - 5)) '{ t = $0 } sub(/^[^[]*\[ */, "", t) && t ~ /^[0-9]+\./ && t + 0 < since { next } 1' |
+				grep -E "$DAEMON|Out of memory|oom-killer|Killed process" | tail -n 8 | cut -c1-240
 			logread | grep -F 'vigil[' | tail -n 12 | cut -c1-240
 		} >> "$DEATHS"
 	) 2>/dev/null

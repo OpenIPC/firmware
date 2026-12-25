@@ -103,8 +103,10 @@ printf '#!/bin/sh\necho "$*" >> "%s/log"\n' "$SB" > "$SB/bin/logger"
 cat > "$SB/bin/dmesg" <<'EOF'
 #!/bin/sh
 echo "[    1.000000] usb 1-1: new high-speed USB device"
-echo "[  900.000000] Out of memory: Kill process 77 (vigild) score 600 or sacrifice child"
-echo "[  900.000100] Killed process 77 (vigild) total-vm:90000kB, anon-rss:50000kB, file-rss:0kB"
+echo "[    1.500000] Killed process 5 (vigild) total-vm:90000kB, anon-rss:50000kB, file-rss:0kB"
+up=$(cut -d. -f1 /proc/uptime)
+printf '[%5d.000000] Out of memory: Kill process 77 (vigild) score 600 or sacrifice child\n' "$up"
+printf '[%5d.000100] Killed process 77 (vigild) total-vm:90000kB, anon-rss:50000kB, file-rss:0kB\n' "$up"
 EOF
 cat > "$SB/bin/logread" <<'EOF'
 #!/bin/sh
@@ -149,6 +151,8 @@ D="$SB/crash/vigil.deaths"
     && [ "$(grep -c 'vigil\[77\]: line 30' "$D")" = 5 ] && [ "$(grep -c 'vigil\[77\]' "$D")" = 60 ] \
     && ! grep -q -e usb -e dropbear "$D" && ok "...with the kernel's word on it, the memory and vigild's last lines, no other's" \
     || bad "entry: $(head -20 "$D")"
+
+! grep -q 'Killed process 5 ' "$D" && ok "...nor the kernel's word on an earlier one" || bad "an older kill in the entry: $(head -20 "$D")"
 
 #    Bounded: a full file becomes .1, over the one before it.
 reset term
