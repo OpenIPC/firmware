@@ -33,7 +33,7 @@ sed -e "s|DAEMON_PATH=\"/usr/bin/\$DAEMON\"|DAEMON_PATH=\"$SB/bin/vigild\"|" \
     -e "s|LEGACY=/etc/vigil.json|LEGACY=$SB/etc/vigil.json|" \
     -e "s|ROM=/rom|ROM=$SB/rom|" \
     -e "s|WDOG=/dev/watchdog|WDOG=/dev/null|" \
-    -e "s|printf \. >&9|{ printf . >\&9; : >> \"$SB/fed\"; }|" \
+    -e "s|printf \. >&9|{ printf . >\&9; echo >> \"$SB/fed\"; }|" \
     "$SRC" > "$SB/S95vigil"
 for p in 'DAEMON_PATH="/usr/bin/$DAEMON"' /var/run/ CRASH=/etc/crash UPGRADE_LOCK=/tmp/sysupgrade.lock 'BACKOFF="5 30 120"' \
     CONFIG=/etc/vigil.yaml LEGACY=/etc/vigil.json ROM=/rom WDOG=/dev/watchdog 'printf . >&9'; do
@@ -164,21 +164,42 @@ supervise
 unset TEST_BACKOFF
 
 #    A log that hangs while the entry is written holds up neither the feeding
-#    of the watchdog the crash left armed, nor a stop, nor its disarming.
+#    of the watchdog the crash left armed, nor a stop, nor its disarming; and
+#    a stop leaves nobody writing the entry.
 rm -f "$SB/fed" "$SB/logasked"
 reset segv
 : > "$SB/slowlog"
 : > "$SB/run/vigild.watchdog"
-TEST_BACKOFF="3 3 3" sh "$SB/S95vigil" supervise &
-sup=$!
-for _ in $(seq 30); do [ -e "$SB/fed" ] && [ -e "$SB/logasked" ] && break; sleep 0.1; done
-[ -e "$SB/fed" ] && [ -e "$SB/logasked" ] && ok "a log that hangs: the watchdog is fed all the same" \
-    || bad "hung log: fed $(ls "$SB/fed" 2>&1), log asked $(ls "$SB/logasked" 2>&1)"
-kill "$sup"
-for _ in $(seq 20); do kill -0 "$sup" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$sup" 2>/dev/null && bad "hung log: the supervisor does not stop" || ok "...and the supervisor stops at once"
+TEST_BACKOFF="8 8 8" sh "$SB/S95vigil" start > /dev/null
+for _ in $(seq 50); do [ -e "$SB/logasked" ] && break; sleep 0.1; done
+held() { ls -l /proc/[0-9]*/fd 2>/dev/null | grep -qF "$D"; }
+fed() { [ -f "$SB/fed" ] && wc -l < "$SB/fed" | tr -d ' ' || echo 0; }
+was=$(fed)
+sleep 2.5
+[ -e "$SB/logasked" ] && [ "$(fed)" -ge $((was + 2)) ] && ok "a log that hangs: the watchdog is fed all the same" \
+    || bad "hung log: asked $(ls "$SB/logasked" 2>&1), fed $was then $(fed) times"
+[ "$(grep -c '^== .* signal=11$' "$D" 2>/dev/null)" = 1 ] && ok "...and the death is on flash already" || bad "hung log: $(cat "$D" 2>&1)"
+out=$(timeout 15 sh "$SB/S95vigil" stop)
+sleep 0.3
+[ "$out" = "Stopping vigild: OK" ] && [ ! -e "$SB/run/vigild.watchdog" ] && ! held \
+    && ok "...and a stop succeeds, the watchdog disarmed and nobody holding the entry's file" \
+    || bad "hung log: stop said '$out', left: $(ls "$SB/run"), file held: $(held && echo yes)"
+size=$(wc -c < "$D")
 rm -f "$SB/slowlog"
-wait "$sup"; noted
+sleep 0.5
+[ "$(wc -c < "$D")" = "$size" ] && ok "...nor writing it when the log answers after all" || bad "written after the stop: $(cat "$D")"
+
+#    The next death ends an entry still waiting for the log: one line each.
+reset segv
+: > "$SB/slowlog"
+TEST_BACKOFF="0.5 0.5 0.5" timeout 20 sh "$SB/S95vigil" supervise
+sleep 0.3
+held && bad "five deaths: the file is held while the log hangs"
+rm -f "$SB/slowlog"; noted
+[ "$(grep -c '^== ' "$D")" = 5 ] && [ "$(grep -c 'line 30$' "$D")" = 1 ] && tail -1 "$D" | grep -q 'line 30$' \
+    && ok "a log that hangs through five deaths: each is on flash, the last with the log" \
+    || bad "five deaths: $(cat "$D")"
+
 reset noso
 : > "$SB/slowlog"
 : > "$SB/run/vigild.watchdog"
