@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.104
+scr_version=1.0.105
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -56,6 +56,7 @@ if [ -c /dev/null ]; then exec 3>/dev/null; else exec 3>&2; fi
 # Overridable so the test harness can point both at its sandbox.
 WDOG=${WDOG:-/dev/watchdog}
 WDOG_PROC=${WDOG_PROC:-/proc}
+WDOG_STATE=${WDOG_STATE:-/sys/class/watchdog/watchdog0/state}
 # Written to tell a running watchdog_keep to stop petting and let go. Inside the
 # pivot /tmp is the tmpfs enter_ramfs moved across, the same one set_progress
 # smuggles its status through.
@@ -213,6 +214,7 @@ die() {
 		# check_handoff may have taught init a ::restart: entry; a run that
 		# stops here takes it back, as ramfs_discard does.
 		untaught_init
+		watchdog_guard_stop
 		restore_resources
 		# Only ever remove a lock this process owns. die() is reachable before
 		# create_lock has run (get_system_info, called from print_sysinfo, can
@@ -3262,6 +3264,67 @@ watchdog_keep() {
 	done
 }
 
+watchdog_unclean_closes() {
+	dmesg 2>&3 | grep -cE 'watchdog did not stop|watchdog left running'
+}
+
+watchdog_left_running() {
+	local s=
+	[ -c "$WDOG" ] || return 1
+	if [ -r "$WDOG_STATE" ]; then
+		read -r s < "$WDOG_STATE"
+		[ "active" = "$s" ]
+	else
+		[ "$(watchdog_unclean_closes)" -gt 0 ]
+	fi
+}
+
+watchdog_disarm() {
+	local n=0
+	[ -r "$WDOG_STATE" ] || n=$(watchdog_unclean_closes)
+	(command exec 9>"$WDOG" && printf V >&9) 2>&3 || return 1
+	if [ -r "$WDOG_STATE" ]; then
+		! watchdog_left_running
+	else
+		[ "sigmastar" = "$vendor" ] || [ "mstar" = "$vendor" ] || return 1
+		[ "$(watchdog_unclean_closes)" -le "$n" ]
+	fi
+}
+
+watchdog_pause() {
+	[ "1" = "$wdog_fifo" ] && { read -r -t 1 _ <&8 2>&3; [ $? -ne 2 ] && return 0; }
+	sleep 1
+}
+
+watchdog_guard() {
+	local flasher=$$ fifo=/tmp/.sysupgrade-wdog-fifo.$$
+	mkfifo "$fifo" 2>&3 && command exec 8<>"$fifo" 2>&3 && wdog_fifo=1
+	rm -f "$fifo"
+	while kill -0 "$flasher" 2>&3 && [ ! -f "$WDOG_RELEASE" ]; do
+		if ! wd_holder=$(watchdog_owner); then
+			if [ -r "$WDOG_STATE" ] && watchdog_disarm; then
+				echo_c 33 "\nWatchdog: its owner is gone; $WDOG stopped for the flash."
+				return 0
+			fi
+			command exec 9>"$WDOG" 2>&3 || { watchdog_pause; continue; }
+			echo_c 33 "\nWatchdog: its owner is gone; petting $WDOG until the flash is done."
+			while kill -0 "$flasher" 2>&3 && [ ! -f "$WDOG_RELEASE" ]; do
+				printf 1 >&9
+				watchdog_pause
+			done
+			return 0
+		fi
+		watchdog_pause
+	done
+}
+
+watchdog_guard_stop() {
+	[ -n "$wdog_keeper" ] && [ "1" != "$_ramfs_phase" ] || return 0
+	kill -9 "$wdog_keeper" 2>&3
+	wait "$wdog_keeper" 2>&3
+	wdog_keeper=
+}
+
 # Ask majestic, over its API on this camera, to enter or leave upgrade mode
 # (prepare | abort). Answers true on a 200 and false on anything else: an
 # older majestic without the endpoint (404), one that is not running, or no
@@ -3479,11 +3542,19 @@ free_resources() {
 	# early majestic stop above keeps the keeper armed.
 	wdog_owner_pid=$(watchdog_owner) && wdog_userspace_owned=1
 	echo_c 34 "\nWatchdog:"
-	local w=none
+	local w=none left=
+	if [ -z "$wdog_owner_pid" ] && watchdog_left_running; then
+		watchdog_disarm && left=stopped || left=armed
+	fi
 	if [ "1" = "$wdog_userspace_owned" ] && [ -n "$wdog_owner_pid" ]; then
 		w="$WDOG: pid $wdog_owner_pid feeds it; taken over if that dies"
 	elif [ "1" = "$wdog_userspace_owned" ]; then
 		w="$WDOG: majestic fed it and was stopped for memory; taken over at the flash"
+	elif [ "stopped" = "$left" ]; then
+		w="$WDOG: nobody feeds it; stopped, so that it cannot reset the camera during the flash"
+	elif [ "armed" = "$left" ]; then
+		wdog_userspace_owned=1
+		w="$WDOG: left running with nobody to feed it, and it does not stop; taken over at the flash"
 	elif [ -c "$WDOG" ]; then
 		w="$WDOG: nobody feeds it; left alone"
 	fi
@@ -5608,6 +5679,7 @@ reboot_system() {
 		# check_handoff may have taught init a ::restart: entry; a run that
 		# stops here takes it back, as ramfs_discard does.
 		untaught_init
+		watchdog_guard_stop
 		restore_resources
 		rm $LOCK_FILE
 		restore_majestic
@@ -5651,9 +5723,12 @@ flash_and_reboot() {
 # Armed only when a userspace owner was seen before the pivot, and only inside
 # the pivot: there every exit is a reboot, so there is nothing to hand back, and
 # `sleep` is the copy in RAM rather than one more exec off the partition being
-# erased. The in-place fallback gets no keeper and no change.
+# erased. The in-place fallback gets watchdog_guard, which needs no exec.
 if [ "1" = "$_ramfs_phase" ] && [ "1" = "$wdog_userspace_owned" ]; then
 	watchdog_keep &
+	wdog_keeper=$!
+elif [ "1" = "$wdog_userspace_owned" ]; then
+	watchdog_guard &
 	wdog_keeper=$!
 fi
 if [ "1" = "$image_combined" ]; then

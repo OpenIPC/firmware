@@ -692,6 +692,7 @@ run() {
         SDMOUNTS="$SDMOUNTS" \
         abort_wait=0 RAM_ROOT="$SB/ram" \
         WDOG="${WDOG:-$SB/dev/watchdog}" WDOG_PROC="${WDOG_PROC:-$SB/proc}" \
+        WDOG_STATE="${WDOG_STATE:-$SB/wdstate}" \
         STUB_PIVOT_RC="${STUB_PIVOT_RC:-1}" \
         STUB_CHROOT_RC="${STUB_CHROOT_RC:-0}" \
         STUB_MOUNT="${STUB_MOUNT:-ok}" STUB_VENDOR="${STUB_VENDOR:-sigmastar}" \
@@ -6368,6 +6369,82 @@ if awk '/^watchdog_keep\(\)/,/^}/' "$SRC" | grep -qF 'printf V'; then
 else
     ok "the keeper never disarms the dog, so a wedged reboot is still rescued"
 fi
+
+# A dog left armed by a feeder that died before the run, or in place during it.
+wdf="$(for f in watchdog_owner watchdog_unclean_closes watchdog_left_running watchdog_disarm watchdog_pause watchdog_guard watchdog_guard_stop; do sed -n "/^$f()/,/^}/p" "$SRC"; done)"
+WS="$SB/wd"; rm -rf "$WS"; mkdir -p "$WS/proc/900/fd"
+wd_sh() {
+    rm -f "$WS/release"
+    env WDOG=/dev/null WDOG_PROC="$WS/proc" WDOG_STATE="$WS/state" WDOG_RELEASE="$WS/release" WS="$WS" \
+        timeout 20 ${WD_SHELL:-dash} -c 'exec 3>/dev/null; echo_c() { shift; echo "$*"; }
+        '"$wdf"'
+        '"$1" 2>&1
+}
+echo active > "$WS/state"
+[ "$(wd_sh 'watchdog_left_running && echo yes')" = yes ] \
+    && ok "a dog the kernel calls active with nobody on it is left running" \
+    || bad "watchdog_left_running must believe an active state"
+[ "$(wd_sh 'watchdog_disarm || echo no')" = no ] \
+    && ok "...one that stays active after the magic close is not taken for stopped" \
+    || bad "watchdog_disarm must check the state afterwards"
+echo inactive > "$WS/state"
+[ "$(wd_sh 'watchdog_left_running || echo no; watchdog_disarm && echo stopped')" = "no
+stopped" ] \
+    && ok "...and an inactive one is left alone" \
+    || bad "an inactive watchdog must not count as left running"
+rm -f "$WS/state"
+[ "$(wd_sh 'vendor=goke; dmesg() { :; }; watchdog_left_running || echo no')" = no ] &&
+    [ "$(wd_sh 'vendor=goke; dmesg() { echo "Unexpected close, watchdog left running!"; }; watchdog_left_running && echo yes; watchdog_disarm || echo unsure')" = "yes
+unsure" ] \
+    && ok "without the state file the kernel log decides, and a stop is not taken for granted" \
+    || bad "no sysfs state -> expected the kernel log to decide"
+[ "$(wd_sh 'dmesg() { echo "watchdog0: watchdog did not stop!"; }; for vendor in sigmastar mstar; do watchdog_left_running && watchdog_disarm && echo stopped; done')" = "stopped
+stopped" ] \
+    && ok "...except on SigmaStar, where a magic close the kernel does not complain about stops it" \
+    || bad "sigmastar without a state file -> expected a disarm"
+[ "$(wd_sh 'vendor=sigmastar; echo 1 > "$WS/log"; dmesg() { while read -r l; do echo "watchdog did not stop! $l"; done < "$WS/log"; echo 1 >> "$WS/log"; }; watchdog_left_running && { watchdog_disarm || echo armed; }')" = armed ] \
+    && ok "...and one it does complain about does not" \
+    || bad "sigmastar, a kernel that never stops the dog -> expected it to count as armed"
+[ "$(wd_sh 'vendor=sigmastar; dmesg() { :; }; watchdog_left_running || echo no')" = no ] \
+    && ok "...and an idle dog is not opened: that would start it" \
+    || bad "sigmastar, clean kernel log -> expected the dog left alone"
+
+for WD_SHELL in dash "busybox ash"; do
+    command -v ${WD_SHELL%% *} >/dev/null 2>&1 || continue
+    ln -sf /dev/null "$WS/proc/900/fd/3"; echo inactive > "$WS/state"
+    g=$(wd_sh 'watchdog_guard & k=$!; sleep 2; echo held; rm -f "$WS/proc/900/fd/3"; wait $k; echo ended')
+    case "$g" in
+        held*"stopped for the flash."*ended) ok "in place, the guard waits for the owner to die and stops the dog ($WD_SHELL)" ;;
+        *) bad "watchdog_guard ($WD_SHELL): [$g]" ;;
+    esac
+    ln -sf /dev/null "$WS/proc/900/fd/3"
+    g=$(wd_sh 'watchdog_guard & wdog_keeper=$!; k=$!; sleep 1; watchdog_guard_stop; rm -f "$WS/proc/900/fd/3"; sleep 2; kill -0 $k 2>/dev/null || echo gone')
+    [ "$g" = gone ] \
+        && ok "...and a run that writes nothing ends it before majestic returns ($WD_SHELL)" \
+        || bad "watchdog_guard_stop ($WD_SHELL): [$g]"
+    ln -sf /dev/null "$WS/proc/900/fd/3"; rm -f "$WS/state"
+    g=$(wd_sh 'vendor=sigmastar; dmesg() { echo exec; }; watchdog_guard & k=$!; sleep 2; rm -f "$WS/proc/900/fd/3"; sleep 2; : > "$WDOG_RELEASE"; wait $k; echo ended')
+    case "$g" in
+        *"petting /dev/null until the flash is done."*ended) ok "...feeds it where no state file can confirm a stop ($WD_SHELL)" ;;
+        *) bad "watchdog_guard without a state file ($WD_SHELL): [$g]" ;;
+    esac
+    rm -f "$WS/proc/900/fd/3"; echo active > "$WS/state"
+    g=$(wd_sh 'watchdog_guard & k=$!; sleep 3; : > "$WDOG_RELEASE"; wait $k; echo ended')
+    case "$g" in
+        *"petting /dev/null until the flash is done."*ended) ok "...and a dog that will not stop is fed to the end ($WD_SHELL)" ;;
+        *) bad "watchdog_guard with a dog that does not stop ($WD_SHELL): [$g]" ;;
+    esac
+done
+unset WD_SHELL
+rm -rf "$WS"
+for f in reboot_system die; do
+    b=$(awk "/^$f\\(\\)/,/^}/" "$SRC")
+    gs=$(printf '%s\n' "$b" | grep -n 'watchdog_guard_stop' | head -1 | cut -d: -f1)
+    rr=$(printf '%s\n' "$b" | grep -n 'restore_resources$' | head -1 | cut -d: -f1)
+    [ -n "$gs" ] && [ -n "$rr" ] && [ "$gs" -lt "$rr" ] \
+        && ok "$f ends the guard before the services come back" \
+        || bad "$f must stop watchdog_guard before restore_resources (guard=$gs restore=$rr)"
+done
 
 rbw=$(awk '/^reboot_system\(\)/,/^}/' "$SRC")
 relw=$(printf '%s\n' "$rbw" | grep -n 'WDOG_RELEASE' | head -1 | cut -d: -f1)
