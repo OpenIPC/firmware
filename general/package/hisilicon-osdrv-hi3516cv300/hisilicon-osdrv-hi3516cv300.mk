@@ -50,9 +50,11 @@ define HISILICON_OSDRV_HI3516CV300_INSTALL_TARGET_CMDS
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib/sensors
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/sensors $(HISILICON_OSDRV_HI3516CV300_PKGDIR)/files/sensor/*.so
-	ln -sf libsns_imx291_i2c_lvds.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx290_i2c_lvds.so
-	ln -sf libsns_imx291_i2c_lvds.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx307_i2c_lvds.so
-	ln -sf libsns_imx291_i2c_lvds.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx327_i2c_lvds.so
+	# One driver for the LVDS wiring of all four, built by hisilicon-opensdk.
+	ln -sf libsns_imx291.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx290_i2c_lvds.so
+	ln -sf libsns_imx291.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx291_i2c_lvds.so
+	ln -sf libsns_imx291.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx307_i2c_lvds.so
+	ln -sf libsns_imx291.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx327_i2c_lvds.so
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(HISILICON_OSDRV_HI3516CV300_PKGDIR)/files/lib/libdnvqe.so

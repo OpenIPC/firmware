@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 33dc600fe585bb3dca0d19f279afb03b0e6e85ed
+HISILICON_OPENSDK_VERSION = 28c04e5ec7eea857e230c71d70407b1752e5ee49
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
@@ -260,6 +260,7 @@ HISILICON_OPENSDK_SENSORS_hi3516cv300 = \
 	omnivision_ov2718_2a/libsns_ov2718_2a \
 	smartsens_sc2235/libsns_sc2235 \
 	sony_imx290/libsns_imx290 \
+	sony_imx291/libsns_imx291 \
 	sony_imx307/libsns_imx307 \
 	sony_imx323/libsns_imx323 \
 	sony_imx385/libsns_imx385
