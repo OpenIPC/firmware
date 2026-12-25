@@ -5,7 +5,7 @@
 ################################################################################
 
 MT7601U_OPENIPC_SITE = $(call github,openipc,mt7601u,$(MT7601U_OPENIPC_VERSION))
-MT7601U_OPENIPC_VERSION = 511dece09a1730bb527fdc756bb7fda6bf84b463
+MT7601U_OPENIPC_VERSION = e2b884dd634da710e9f6aa3a7102323333472a66
 MT7601U_OPENIPC_LICENSE = GPL-2.0
 
 MT7601U_OPENIPC_MODULE_MAKE_OPTS = \
