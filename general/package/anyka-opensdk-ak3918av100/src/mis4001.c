@@ -712,24 +712,27 @@ static int mis4001_set_fps_func(void *arg, const int fps)
 	return mis4001_apply_fps(arg, fps);
 }
 
-/* max exposure (lines) for a fps: mis2008 keeps
- * priv = vts_default * fps_default and returns priv / fps - 10 ==
- * vts * 30 / fps - 10.  fps is clamped into [SENSOR_MIN_FPS,
- * SENSOR_MAX_FPS] (0 or negative = the default), so the divisors the
- * callers pass can never break the math, and the result is >= 0. */
+/* max exposure (lines): the vendor driver answers GET_MAX_EXP_FOR_FPS
+ * with the live VTS (0x310c/0x310d) minus 5, regardless of fps
+ * (mis2008.ko g_ctrl 0xb48: read(0x310c)<<8 | read(0x310d) - 5; the
+ * stock trace writes 3100/3101 = 05/d7 = 1495 = VTS(1500) - 5 while
+ * streaming).  The mis2008 public-driver formula kept here before,
+ * vts_default * fps_default / fps - 10, returns 2240 at 20 fps, so the
+ * ISP asking for its config limit of 1500 lines gets exp == VTS: no
+ * line blanking left, and the sensor stream breaks after one frame
+ * (issue #3185, run K). */
 static int mis4001_max_exp(struct mis4001_priv *priv, int fps)
 {
-	unsigned int vts = priv->vts ? priv->vts : SENSOR_DEFAULT_VTS;
+	u8 vts_h, vts_l;
 	int max;
 
-	if (fps <= 0)
-		fps = SENSOR_MAX_FPS;
-	if (fps < SENSOR_MIN_FPS)
-		fps = SENSOR_MIN_FPS;
-	if (fps > SENSOR_MAX_FPS)
-		fps = SENSOR_MAX_FPS;
+	(void)fps;	/* the vendor limit does not depend on fps */
 
-	max = (int)(vts * SENSOR_MAX_FPS / (unsigned int)fps) - 10;
+	if (!mis4001_read(priv->client, REG_VTS_H, &vts_h) &&
+	    !mis4001_read(priv->client, REG_VTS_L, &vts_l))
+		max = (int)(((u32)vts_h << 8) | vts_l) - 5;
+	else
+		max = (int)(priv->vts ? priv->vts : SENSOR_DEFAULT_VTS) - 5;
 
 	return max < 0 ? 0 : max;
 }
