@@ -183,6 +183,32 @@ EOF
 	echo
 fi
 
+etc_writable() {
+	{ echo ok >/etc/.claim.$$; } 2>/dev/null
+	rc=$?
+	rm -f /etc/.claim.$$ 2>/dev/null
+	return $rc
+}
+
+etc_in_ram() {
+	ram=$(mktemp -d /run/etc.claim.XXXXXX) || return 1
+	chmod 755 "$ram"
+	cp -a /etc/. "$ram/" && ! etc_writable && mount -o bind "$ram" /etc && return 0
+	rm -rf "$ram"
+	return 1
+}
+
+# passwd cannot save anything on a full or read-only flash.
+claimed || etc_writable || etc_in_ram
+if ! claimed && grep -q ' /etc tmpfs ' /proc/mounts; then
+	cat <<'EOF'
+WARNING: the flash is full or read-only, so nothing can be saved to it.
+The password you set now works until the next reboot. To see what fills
+the flash:  du -ak /overlay | sort -rn | head
+
+EOF
+fi
+
 # `set_here` records that THIS session's passwd is the one that succeeded, and
 # nothing below settles for less. Reading the shadow file alone cannot answer
 # it: the browser and the other console are claiming the same camera through

@@ -279,7 +279,7 @@ if $is_flash_root; then
 		# Outside the overlayfs upper directory on kernels that have one, and
 		# a dot-file at / on the old overlayfs that uses /overlay itself.
 		if grep -q " /overlay jffs2 " /proc/mounts && [ ! -e "/overlay/$OVERLAY_MARK" ]; then
-			: > "/overlay/$OVERLAY_MARK"
+			( : > "/overlay/$OVERLAY_MARK" )
 		fi
 	fi
 elif $is_nfs_root && grep -q ' ro ' /proc/cmdline; then
