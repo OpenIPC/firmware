@@ -1,0 +1,105 @@
+#!/bin/sh
+#
+# OpenIPC.org | 2026
+#
+# load_sigmastar [-i]    load (S70vendor passes -i)
+# load_sigmastar -r      unload, in reverse
+
+MODULE=/lib/modules/4.9.84/sigmastar
+CORE="mi_common mi_sys mi_sensor mi_rgn mi_vif mi_ipu mi_isp mi_scl mi_venc"
+EXTRA="mi_aio mi_ai mi_ao mi_ive mi_vdf"
+
+log() {
+	echo "load_sigmastar: $*" | logger -s -t OpenIPC
+}
+
+load() {
+	ko=$1
+	shift
+	[ -e /sys/module/$ko ] && return 0
+	insmod $MODULE/$ko.ko "$@" || { log "$ko failed"; return 1; }
+}
+
+detect_sensor() {
+	insmod $MODULE/sensor_config.ko 2>/dev/null || return
+	for setup in "0 1" "7 1" "7 0"; do
+		set -- $setup
+		echo "srcfg 0 1 2 $1 $2 0" > /dev/srcfg 2>/dev/null || continue
+		usleep 10000
+		echo "srcfg 0 1 2 $1 $2 1" > /dev/srcfg 2>/dev/null || continue
+		usleep 20000
+		found=$(timeout -s KILL 3 ipcinfo -s 2>/dev/null)
+		[ -n "$(sensor_module "$found")" ] && break
+		found=
+	done
+	echo "srcfg 0 1 2 999 1 0" > /dev/srcfg 2>/dev/null
+	rmmod sensor_config
+	echo "$found"
+}
+
+sensor_name() {
+	name=$(fw_printenv -n sensor 2>/dev/null)
+	[ -n "$(sensor_module "$name")" ] && echo "$name" && return
+	[ -n "$name" ] && log "no driver for the saved sensor '$name'" >&2
+	name=$(detect_sensor)
+	if [ -n "$name" ]; then
+		log "found sensor $name" >&2
+		fw_setenv sensor "$name"
+		echo "$name"
+		return
+	fi
+	log "no sensor answered, using this board's stock one" >&2
+	case $(fw_printenv -n soc 2>/dev/null) in
+		ssc385) echo sc535hai ;;
+		ssc387) echo gc8613 ;;
+		ssc385d) echo os03a10 ;;
+	esac
+}
+
+sensor_module() {
+	name=${1/os04a10/os03a10}
+	[ -e $MODULE/sensor_${name}_mipi.ko ] && echo sensor_${name}_mipi
+}
+
+insert_ko() {
+	for m in $CORE; do
+		case $m in
+			mi_common) load $m g_modParamPath=/etc/sensors/modparam.json || return 1 ;;
+			*) load $m || return 1 ;;
+		esac
+	done
+	sensor=$(sensor_name)
+	driver=$(sensor_module "$sensor")
+	if [ -n "$driver" ]; then
+		load $driver chmap=1 || return 1
+	else
+		log "unsupported sensor '$sensor'"
+	fi
+	for m in $EXTRA; do
+		[ -e $MODULE/$m.ko ] && load $m
+	done
+	mdev -s
+	major=$(awk '$2=="mi_poll" {print $1}' /proc/devices)
+	[ -n "$major" ] && [ ! -e /dev/mi_poll ] && mknod /dev/mi_poll c "$major" 0
+	return 0
+}
+
+remove_ko() {
+	for m in mi_debug $(echo $EXTRA | tr ' ' '\n' | sed -n '1!G;h;$p') \
+		$(cd /sys/module && ls -d sensor_*_mipi 2>/dev/null) \
+		$(echo $CORE | tr ' ' '\n' | sed -n '1!G;h;$p'); do
+		[ -e /sys/module/$m ] && rmmod $m
+	done
+}
+
+case "$1" in
+	-r)
+		remove_ko
+		;;
+	*)
+		if ! insert_ko; then
+			log "media stack incomplete"
+			exit 1
+		fi
+		;;
+esac

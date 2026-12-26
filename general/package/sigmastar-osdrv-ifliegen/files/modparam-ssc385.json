@@ -1,0 +1,96 @@
+{
+    "E_MI_MODULE_ID_SYS" :
+    {
+        "cmdQBufSize" : 640,
+        "u32CmdqTimeout" : 2400000000,
+        "memAllocAlignSize": 64
+    },
+    "E_MI_MODULE_ID_DISP" :
+    {
+        "threadPriority" : 98,
+        "u64CpuMaskAffinity" : 0,
+        "s32InBufExtraSize" : 0,
+        "debugFilePath" : "",
+        "au32LayerTraceLevel" : 0,
+        "au32WbcTraceLevel" : 0
+    },
+    "E_MI_MODULE_ID_VIF" :
+    {
+        "u32threadPriority" : 98,
+        "u32DevDebugLevel" : 0,
+        "bDevEnableFrameStartPts" : false,
+        "u32PatGen" : [0,0,0,0,0,0,0,0,0],
+        "vif_clk":288000000
+    },
+    "E_MI_MODULE_ID_SNR" :
+    {
+        "bEnMonitor" : [false,false,false],
+        "SnrExternalConfig" : ""
+    },
+    "E_MI_MODULE_ID_ISP" :
+    {
+        "u32DefaultDropNum": 10,
+        "s32ForceOverlap": -1,
+        "s32RotExtraBuf": -1,
+        "s32BufLayout": -1,
+        "bDefaultDropFifoBuffer": true,
+        "bFlushBuffer": true,
+        "s32ModuleTotalPlanenum": -1,
+        "u32threadPriorityArray": [98],
+        "u64PmTimeoutLatencyNS": [1000000000],
+        "au8ChnMaxEnqTasks": [0,0,2],
+        "bEnableSuspendWaitDone": true,
+        "u32DevDbgLv": [0,0],
+        "u32ChnDbgLv": [0,0,0,0],
+        "isp_clk" : 288000000,
+        "rootPath": "/etc/sensors",
+        "bSeg1Hdrout": false,
+        "bUseHwResetArray": false,
+        "bCmdqTimeOutDbgArray": false,
+        "u16CpuMaskAffinityArray": 0,
+        "u32ChnMaxNumArray": 4,
+        "bCrcEnableArray": 0,
+        "u32BaseFrameIdxArray": 0
+    },
+    "E_MI_MODULE_ID_SCL" :
+    {
+        "u32MaxChnNum": 16,
+        "bCmdqTimeOutDbgArray": [true,true,true],
+        "u16CpuMaskAffinityArray": [0,0,0],
+        "u32threadPriorityArray": [98,98,98],
+        "u32PatMode": [0,0,0],
+        "u32DevDbgLv": [0,0],
+        "u8ChnDbgLv": [0,0,0],
+        "bEnableTileModeArray":[false,false,false],
+        "u16FilterTypeArray": [0,0,0],
+        "u16RingLineCntArray": [256,256,256],
+        "au8ChnMaxEnqTasks": [0,0,2],
+        "scl_clk": 288000000,
+        "u8HvspBypassEn": 1,
+        "bEnable2LVScalingdown":[false]
+    },
+    "E_MI_MODULE_ID_RGN" :
+    {
+        "b_support_osd_blending": false
+    },
+    "E_MI_MODULE_ID_FB" :
+    {
+        "b_keep_bootlogo": false
+    },
+    "E_MI_MODULE_ID_VENC" :
+    {
+        "use_ring_ref" : 1,
+        "max_chn_num" : 8,
+        "s32PreloadChnFlag" : 0,
+        "u32Chn0PreloadBufSize" : 0,
+        "u32Chn1PreloadBufSize" : 0,
+        "u32Chn2PreloadBufSize" : 0,
+        "s32JpePreloadChnFlag" : 0,
+        "u32JpeChn0PreloadBufSize" : 0,
+        "u32JpeChn1PreloadBufSize" : 0,
+        "u32JpeChn2PreloadBufSize" : 0,
+        "ven_clock" : 0,
+        "jpe_clock" : 0,
+        "VenMiuPChn" : 0
+    }
+}

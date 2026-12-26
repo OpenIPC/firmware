@@ -1,0 +1,10 @@
+config BR2_PACKAGE_SIGMASTAR_OSDRV_IFLIEGEN
+	bool "sigmastar-osdrv-ifliegen"
+	depends on BR2_OPENIPC_SOC_FAMILY = "ifliegen"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_SIGMASTAR_OPENSDK
+	select BR2_PACKAGE_SIGMASTAR_OSDRV_SENSORS
+	help
+	  Sigmastar ifliegen (SSC385, SSC385D, SSC387): load_sigmastar
+	  and the settings and picture tuning files for the camera media
+	  stack that sigmastar-opensdk builds.
