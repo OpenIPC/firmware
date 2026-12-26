@@ -53,8 +53,8 @@ define NVTNPU_MODELS_INSTALL_MAJESTIC
 endef
 endif
 
-# vigil's (NA51103 NVRs, Alarm > Recorder events): the object detector, and
-# with VIGIL_PLATES the plate model; vigil reads the latest whole set there.
+# vigil's (NA51103 and NA51068 recorders, Alarm > Recorder events): the
+# object detector, and with VIGIL_PLATES the plate model; vigil reads the latest whole set there.
 # Every plate file this package can install is removed first, either way, so
 # an image built again with the option off carries none from before.
 NVTNPU_MODELS_LPR_ALL = lpr_spotter.nvtm lpr_stn.nvtm lpr_stn_head.bin lpr_rec.nvtm lpr_dec.bin \

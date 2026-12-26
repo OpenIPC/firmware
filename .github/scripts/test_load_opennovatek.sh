@@ -89,6 +89,15 @@ for f in "$dir"/*/load_novatek; do
 		fi
 	fi
 
+	# NA51068: the display's and the CPU's DDR priorities once ddr_arb is in
+	if [ "$board" = nt9832x ]; then
+		if [ "$(tr '\n' ';' <"$work/dram_info" 2>/dev/null)" = "w pri 5 0;w pri 1 0;w dynamic_pri 1 2;" ]; then
+			ok "$board: -i sets the CPU's and the display's DDR priorities"
+		else
+			bad "$board: dram_info got '$(tr '\n' ';' <"$work/dram_info" 2>/dev/null)'"
+		fi
+	fi
+
 	: >"$CALLS"
 	run "$f" -i
 	if [ $rc -eq 0 ] && ! grep -q '^insmod' "$CALLS"; then

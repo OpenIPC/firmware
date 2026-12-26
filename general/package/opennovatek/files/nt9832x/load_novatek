@@ -5,9 +5,12 @@
 # as the vendor modules were loaded here before: the display (LCD310 on
 # HDMI and VGA, LCD210 on CVBS), video processing, JPEG and H.264/H.265
 # encode and decode, OSD, 2D and audio, with the open audio codecs (AAC,
-# G.711) and the IR receiver. The capture (vcap316, fvideo) and the
-# deinterlacer (dei321_drv, kflow_di) of a DVR are on the image but not
-# loaded: they need the board's analog decoders.
+# G.711), the IR receiver and the AI engines (CNN, NUE2: vigil's recorder
+# detection), and the deinterlacer's engine (dei321_drv) with
+# dei_motion: the DEI measures a picture's motion for the detection's
+# gate, so the CNN looks only at pictures that moved. The capture (vcap316,
+# fvideo) is for a DVR's analog decoders, idle without them; the
+# deinterlace flow (kflow_di) is on the image but not loaded.
 #
 #   load_novatek -i   insert the modules
 #   load_novatek -r   remove them
@@ -17,6 +20,7 @@ KO=/lib/modules/$(uname -r)/novatek
 # in for them in the tests)
 PROC_MODULES=${PROC_MODULES:-/proc/modules}
 DUMPLOG=${DUMPLOG:-/proc/videograph/dumplog}
+DRAM_INFO=${DRAM_INFO:-/proc/nvt_drv_sys/dram_info}
 
 MODULES="
 kwrap
@@ -26,12 +30,15 @@ log log_ksize=4096
 ms max_channels=8
 em max_channels=8
 lcd_codec
-nvt_tve100
+nvt_tve100 hotplug_enable=0
 nvt_hdmi20
 flcd300-common
 flcd300-pip suspend_state=1
 flcd200-common
 flcd200-pip suspend_state=1
+fvideo
+vcap316_common
+vcap316_host0
 vpe321_drv
 kflow_vpe mod_init=1 max_chip_num=1 max_eng_num=1 max_minor_num=255 max_md_lv_num=16 max_total_cam_ch=45
 nvt_audio
@@ -40,7 +47,7 @@ audcodec68
 kdrv_jpg
 h26xenc h26x_enc_max_width=2560 h26x_enc_max_height=1440 max_total_cam_ch=29
 kflow_videoenc
-h26xdec h26xd_max_width=2560 h26xd_max_height=1440 max_total_cam_ch=20
+h26xdec h26xd_max_width=3840 h26xd_max_height=2160 max_total_cam_ch=20
 kflow_videodec
 kdrv_osg
 kflow_osg
@@ -50,6 +57,9 @@ usr_proc
 vpd quiet=0 max_channels=8
 ddr_arb
 kdrv_irdet
+kdrv_ai
+dei321_drv
+dei_motion
 "
 
 # The modules' names in /proc/modules: kbuild turns - into _.
@@ -91,6 +101,23 @@ insert_ko() {
 	}
 }
 
+# The DDR arbiter's priorities, once open_ddr_arb is in: the CPU (master 5)
+# high, as the SDK's vg_boot.sh sets it, and the display (master 1: LCD310,
+# LCD210) high, statically and dynamically; vg_boot.sh gives the display
+# only the dynamic one, which alone changed little here. Left as they were,
+# every master but the CPU low: on an NT98321 at 1920x1080@60 with the
+# recorder's detection on nine cameras, LCD310's underrun status (INT_STS
+# bit 4) was up in 44 of every 100 looks 10 ms apart and its owner saw the
+# picture tear; with the display high, in under 1 of 100, as with
+# detection off. The SDK's grant counts made it worse: left as they are.
+arb_priorities() {
+	loaded ddr_arb || return 0
+	for cmd in "pri 5 0" "pri 1 0" "dynamic_pri 1 2"; do
+		echo "w $cmd" >>"$DRAM_INFO" 2>/dev/null ||
+			logger -s -p daemon.err -t novatek "DDR arbiter: w $cmd refused"
+	done
+}
+
 # In the reverse order; the status is 1 if a module stays loaded.
 remove_ko() {
 	echo "$MODULES" | sed '1!G;h;$!d' | {
@@ -111,6 +138,9 @@ remove_ko() {
 case "$1" in
 -i)
 	insert_ko
+	rc=$?
+	arb_priorities
+	exit $rc
 	;;
 -r)
 	remove_ko
