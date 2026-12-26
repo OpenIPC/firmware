@@ -393,7 +393,10 @@ NOT_BUILT = {
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
     "faceter-detector", "fdk-aac-openipc", "ffmpeg-openipc", "gdbserver-lite",
     "go2rtc", "grainmedia-osdrv-gm8138", "herald", "hisi-gpio", "i2c-telemetry",
-    "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
+    "jsonfilter", "libhv-openipc",
+    # Optional RVE library and diagnostics for custom RV1103/RV1106 builds.
+    "libopenrve-openipc",
+    "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
     "netblink", "node-exporter", "novatek-osdrv-nt9832x", "ntfy", "onvif-simple-server",
