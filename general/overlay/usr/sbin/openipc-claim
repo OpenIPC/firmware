@@ -191,15 +191,16 @@ etc_writable() {
 }
 
 etc_in_ram() {
-	ram=/run/etc.claim
-	mkdir -m 755 "$ram" 2>/dev/null || return 1
-	cp -a /etc/. "$ram/" && mount -o bind "$ram" /etc && return 0
+	ram=$(mktemp -d /run/etc.claim.XXXXXX) || return 1
+	chmod 755 "$ram"
+	cp -a /etc/. "$ram/" && ! etc_writable && mount -o bind "$ram" /etc && return 0
 	rm -rf "$ram"
 	return 1
 }
 
 # passwd cannot save anything on a full or read-only flash.
-if ! claimed && ! etc_writable && etc_in_ram; then
+claimed || etc_writable || etc_in_ram
+if ! claimed && grep -q ' /etc tmpfs ' /proc/mounts; then
 	cat <<'EOF'
 WARNING: the flash is full or read-only, so nothing can be saved to it.
 The password you set now works until the next reboot. To see what fills
