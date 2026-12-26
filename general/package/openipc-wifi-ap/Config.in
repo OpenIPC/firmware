@@ -18,6 +18,15 @@ config BR2_PACKAGE_OPENIPC_WIFI_AP
 	  eth0).
 
 	  Setting `fw_setenv wlanap auto` (fallback on STA loss) or
-	  `fw_setenv wlanap always` (concurrent AP on wlan1 alongside STA)
-	  enables WPA2-PSK SoftAP using a random 12-character unambiguous
-	  passphrase stored in `wlanappass` (or /etc/wlanap.pass).
+	  `fw_setenv wlanap always` (AP alongside STA; on concurrent boards it
+	  runs on wlan1) enables WPA2-PSK SoftAP using a random 12-character
+	  unambiguous passphrase stored in `wlanappass` (or /etc/wlanap.pass).
+
+	  With `wlanap=always` an unclaimed camera, or one whose onboarding never
+	  finished (/etc/wlanap.pending), serves the open setup AP first; the eth0
+	  carrier does not suppress it (the wired port may be a NAT'd uplink). If
+	  the setup window expires while the camera is still unclaimed, the AP is
+	  closed until the next boot (the marker is kept, nothing is written to
+	  U-Boot env). A claimed camera instead hands off to the WPA2-PSK AP, and
+	  on single-interface boards that AP also returns whenever the STA link is
+	  lost, regardless of eth0 carrier.
