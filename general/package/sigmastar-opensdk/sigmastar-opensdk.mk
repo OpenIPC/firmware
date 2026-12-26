@@ -9,6 +9,8 @@ SIGMASTAR_OPENSDK_SITE = $(call github,openipc,opensigmastar,$(SIGMASTAR_OPENSDK
 # only with a test on an SSR621Q.
 ifeq ($(OPENIPC_SOC_FAMILY),mercury6)
 SIGMASTAR_OPENSDK_VERSION = 0d2225926bbc9aa79d84f1fe7d8a5868a2887867
+else ifeq ($(OPENIPC_SOC_FAMILY),ifado)
+SIGMASTAR_OPENSDK_VERSION = 485adbcf6752415742b0e5199b3543c7f7876f8d
 else
 SIGMASTAR_OPENSDK_VERSION = f66e5db7cdda5caa19949ada45b233142e13b1dd
 endif
@@ -16,7 +18,7 @@ endif
 # The repository is GPL-3.0 and open_hdmi GPL-2.0; the relinked SDK modules
 # and the vendor sources built here keep SigmaStar's terms (each module's
 # MODULE_LICENSE is the vendor's own).
-SIGMASTAR_OPENSDK_LICENSE = GPL-3.0, GPL-2.0 (open_hdmi), PROPRIETARY (SigmaStar objects and sources: open_mhal, open_mi_*, open_fbdev, open_hdmitx; mercury6's mhal, mi_* and MI libraries), MIT, BSD-3-Clause (mercury6 mi_ldc: cJSON, math-sll, Simd; ncnn)
+SIGMASTAR_OPENSDK_LICENSE = GPL-3.0, GPL-2.0 (open_hdmi, ifado's modules), PROPRIETARY (SigmaStar objects and sources: open_mhal, open_mi_*, open_fbdev, open_hdmitx; mercury6's mhal, mi_* and MI libraries), MIT, BSD-3-Clause (mercury6 mi_ldc: cJSON, math-sll, Simd; ncnn)
 SIGMASTAR_OPENSDK_LICENSE_FILES = LICENSE
 
 SIGMASTAR_OPENSDK_DEPENDENCIES = linux
@@ -30,15 +32,32 @@ define SIGMASTAR_OPENSDK_BUILD_CMDS
 	$(SIGMASTAR_OPENSDK_BUILD_LIBS)
 endef
 
-# On mercury6 the MI libraries are built from source too.
-ifeq ($(OPENIPC_SOC_FAMILY),mercury6)
+ifeq ($(OPENIPC_SOC_FAMILY),ifado)
+SIGMASTAR_OPENSDK_KO = mi.ko
+SIGMASTAR_OPENSDK_SO = libcam_os_wrapper.so libmi_common.so libmi_sys.so \
+	libmi_sensor.so libmi_vif.so libmi_isp.so libmi_scl.so libmi_rgn.so \
+	libmi_venc.so libmi_ai.so libmi_ao.so libcus3a.so libispalgo.so
+else
+SIGMASTAR_OPENSDK_KO = *.ko
+SIGMASTAR_OPENSDK_SO = *.so
+endif
+
+# On mercury6 and ifado the MI libraries are built from source too.
+ifneq ($(filter mercury6 ifado,$(OPENIPC_SOC_FAMILY)),)
 define SIGMASTAR_OPENSDK_BUILD_LIBS
-	$(MAKE) -C $(@D)/userspace CHIPARCH=mercury6 CROSS_COMPILE=$(TARGET_CROSS)
+	$(MAKE) -C $(@D)/userspace CHIPARCH=$(OPENIPC_SOC_FAMILY) CROSS_COMPILE=$(TARGET_CROSS)
 endef
 
 define SIGMASTAR_OPENSDK_INSTALL_LIBS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
-	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(@D)/userspace/out/*.so
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib \
+		$(addprefix $(@D)/userspace/out/,$(SIGMASTAR_OPENSDK_SO))
+	$(SIGMASTAR_OPENSDK_INSTALL_FIRMWARE)
+endef
+endif
+
+ifeq ($(OPENIPC_SOC_FAMILY),mercury6)
+define SIGMASTAR_OPENSDK_INSTALL_FIRMWARE
 	$(INSTALL) -m 644 -D $(@D)/firmware/mercury6/chagall.bin $(TARGET_DIR)/etc/firmware/chagall.bin
 	$(INSTALL) -m 644 -D $(@D)/firmware/mercury6/iqfile/imx307_iqfile.bin $(TARGET_DIR)/etc/sensors/gc5623_iqfile.bin
 endef
@@ -48,8 +67,8 @@ endif
 define SIGMASTAR_OPENSDK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/$(LINUX_VERSION_PROBED)/sigmastar
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/$(LINUX_VERSION_PROBED)/sigmastar \
-		$(@D)/kernel/*.ko
-	for ko in $(@D)/kernel/*.ko; do \
+		$(addprefix $(@D)/kernel/,$(SIGMASTAR_OPENSDK_KO))
+	for ko in $(addprefix $(@D)/kernel/,$(SIGMASTAR_OPENSDK_KO)); do \
 		$(TARGET_STRIP) --strip-unneeded \
 			$(TARGET_DIR)/lib/modules/$(LINUX_VERSION_PROBED)/sigmastar/$${ko##*/} || exit 1; \
 	done

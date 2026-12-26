@@ -1,0 +1,104 @@
+#!/bin/sh
+#
+# OpenIPC.org | 2026
+#
+# load_sigmastar [-i]    load; -i keeps the sensor saved in the environment
+# load_sigmastar -r      unload
+
+MODULE=/lib/modules/$(uname -r)/sigmastar
+CONFIG=/tmp/sigmastar
+SENSOR=$(fw_printenv -n sensor 2>/dev/null)
+
+log() {
+	echo "load_sigmastar: $*" | logger -s -t OpenIPC
+}
+
+detect_sensor() {
+	insmod $MODULE/sensor_config.ko
+	if [ -e /dev/srcfg ]; then
+		echo srcfg 0 1 1 0 1 1 > /dev/srcfg
+		rmmod sensor_config
+	fi
+
+	SENSOR=$(ipcinfo -s)
+	if [ -n "$SENSOR" ]; then
+		fw_setenv sensor "$SENSOR"
+	fi
+}
+
+set_config() {
+	mkdir -p $CONFIG/iqfile $CONFIG/venc_fw
+	ln -sf /etc/firmware/modparam.json $CONFIG/modparam.json
+	ln -sf /etc/firmware/ven_para.cfg $CONFIG/venc_fw/ven_para.cfg
+}
+
+set_iqfile() {
+	for n in 0 1 2 3; do
+		ln -sf /etc/sensors/${SENSOR}_iqfile.bin $CONFIG/iqfile/iqfile$n.bin
+	done
+}
+
+insert_ko() {
+	[ -e /sys/module/mi ] || insmod $MODULE/mi.ko || return 1
+	if [ -e $MODULE/mi_ipu.ko ] && [ ! -e /sys/module/mi_ipu ]; then
+		insmod $MODULE/mi_ipu.ko || return 1
+	fi
+	mdev -s
+	major=$(awk '$2=="mi_poll" {print $1}' /proc/devices)
+	if [ -n "$major" ] && [ ! -e /dev/mi_poll ]; then
+		mknod /dev/mi_poll c "$major" 0
+	fi
+	return 0
+}
+
+set_sensor() {
+	case $SENSOR in
+		sc2337p|sc431hai|sc4336p)
+			insmod $MODULE/sensor_${SENSOR}_mipi.ko chmap=1 lane_num=2
+			;;
+		*)
+			log "unsupported sensor $SENSOR"
+			return 1
+			;;
+	esac
+}
+
+remove_ko() {
+	for m in $(lsmod | awk '/^sensor_/ {print $1}') mi_ipu mi; do
+		[ -e /sys/module/$m ] && rmmod $m
+	done
+}
+
+if [ "$1" = "-r" ]; then
+	remove_ko
+	exit 0
+fi
+
+set_config
+
+if ! insert_ko; then
+	log "media stack incomplete"
+	exit 1
+fi
+
+for m in $(lsmod | awk '/^sensor_/ {print $1}'); do
+	rmmod $m
+done
+
+if [ -z "$1" ] || [ -z "$SENSOR" ]; then
+	log "autodetect sensor"
+	detect_sensor
+fi
+
+if [ -z "$SENSOR" ]; then
+	log "no sensor found"
+	exit 1
+fi
+
+if [ "$SENSOR" = "sc431ai" ]; then
+	SENSOR=sc431hai
+	fw_setenv sensor "$SENSOR"
+fi
+
+set_iqfile
+set_sensor && log "sensor $SENSOR"
