@@ -553,3 +553,131 @@ void isp_tuning_update(struct isp_tuning *t, uint32_t gain, uint32_t again,
 			t->cnr_str, t->apc_str[0], t->apc_str[1], t->sat);
 	t->written = true;
 }
+
+static int parse_ints(const char *s, long *v, int n, long lo, long hi)
+{
+	char *end;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		v[i] = strtol(s, &end, 10);
+		if (end == s || v[i] < lo || v[i] > hi)
+			return -1;
+		if (i < n - 1) {
+			if (*end != ',')
+				return -1;
+			s = end + 1;
+		} else if (*end) {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+int isp_override_parse(struct isp_override *o, const char *arg)
+{
+	long v[9];
+	int i;
+
+	if (!strncmp(arg, "sat=", 4)) {
+		if (parse_ints(arg + 4, v, 1, 0, 255) < 0)
+			return -1;
+		o->sat = (int32_t)v[0];
+		o->mask |= ISP_OVR_SAT;
+	} else if (!strncmp(arg, "apc=", 4)) {
+		if (parse_ints(arg + 4, v, 4, 0, 255) < 0)
+			return -1;
+		o->apc_str[0] = (uint16_t)v[0];
+		o->apc_str[1] = (uint16_t)v[1];
+		o->apc_gain[0] = (uint16_t)v[2];
+		o->apc_gain[1] = (uint16_t)v[3];
+		o->mask |= ISP_OVR_APC;
+	} else if (!strncmp(arg, "ccm=", 4)) {
+		if (parse_ints(arg + 4, v, 9, -4096, 4095) < 0)
+			return -1;
+		for (i = 0; i < 9; i++)
+			o->ccm[i] = (int32_t)v[i];
+		o->mask |= ISP_OVR_CCM;
+	} else if (!strncmp(arg, "hlr=", 4)) {
+		if (parse_ints(arg + 4, v, 1, 0, FH8626_ISP_HLR_THRESHOLD_MAX) < 0)
+			return -1;
+		o->hlr = (int32_t)v[0];
+		o->mask |= ISP_OVR_HLR;
+	} else {
+		return -1;
+	}
+	return 0;
+}
+
+static int write_ext(int fd, uint32_t id, void *ptr, uint32_t size)
+{
+	struct v4l2_ext_control c = { .id = id, .size = size, .ptr = ptr };
+	struct v4l2_ext_controls ctrls = {
+		.ctrl_class = V4L2_CTRL_CLASS_USER, .count = 1, .controls = &c,
+	};
+
+	return ioctl(fd, VIDIOC_S_EXT_CTRLS, &ctrls);
+}
+
+int isp_override_apply(int isp_fd, const struct isp_override *o)
+{
+	int ret = 0;
+
+	if (o->mask & ISP_OVR_SAT) {
+		struct v4l2_control c = {
+			.id = V4L2_CID_FH8626_SATURATION_SCALE, .value = o->sat,
+		};
+
+		if (ioctl(isp_fd, VIDIOC_S_CTRL, &c) < 0) {
+			LOG_WARN("Saturation override: %s", strerror(errno));
+			ret = -1;
+		}
+	}
+	if (o->mask & ISP_OVR_APC) {
+		uint16_t s[2] = { o->apc_str[0], o->apc_str[1] };
+		uint16_t g[2] = { o->apc_gain[0], o->apc_gain[1] };
+
+		if (write_ext(isp_fd, V4L2_CID_FH8626_APC_STRENGTH, s, sizeof(s)) < 0 ||
+		    write_ext(isp_fd, V4L2_CID_FH8626_APC_GAIN, g, sizeof(g)) < 0) {
+			LOG_WARN("Edge enhancement override: %s", strerror(errno));
+			ret = -1;
+		}
+	}
+	if (o->mask & ISP_OVR_CCM) {
+		int32_t m[9];
+
+		memcpy(m, o->ccm, sizeof(m));
+		if (write_ext(isp_fd, V4L2_CID_FH8626_CCM, m, sizeof(m)) < 0) {
+			LOG_WARN("Colour matrix override: %s", strerror(errno));
+			ret = -1;
+		}
+	}
+	if (o->mask & ISP_OVR_HLR) {
+		struct v4l2_control c = {
+			.id = V4L2_CID_FH8626_HLR_THRESHOLD, .value = o->hlr,
+		};
+
+		if (ioctl(isp_fd, VIDIOC_S_CTRL, &c) < 0) {
+			LOG_WARN("Highlight threshold override: %s", strerror(errno));
+			ret = -1;
+		}
+	}
+	if (o->mask)
+		LOG_INFO("ISP overrides: sat=%d apc=%u/%u/%u/%u ccm=%d hlr=%d",
+			 o->mask & ISP_OVR_SAT ? o->sat : -1,
+			 o->apc_str[0], o->apc_str[1], o->apc_gain[0], o->apc_gain[1],
+			 !!(o->mask & ISP_OVR_CCM), o->mask & ISP_OVR_HLR ? o->hlr : -1);
+	return ret;
+}
+
+void isp_tuning_exclude(struct isp_tuning *t, const struct isp_override *o)
+{
+	if (o->mask & ISP_OVR_SAT)
+		t->have_sat = false;
+	if (o->mask & ISP_OVR_APC)
+		t->have_apc = false;
+	if (o->mask & ISP_OVR_CCM)
+		t->have_ccm = false;
+	if (o->mask & ISP_OVR_HLR)
+		t->have_hlr = false;
+}
