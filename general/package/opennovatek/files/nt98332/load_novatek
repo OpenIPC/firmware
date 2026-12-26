@@ -10,6 +10,9 @@
 # max_pattern_width twice, as the stock loader passes it (the last wins).
 # XmE2prom, which the stock loader also loads, is optional (?): these
 # boards keep their ID in the SPI NOR and most fit no EEPROM.
+# kdrv_dei and dei_motion are not the stock loader's: the deinterlacer, idle
+# on an NVR, measures the cameras' motion for vigil's detection gate
+# (/dev/dei_motion; a look only when something moves).
 #
 #   load_novatek -i   insert the modules
 #   load_novatek -r   remove them
@@ -19,6 +22,7 @@ KO=/lib/modules/$(uname -r)/novatek
 # in for them in the tests)
 PROC_MODULES=${PROC_MODULES:-/proc/modules}
 DUMPLOG=${DUMPLOG:-/proc/videograph/dumplog}
+DRAM_INFO=${DRAM_INFO:-/proc/nvt_drv_sys/dram_info}
 
 MODULES="
 XmCommon
@@ -62,6 +66,8 @@ kdrv_age
 kflow_gfx
 kdrv_ai
 kflow_ai
+kdrv_dei
+dei_motion
 gs max_channels=16 preset_frame_width=0 preset_frame_height=0
 usr_proc
 vpd quiet=1 max_channels=16
@@ -107,6 +113,21 @@ insert_ko() {
 	}
 }
 
+# The DDR arbiter's read priority of the displays (DMA channels 55 LCD_0
+# and 56 LCD_1, the arbiter's own names) high, once open_ddr_arb is in;
+# the stock loader sets none, leaving every channel low. On an
+# NBD80N36RA-KL-V3 at 1920x1080@60 with the recorder's detection on nine
+# cameras, LCD310's underrun status (INT_STS bit 4) came back in 21 to 35 of
+# every 100 windows of 10 ms and the VGA picture tore; with both high, in 1 to
+# 8 of 3000.
+arb_priorities() {
+	loaded ddr_arb || return 0
+	for cmd in "pri 55 1 0" "pri 56 1 0"; do
+		echo "w $cmd" >>"$DRAM_INFO" 2>/dev/null ||
+			logger -s -p daemon.err -t novatek "DDR arbiter: w $cmd refused"
+	done
+}
+
 # In the reverse order; the status is 1 if a module stays loaded.
 remove_ko() {
 	echo "$MODULES" | sed '1!G;h;$!d' | {
@@ -127,6 +148,9 @@ remove_ko() {
 case "$1" in
 -i)
 	insert_ko
+	rc=$?
+	arb_priorities
+	exit $rc
 	;;
 -r)
 	remove_ko
