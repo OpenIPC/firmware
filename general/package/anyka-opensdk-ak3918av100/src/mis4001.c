@@ -98,10 +98,10 @@
  * its active lines, so anything below SENSOR_OUTPUT_HEIGHT is not a
  * timing but a broken read.  The timing registers have been seen
  * reading back all-zero on this camera while the sensor is running
- * (issue #3185), and reads with one byte zeroed too (0x05dc arriving
- * as 0x00dc); a truncated value like that would clamp the exposure
- * limit to a fraction of the frame, and a latch of it would keep the
- * limit broken for good.
+ * (issue #3185), and a read with one byte zeroed (0x05dc arriving as
+ * 0x00dc) could happen the same way; such a truncated value would
+ * clamp the exposure limit to a fraction of the frame, and a latch of
+ * it would keep the limit broken for good.
  */
 #define SENSOR_MIN_VTS		SENSOR_OUTPUT_HEIGHT
 #define SENSOR_MAX_FPS		30
@@ -258,8 +258,9 @@ static int mis4001_write_array(struct i2c_client *client,
 }
 
 /* the assembled VTS must be a sane frame length (>= SENSOR_MIN_VTS, the
- * active line count): all-zero and truncated reads are a known failure
- * mode on this camera (issue #3185), not timings */
+ * active line count): all-zero reads have been seen on this camera
+ * while it runs (issue #3185), and a truncated read could do the same -
+ * neither is a timing */
 static bool mis4001_vts_valid(u32 vts)
 {
 	return vts >= SENSOR_MIN_VTS;
@@ -797,10 +798,10 @@ static int mis4001_max_exp(struct mis4001_priv *priv, int fps)
 	if (!mis4001_read(priv->client, REG_VTS_H, &vts_h) &&
 	    !mis4001_read(priv->client, REG_VTS_L, &vts_l))
 		vts = ((u32)vts_h << 8) | vts_l;
-	/* a successful but zeroed/truncated read (the failure mode seen on
-	 * this camera while running, issue #3185) must not shrink the
-	 * limit, or the exposure written from it: fall back to the
-	 * init-latched VTS, then to the default */
+	/* a successful but zeroed read (seen on this camera while running,
+	 * issue #3185) or a truncated one (which could happen the same way)
+	 * must not shrink the limit, or the exposure written from it: fall
+	 * back to the init-latched VTS, then to the default */
 	if (!mis4001_vts_valid(vts))
 		vts = priv->vts;
 	if (!mis4001_vts_valid(vts))
