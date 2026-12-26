@@ -63,8 +63,21 @@
 #define REG_FLIP	0x3007
 #define REG_FLIP_VSTART	0x3111	/* vertical window start, +1 on vflip */
 #define REG_FLIP_VEND	0x3113	/* vertical window end, +1 on vflip */
-#define REG_FLIP_HSTART	0x3115	/* horizontal window start, -1 on mirror */
-#define REG_FLIP_HEND	0x3117	/* horizontal window end, -1 on mirror */
+#define REG_FLIP_HSTART	0x3115	/* horizontal window start, +1 on mirror */
+#define REG_FLIP_HEND	0x3117	/* horizontal window end, +1 on mirror */
+/*
+ * The window base the init sequences leave behind: mis4001_init_regs and
+ * mis4001_vendor_regs program the same four values (0x3111=0xfc,
+ * 0x3113=0x9d, 0x3115=0x10, 0x3117=0x0f).  The vendor set_flip starts
+ * from what the applied sequence left in the sensor; until the post-init
+ * readback these are also what the flip cache carries (seeding the
+ * power-on state instead - one above this base with 0x3007=03 - made a
+ * flip before the first init program windows shifted one further).
+ */
+#define FLIP_BASE_VSTART	0xfc
+#define FLIP_BASE_VEND		0x9d
+#define FLIP_BASE_HSTART	0x10
+#define FLIP_BASE_HEND		0x0f
 #define REG_EXP_H	0x3100
 #define REG_EXP_L	0x3101
 #define REG_AGAIN	0x3102	/* (stage << 5) | fine, 1x = 0x00 */
@@ -80,6 +93,17 @@
 
 #define SENSOR_DEFAULT_VTS	1500	/* 0x5dc */
 #define SENSOR_DEFAULT_HTS	3000	/* 0xbb8 */
+/*
+ * Frame length sanity floor: a frame of this mode is never shorter than
+ * its active lines, so anything below SENSOR_OUTPUT_HEIGHT is not a
+ * timing but a broken read.  The timing registers have been seen
+ * reading back all-zero on this camera while the sensor is running
+ * (issue #3185), and reads with one byte zeroed too (0x05dc arriving
+ * as 0x00dc); a truncated value like that would clamp the exposure
+ * limit to a fraction of the frame, and a latch of it would keep the
+ * limit broken for good.
+ */
+#define SENSOR_MIN_VTS		SENSOR_OUTPUT_HEIGHT
 #define SENSOR_MAX_FPS		30
 #define SENSOR_MIN_FPS		5
 
@@ -147,6 +171,10 @@ struct mis4001_priv {
 	u32 vts;
 	u32 hts;
 	int flip_state;		/* ABI-encoded: bit0 FLIP (vert), bit1 MIRROR */
+	u8 flip_vstart;		/* post-init 0x3111, vendor set_flip base */
+	u8 flip_vend;		/* post-init 0x3113 */
+	u8 flip_hstart;		/* post-init 0x3115 */
+	u8 flip_hend;		/* post-init 0x3117 */
 	bool running;		/* the init sequence is written, hw is up */
 	/*
 	 * init_para is replaced by the AK_SENSOR_SET_INIT ioctl, consumed
@@ -229,6 +257,14 @@ static int mis4001_write_array(struct i2c_client *client,
 	return 0;
 }
 
+/* the assembled VTS must be a sane frame length (>= SENSOR_MIN_VTS, the
+ * active line count): all-zero and truncated reads are a known failure
+ * mode on this camera (issue #3185), not timings */
+static bool mis4001_vts_valid(u32 vts)
+{
+	return vts >= SENSOR_MIN_VTS;
+}
+
 /* ------------------------------------------------------- power / stream */
 
 /* the gpio direction is configured once at probe (output, powered); 1
@@ -253,32 +289,41 @@ static int mis4001_stream(struct mis4001_priv *priv, int on)
  * controls is in the ak_sensor_abi.h encoding: bit0 FLIP = vertical,
  * bit1 MIRROR = horizontal (sc5336.c reads it the same way).  The sensor's
  * REG_FLIP 0x3007 is the other way round - bit0 mirror, bit1 vflip - per
- * the public ingenic mis4001 driver (sensor_set_vflip, "2'b01:mirror,
- * 2'b10:filp"), whose state table this one follows byte for byte: its
- * bit0 shifts the horizontal window pair 0x3115/0x3117 (16, 2575 - 2560
- * pixels apart), bit1 the vertical pair 0x3111/0x3113 (252, 1693 - 1441
- * lines apart).  So the ABI bits are swapped below, just before they
- * reach the register and the tables; a 0 or a 3 (both directions or
- * neither) passes through unchanged.
+ * the public ingenic mis4001 driver; the ABI bits are swapped below, just
+ * before they reach the register.
+ *
+ * The window registers follow the vendor sensor_mis4001.ko (core_s_ctrl,
+ * the 0x3004 path): it starts from the values the applied init sequence
+ * left in the sensor and adds +1 to the pair of the flipped axis - bit0
+ * to the vertical pair 0x3111/0x3113, bit1 to the horizontal pair
+ * 0x3115/0x3117 - and writes 0x3007 = (flip<<1)|mirror last.  The base
+ * is latched from a validated post-init readback; until the first init
+ * the init sequences' own window base stands in (FLIP_BASE_*).
  */
 static int mis4001_set_flip(struct mis4001_priv *priv, int state)
 {
-	static const u8 vstart[4] = { 0xfc, 0xfc, 0xfd, 0xfd };	/* 0x3111 */
-	static const u8 vend[4]   = { 0x9d, 0x9d, 0x9e, 0x9e };	/* 0x3113 */
-	static const u8 hstart[4] = { 0x10, 0x0f, 0x10, 0x0f };	/* 0x3115 */
-	static const u8 hend[4]   = { 0x0f, 0x0e, 0x0f, 0x0e };	/* 0x3117 */
-	int reg, ret;
+	int flip, mirror, reg, ret;
 
 	if (state < 0 || state > 3)
 		state = 0;
 	priv->flip_state = state;
-	/* ABI bit0 (FLIP, vertical) = sensor bit1, ABI bit1 (MIRROR) = sensor bit0 */
-	reg = ((state & 1) << 1) | ((state >> 1) & 1);
-	ret  = mis4001_write(priv->client, REG_FLIP, reg);
-	ret += mis4001_write(priv->client, REG_FLIP_VSTART, vstart[reg]);
-	ret += mis4001_write(priv->client, REG_FLIP_VEND, vend[reg]);
-	ret += mis4001_write(priv->client, REG_FLIP_HSTART, hstart[reg]);
-	ret += mis4001_write(priv->client, REG_FLIP_HEND, hend[reg]);
+	flip = state & 1;		/* ABI bit0 (FLIP, vertical) = sensor bit1 */
+	mirror = (state >> 1) & 1;	/* ABI bit1 (MIRROR) = sensor bit0 */
+	reg = (flip << 1) | mirror;
+	/* the window registers and the post-init latch in sen_init() are
+	 * one state: hold init_lock so a flip cannot interleave with the
+	 * init sequence or with the base it reads back */
+	mutex_lock(&priv->init_lock);
+	ret  = mis4001_write(priv->client, REG_FLIP_VSTART,
+			     priv->flip_vstart + flip);
+	ret += mis4001_write(priv->client, REG_FLIP_VEND,
+			     priv->flip_vend + flip);
+	ret += mis4001_write(priv->client, REG_FLIP_HSTART,
+			     priv->flip_hstart + mirror);
+	ret += mis4001_write(priv->client, REG_FLIP_HEND,
+			     priv->flip_hend + mirror);
+	ret += mis4001_write(priv->client, REG_FLIP, reg);
+	mutex_unlock(&priv->init_lock);
 	return ret;
 }
 
@@ -336,7 +381,8 @@ static int mis4001_probe_id_func(void *arg)
 static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 {
 	struct mis4001_priv *priv = arg;
-	u8 tmp, vts_h, vts_l;
+	u8 tmp, vts_h = 0, vts_l = 0, vs = 0, ve = 0, hs = 0, he = 0;
+	u32 vts;
 	int ret;
 
 	ret = mis4001_probe_id_func(arg);
@@ -382,31 +428,58 @@ static int mis4001_sen_init_func(void *arg, const AK_ISP_SENSOR_INIT_PARA *para)
 		pr_err(DRIVER_NAME ": unsupported mode %d\n", mode);
 		return -EINVAL;
 	}
-	mutex_unlock(&priv->init_lock);
+
+	/* the vendor flip starts from the window values the applied
+	 * sequence left in the sensor (sensor_mis4001.ko caches them to
+	 * priv+0x154..0x157 right after init).  Read them back under the
+	 * init lock and accept the set only when every register answers
+	 * non-zero: reads returning zeros/garbage while the sensor runs
+	 * are a known failure mode on this camera (issue #3185), and a
+	 * zero- or stale-based cache would program broken windows on the
+	 * next flip.  Both built-in sequences leave the same base - also
+	 * the probe-time seed - so on any doubt that stands. */
+	if (!mis4001_read(priv->client, REG_FLIP_VSTART, &vs) &&
+	    !mis4001_read(priv->client, REG_FLIP_VEND, &ve) &&
+	    !mis4001_read(priv->client, REG_FLIP_HSTART, &hs) &&
+	    !mis4001_read(priv->client, REG_FLIP_HEND, &he) &&
+	    vs && ve && hs && he) {
+		priv->flip_vstart = vs;
+		priv->flip_vend   = ve;
+		priv->flip_hstart = hs;
+		priv->flip_hend   = he;
+	} else {
+		pr_warn(DRIVER_NAME
+			": flip window readback %02x/%02x/%02x/%02x unusable, keeping %02x/%02x/%02x/%02x\n",
+			vs, ve, hs, he, priv->flip_vstart, priv->flip_vend,
+			priv->flip_hstart, priv->flip_hend);
+	}
 
 	/* latch the frame timing the sequence left in the sensor.  VTS is
-	 * published only when both bytes read: a half-read value would
-	 * poison the max exposure math.  On failure the probe-time
-	 * default (SENSOR_DEFAULT_VTS) stays.  cur_exp/hts are only
-	 * informational, so their reads stay best-effort per byte. */
+	 * published only when both bytes read back a sane frame length
+	 * (mis4001_vts_valid()): a zero or truncated read would clamp the
+	 * exposure limit once cached.  On failure the previous value - the
+	 * probe-time default on the first init - stands.  cur_exp/hts are
+	 * only informational, so their reads stay best-effort per byte. */
 	if (!mis4001_read(priv->client, REG_EXP_H, &tmp))
 		priv->cur_exp = (u32)tmp << 8;
 	if (!mis4001_read(priv->client, REG_EXP_L, &tmp))
 		priv->cur_exp |= tmp;
+	vts = 0;
 	if (!mis4001_read(priv->client, REG_VTS_H, &vts_h) &&
 	    !mis4001_read(priv->client, REG_VTS_L, &vts_l))
-		priv->vts = ((u32)vts_h << 8) | vts_l;
+		vts = ((u32)vts_h << 8) | vts_l;
+	if (mis4001_vts_valid(vts))
+		priv->vts = vts;
 	else
-		pr_warn(DRIVER_NAME ": vts read failed, keeping default %u\n",
-			priv->vts);
+		pr_warn(DRIVER_NAME ": vts read %u unusable, keeping %u\n",
+			vts, priv->vts);
 	if (!mis4001_read(priv->client, REG_HTS_H, &tmp))
 		priv->hts = (u32)tmp << 8;
 	if (!mis4001_read(priv->client, REG_HTS_L, &tmp))
 		priv->hts |= tmp;
-	if (!priv->vts)
-		priv->vts = SENSOR_DEFAULT_VTS;
 	if (!priv->hts)
 		priv->hts = SENSOR_DEFAULT_HTS;
+	mutex_unlock(&priv->init_lock);
 
 	priv->cur_fps = SENSOR_MAX_FPS;
 	priv->running = true;
@@ -510,9 +583,10 @@ static int mis4001_update_d_gain_func(void *arg, const unsigned int d_gain)
 	return 0;
 }
 
-/* exposure in lines, clamped to [2, max_exp(fps)] like the vendor driver:
- * with a lower fps the limit grows past VTS and the sensor stretches the
- * frame (night mode) */
+/* exposure in lines, clamped to [2, mis4001_max_exp()] like the vendor
+ * driver; the limit does not grow at a lower fps (the vendor answer is
+ * the live VTS - 5 whatever the fps), the vendor stretches exposure at
+ * lower rates by lengthening the line instead - see mis4001_apply_fps() */
 static int mis4001_updata_exp_time_func(void *arg, unsigned int exp_time)
 {
 	struct mis4001_priv *priv = arg;
@@ -669,10 +743,20 @@ static int mis4001_power_off_func(void *arg)
 }
 
 /*
- * Frame rate changes do not touch the sensor timing on this stack: the
- * vendor driver only keeps the requested fps for the exposure limit, and
- * the sensor stretches the frame itself when the exposure exceeds VTS
- * (night mode asks for 10 fps and max exposure 4490 lines).
+ * Frame rate changes do not touch VTS on this stack: the vendor
+ * sensor_mis4001.ko of this camera answers GET_MAX_EXP_FOR_FPS with the
+ * live VTS - 5 regardless of fps (mis4001_max_exp()), so exposure in
+ * lines stays capped at the shipped 1500-line timing.  What the vendor
+ * SET_FPS instead stretches is the line length 0x310e/0x310f -
+ * hts_at_init * 20 / fps (HTS 3000: 30 fps -> 2000, 20 -> 3000,
+ * 10 -> 6000; oddball divisors for 12/14) - and it re-applies the flip
+ * windows afterwards; each line gets longer, so the exposure budget in
+ * seconds still grows at a lower fps.  That HTS rewrite is deliberately
+ * not reproduced here (reverse-engineering notes under issue #3185):
+ * ak_isp asks fps 20 at stream start - for which the vendor write is a
+ * no-op, 3000 -> 3000 - and fps 10 on its night path, and doing the
+ * stretch right needs the per-sequence init fps and the 0x300b gate
+ * verified on the camera first.
  */
 static int mis4001_apply_fps(struct mis4001_priv *priv, const int fps)
 {
@@ -691,26 +775,42 @@ static int mis4001_set_fps_func(void *arg, const int fps)
 	return mis4001_apply_fps(arg, fps);
 }
 
-/* max exposure (lines) for a fps: mis2008 keeps
- * priv = vts_default * fps_default and returns priv / fps - 10 ==
- * vts * 30 / fps - 10.  fps is clamped into [SENSOR_MIN_FPS,
- * SENSOR_MAX_FPS] (0 or negative = the default), so the divisors the
- * callers pass can never break the math, and the result is >= 0. */
+/* max exposure (lines): the vendor sensor_mis4001.ko shipped with this
+ * camera answers GET_MAX_EXP_FOR_FPS with the live VTS (0x310c/0x310d)
+ * minus 5, regardless of fps (disassembly of that prebuilt module: its
+ * g_ctrl handler at offset 0xb48 computes read(0x310c)<<8 |
+ * read(0x310d) - 5, and its own streaming trace writes
+ * 3100/3101 = 05/d7 = 1495 = VTS(1500) - 5).  The fps-scaled formula
+ * this driver answered before, taken from the public mis2008 driver -
+ * vts_default * fps_default / fps - 10 - returns 2240 at 20 fps, so the
+ * ISP asking for its config limit of 1500 lines gets exp == VTS: no
+ * line blanking left, and the sensor stream breaks after one frame
+ * (issue #3185). */
 static int mis4001_max_exp(struct mis4001_priv *priv, int fps)
 {
-	unsigned int vts = priv->vts ? priv->vts : SENSOR_DEFAULT_VTS;
+	u8 vts_h, vts_l;
+	u32 vts = 0;
 	int max;
 
-	if (fps <= 0)
-		fps = SENSOR_MAX_FPS;
-	if (fps < SENSOR_MIN_FPS)
-		fps = SENSOR_MIN_FPS;
-	if (fps > SENSOR_MAX_FPS)
-		fps = SENSOR_MAX_FPS;
+	(void)fps;	/* the vendor limit does not depend on fps */
 
-	max = (int)(vts * SENSOR_MAX_FPS / (unsigned int)fps) - 10;
+	if (!mis4001_read(priv->client, REG_VTS_H, &vts_h) &&
+	    !mis4001_read(priv->client, REG_VTS_L, &vts_l))
+		vts = ((u32)vts_h << 8) | vts_l;
+	/* a successful but zeroed/truncated read (the failure mode seen on
+	 * this camera while running, issue #3185) must not shrink the
+	 * limit, or the exposure written from it: fall back to the
+	 * init-latched VTS, then to the default */
+	if (!mis4001_vts_valid(vts))
+		vts = priv->vts;
+	if (!mis4001_vts_valid(vts))
+		vts = SENSOR_DEFAULT_VTS;
 
-	return max < 0 ? 0 : max;
+	/* with vts validated against SENSOR_MIN_VTS this never bites; it
+	 * keeps the limit above the exposure callback's own floor of 2
+	 * lines should the validation constants ever change */
+	max = (int)vts - 5;
+	return max < 2 ? 2 : max;
 }
 
 /* static callback table - the field order is the ABI of ak_isp.ko */
@@ -1079,6 +1179,15 @@ static int mis4001_probe(struct i2c_client *client,
 	if (!priv)
 		return -ENOMEM;
 	mutex_init(&priv->init_lock);
+	/* the flip window base until the post-init readback in sen_init
+	 * refreshes it: the values both init sequences program (the
+	 * power-on state is one above this with 0x3007=03; seeding that
+	 * instead made a flip before the first init program windows
+	 * shifted one further) */
+	priv->flip_vstart = FLIP_BASE_VSTART;
+	priv->flip_vend   = FLIP_BASE_VEND;
+	priv->flip_hstart = FLIP_BASE_HSTART;
+	priv->flip_hend   = FLIP_BASE_HEND;
 
 	/* "reset-gpio" / "pwdn-gpio", the properties the vendor DTs carry.
 	 * Both configured as outputs right away - reset deasserted, pwdn
