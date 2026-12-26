@@ -74,7 +74,9 @@ running() {
 start() {
 	restore_conf && echo "Restored $CONF from $ROM_CONF"
 	echo -n "Starting $DAEMON: "
-	start-stop-daemon -b -S -q -x "$DAEMON" -- $DAEMON_ARGS
+	# the ntp-dhcp package adds DHCP option 42 servers
+	L=; [ -x /usr/sbin/ntp-peers ] && L="ntp-peers launch"
+	$L start-stop-daemon -b -S -q -x "$DAEMON" -- $DAEMON_ARGS
 	case $? in
 		0) echo "OK"; return 0 ;;
 		1) echo "OK (already running)"; return 0 ;;
@@ -83,6 +85,11 @@ start() {
 }
 
 stop() {
+	# the ntp-dhcp package runs the stop under its lock
+	if [ -x /usr/sbin/ntp-peers ] && [ -z "${NTP_DHCP_LOCKED:-}" ]; then
+		ntp-peers stop sh "$0" stop
+		return
+	fi
 	echo -n "Stopping $DAEMON: "
 	start-stop-daemon -K -q -x "$DAEMON"
 	i=0

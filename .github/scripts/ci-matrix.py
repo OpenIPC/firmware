@@ -253,6 +253,9 @@ NO_BUILD_SCRIPTS = {
     "test_vigil_supervise.sh",
     "test_init_overlay.sh",
     "test_wlanap.sh",
+    # ntp-dhcp: ntp-peers and its udhcpc hook with S49ntpd, off-device in
+    # shell-tests.yml.
+    "test_ntp_peers.sh", "test_ntp_dhcp_lifecycle.sh",
     # build-one.yml's request parser and its test: dispatch and shell-tests
     # only, never part of a board build.
     "build_request.sh", "test_build_request.sh",
@@ -396,8 +399,10 @@ NOT_BUILT = {
     "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
-    "netblink", "node-exporter", "novatek-osdrv-nt9832x", "ntfy", "onvif-simple-server",
-    "openipc-nfs-root", "openipc-wifi-ap",
+    "netblink", "node-exporter", "novatek-osdrv-nt9832x", "ntfy",
+    # ntp-dhcp: selected by builder profiles (DHCP option 42 for NTP)
+    "ntp-dhcp",
+    "onvif-simple-server", "openipc-nfs-root", "openipc-wifi-ap",
     "osd-openipc", "reset-button", "rtl8188eus-openipc", "rtl8192eu-openipc",
     # rtl8733bu: ssc338q ultimate dropped it to fit the NPU models in 16M of
     # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi
