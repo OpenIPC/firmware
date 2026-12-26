@@ -118,8 +118,8 @@ insert_ko() {
 # the stock loader sets none, leaving every channel low. On an
 # NBD80N36RA-KL-V3 at 1920x1080@60 with the recorder's detection on nine
 # cameras, LCD310's underrun status (INT_STS bit 4) came back in 21 to 35 of
-# every 100 windows of 10 ms and the VGA picture tore; with LCD_0 high, in 1
-# of 3000.
+# every 100 windows of 10 ms and the VGA picture tore; with both high, in 1 to
+# 8 of 3000.
 arb_priorities() {
 	loaded ddr_arb || return 0
 	for cmd in "pri 55 1 0" "pri 56 1 0"; do
