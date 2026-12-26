@@ -70,6 +70,8 @@ ALL_BOARDS = [
     "ssc378de_lite", "ssc378qe_lite",
     # Sigmastar [M6]
     "ssc359g_lite",
+    # Sigmastar [Ifado]
+    "ssc373_lite", "ssc375_lite",
     # Sigmastar [I6E]: ultimate only, below
     # Ingenic
     "t10_lite", "t20_lite", "t21_lite", "t30_lite", "t23_lite", "t31_lite", "t40_lite",
@@ -1079,7 +1081,7 @@ def self_test():
         (["general/package/uclibc-compat/src/uclibc-compat-static.c"],
          5, "reached via .mk _DEPENDENCIES"),
         (["general/package/sigmastar-osdrv-sensors/Config.in"],
-         23, "reached via Config.in select"),
+         5, "reached via Config.in select: one of its 25 boards per family"),
         # Too many families for one board each: one per kind of build.
         (["general/package/majestic/majestic.mk"], 13, "a sample of majestic's 122 boards"),
         (["general/package/motors/Config.in", "general/package/motors/motors.mk"],

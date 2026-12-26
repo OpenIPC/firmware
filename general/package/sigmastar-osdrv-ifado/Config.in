@@ -1,0 +1,10 @@
+config BR2_PACKAGE_SIGMASTAR_OSDRV_IFADO
+	bool "sigmastar-osdrv-ifado"
+	depends on BR2_OPENIPC_SOC_FAMILY = "ifado"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_SIGMASTAR_OPENSDK
+	select BR2_PACKAGE_SIGMASTAR_OSDRV_SENSORS
+	help
+	  Sigmastar ifado (SSC373, SSC375): load_sigmastar, which loads
+	  mi.ko and mi_ipu.ko from sigmastar-opensdk and the driver of the
+	  sensor it finds, and the picture tuning for these sensors.
