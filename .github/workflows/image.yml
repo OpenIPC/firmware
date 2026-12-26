@@ -37,7 +37,7 @@ jobs:
          github.event.workflow_run.event == 'workflow_dispatch') &&
         contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)))
     env:
-      SIGMASTAR: ssc30kd ssc30kq ssc325 ssc333 ssc335 ssc335de ssc337 ssc337de ssc338q ssc377 ssc377d ssc377de ssc377qe ssc378de ssc378qe
+      SIGMASTAR: ssc30kd ssc30kq ssc325 ssc333 ssc335 ssc335de ssc337 ssc337de ssc338q ssc373 ssc375 ssc377 ssc377d ssc377de ssc377qe ssc378de ssc378qe
       INGENIC: t10 t10l t20 t20l t20x t21n t23n t30a t30a1 t30l t30n t30x t31a t31al t31l t31lc t31n t31x
       ALLWINNER: v851s
       # U-Boot is not part of a nightly: uboot.yml publishes it to `latest` on
@@ -151,7 +151,7 @@ jobs:
                 hi3516cv6xx) boot_kib=256 env_kib=64 read_kib=2048 ;;
                 hi3519dv500) boot_kib=512 env_kib=256 read_kib=6144 ;;
                 ssc30kd|ssc30kq|ssc325|ssc333|ssc335|ssc335de|ssc337|ssc337de|ssc338q) boot_kib=256 env_kib=64 read_kib=2048 ;;
-                ssc377|ssc377d|ssc377de|ssc377qe|ssc378de|ssc378qe) boot_kib=256 env_kib=64 read_kib=2048 ;;
+                ssc373|ssc375|ssc377|ssc377d|ssc377de|ssc377qe|ssc378de|ssc378qe) boot_kib=256 env_kib=64 read_kib=2048 ;;
                 t10|t20|t21|t23|t30|t31|t40|t41) boot_kib=256 env_kib=64 read_kib=2048 ;;
                 v851s) boot_kib=256 env_kib=64 read_kib=2048 ;;
                 *) echo "::error::create_split: no NOR boot area known for $1"; return 1 ;;
