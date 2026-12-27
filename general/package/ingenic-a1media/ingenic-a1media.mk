@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-INGENIC_A1MEDIA_VERSION = 910b3d1797ea0a3f08a8fd729d2c0e2d59f18eca
+INGENIC_A1MEDIA_VERSION = d65a4a84ee862ec9a9fe66efeb2e8339fe836f30
 INGENIC_A1MEDIA_SITE = $(call github,openipc,openingenic,$(INGENIC_A1MEDIA_VERSION))
 INGENIC_A1MEDIA_LICENSE = MIT
 INGENIC_A1MEDIA_INSTALL_STAGING = YES
