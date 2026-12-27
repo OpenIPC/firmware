@@ -4,10 +4,6 @@ config_path=/etc/sensors
 video_frontend=ov2715
 video_system=NTSC
 
-# temporary hax, we need to know resolution before inserting sensor...
-resolution=$(fw_printenv -n resolution)
-resolution=${resolution:=720p}
-
 # Support video_front_end: ov2710, ov2715, ov9712, ov9715, ov9714, ov9732, ov5653
 # Support video_front_end: mt9m034, ar0130, ar0140, ar0330, ar0331, ps5230
 # Support video_front_end: imx222, imx238, imx236, imx238
@@ -66,6 +62,16 @@ fps=30
 elif [ "$video_system" == "PAL" ]; then
 pwr_freq=1
 fps=25
+fi
+
+# The video memory layout, needed before the sensor driver is in. With the
+# 720p one a 1080p encoder gets no buffer, and the camera has no video.
+resolution=$(fw_printenv -n resolution)
+if [ -z "$resolution" ]; then
+	case "$video_frontend" in
+		ov2710 | ov2715 | ps5230 | ar0330 | ar0331 | imx222 | imx236) resolution=1080p ;;
+		*) resolution=720p ;;
+	esac
 fi
 
 rm -f /etc/sensors/gmlib.cfg
