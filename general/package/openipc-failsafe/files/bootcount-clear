@@ -11,8 +11,10 @@
 # line, bootcount=0x<addr>, where it keeps the word outside the kernel's memory
 # or has the kernel reserve it by an argument -- the only way on a kernel with
 # no device tree, and on one whose counter moves with the DRAM size (SigmaStar).
-# Else it is the reserved-memory region the board DTS names bootcount@<addr>.
-# A board with neither is a safe no-op: nothing is written into another
+# Else it is the reserved-memory region the board DTS names bootcount@<addr>,
+# or, on a kernel with no device tree that keeps the word itself, the page it
+# names "bootcount" in /proc/iomem (HiSilicon's 3.x recorder kernels). A board
+# with none of them is a safe no-op: nothing is written into another
 # platform's physical memory -- the reason this ships as its own package keyed
 # off BR2_PACKAGE_OPENIPC_FAILSAFE rather than from the shared overlay (#2396).
 #
@@ -21,6 +23,20 @@
 # so a caller that must know the counter was actually reset -- S99bootok on a
 # healthy boot -- can report it instead of silently drifting toward failsafe.
 command -v devmem >/dev/null 2>&1 || exit 0
+
+# Only a word that holds U-Boot's counter is cleared: its upper half is the
+# magic 0xb001, the lower the count. A word already cleared, or one that is
+# something else -- an address from a bootloader that means another thing by
+# it -- is left alone.
+clear_counter() {
+	word=$(devmem "0x$1" 32 2>/dev/null) || return 1
+	case "$word" in
+		0x[bB]001????) ;;
+		*) return 0 ;;
+	esac
+	devmem "0x$1" 32 0 2>/dev/null
+}
+
 for arg in $(cat /proc/cmdline 2>/dev/null); do
 	case "$arg" in
 		bootcount=0x*)
@@ -31,16 +47,7 @@ for arg in $(cat /proc/cmdline 2>/dev/null); do
 				*[048cC]) ;;
 				*) continue ;;
 			esac
-			# Only a word that holds U-Boot's counter is cleared: its upper
-			# half is the magic 0xb001, the lower the count. A word already
-			# cleared, or one that is something else -- an address from a
-			# bootloader that means another thing by it -- is left alone.
-			word=$(devmem "0x$addr" 32 2>/dev/null) || exit 1
-			case "$word" in
-				0x[bB]001????) ;;
-				*) exit 0 ;;
-			esac
-			devmem "0x$addr" 32 0 2>/dev/null
+			clear_counter "$addr"
 			exit $?
 			;;
 	esac
@@ -50,4 +57,14 @@ for node in /sys/firmware/devicetree/base/reserved-memory/bootcount@*; do
 	devmem "0x${node##*bootcount@}" 32 0 2>/dev/null
 	exit $?
 done
+# "  81f20000-81f20fff : bootcount"; the word is the page's first
+while read -r range sep name; do
+	[ "$sep $name" = ": bootcount" ] || continue
+	addr=${range%%-*}
+	case "$addr" in
+		"" | *[!0-9a-fA-F]*) continue ;;
+	esac
+	clear_counter "$addr"
+	exit $?
+done 2>/dev/null </proc/iomem
 exit 0
