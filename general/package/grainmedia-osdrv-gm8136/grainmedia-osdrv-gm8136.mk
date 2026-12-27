@@ -9,12 +9,25 @@ GRAINMEDIA_OSDRV_GM8136_SITE =
 GRAINMEDIA_OSDRV_GM8136_LICENSE = MIT
 GRAINMEDIA_OSDRV_GM8136_LICENSE_FILES = LICENSE
 
+# The vendor's audio_drv.ko crashes the kernel and there is no source for it:
+# kmod-src says what is wrong and relinks it with a small helper.
+define GRAINMEDIA_OSDRV_GM8136_BUILD_CMDS
+	$(TARGET_CC) -marm -march=armv5te -Os -ffreestanding -fno-pic \
+		-fno-stack-protector -fno-asynchronous-unwind-tables \
+		-c $(GRAINMEDIA_OSDRV_GM8136_PKGDIR)/files/kmod-src/audio_drv_stop.c -o $(@D)/stop.o
+	$(TARGET_OBJCOPY) --globalize-symbol=process_driver_stop \
+		$(GRAINMEDIA_OSDRV_GM8136_PKGDIR)/files/kmod/audio_drv.ko $(@D)/in.ko
+	python3 $(GRAINMEDIA_OSDRV_GM8136_PKGDIR)/files/kmod-src/audio_drv_fix.py \
+		$(@D)/in.ko $(@D)/audio_drv.ko $(TARGET_CROSS) $(@D)/stop.o
+endef
+
 define GRAINMEDIA_OSDRV_GM8136_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GRAINMEDIA_OSDRV_GM8136_PKGDIR)/files/sensor/config/*
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/3.3.0/grainmedia
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.3.0/grainmedia $(GRAINMEDIA_OSDRV_GM8136_PKGDIR)/files/kmod/*.ko
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.3.0/grainmedia $(@D)/audio_drv.ko
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
 	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(GRAINMEDIA_OSDRV_GM8136_PKGDIR)/files/script/load*
