@@ -4,7 +4,16 @@
 #
 
 MODULE=/lib/modules/5.10.61/sigmastar
-SENSOR=$(fw_printenv -n sensor)
+
+# Sensors that share their ID and register map with another use its driver.
+driver_name() {
+	case $1 in
+		gc8613ya) echo gc8613 ;;
+		sc831hai) echo sc835hai ;;
+		sp4329) echo os03a10 ;;
+		*) echo "$1" ;;
+	esac
+}
 
 detect_sensor() {
 	insmod $MODULE/sensor_config.ko
@@ -13,7 +22,7 @@ detect_sensor() {
 		rmmod sensor_config
 	fi
 
-	SENSOR=$(ipcinfo -s)
+	SENSOR=$(driver_name "$(ipcinfo -s)")
 	# Not on an FPV build: fpv (renamed wfbng), apfpv, rubyfpv and waybeam
 	# detect the sensor on every boot rather than pin it.
 	if ! grep -q -E 'fpv|wfbng|waybeam' /etc/os-release; then
@@ -48,7 +57,7 @@ set_sensor() {
 		gc4653|imx415|os04a10|sc4336p|sc401ai|sc501ai|sc830ai|sc850sl)
 			insmod $MODULE/sensor_${SENSOR}_mipi.ko chmap=1
 			;;
-		gc8613ya|os03a10|os08a10|sc430ai|sc450ai|sc535hai|sc835hai|sp4329)
+		gc8613|os03a10|os08a10|sc430ai|sc450ai|sc535hai|sc835hai)
 			# Experimental sensors will be listed in a separate section. For contact: https://t.me/FlyRouter
 			insmod $MODULE/sensor_${SENSOR}_mipi.ko chmap=1
 			;;
@@ -62,6 +71,8 @@ insert_ko() {
 	insmod $MODULE/mi.ko drv_codec40_common.fw_load_path=/etc/firmware/chagall.bin
 	echo isproot /etc/firmware > /dev/ispmid
 }
+
+SENSOR=$(driver_name "$(fw_printenv -n sensor)")
 
 if [ ! -e /sys/module/mi_common ]; then
 	insert_ko
