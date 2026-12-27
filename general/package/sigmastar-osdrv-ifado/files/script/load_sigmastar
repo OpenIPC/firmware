@@ -100,5 +100,12 @@ if [ "$SENSOR" = "sc431ai" ]; then
 	fw_setenv sensor "$SENSOR"
 fi
 
+# In standby SC2337P answers with SC2336's chip ID, 0xcb3a. Ifado has no
+# SC2336 driver.
+if [ "$SENSOR" = "sc2336" ]; then
+	SENSOR=sc2337p
+	fw_setenv sensor "$SENSOR"
+fi
+
 set_iqfile
 set_sensor && log "sensor $SENSOR"
