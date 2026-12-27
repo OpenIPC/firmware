@@ -393,6 +393,9 @@ UNBUILT_FAMILIES = {
 # in OpenIPC/builder explicitly opts into it.
 NOT_BUILT = {
     "adaptive-link", "aic8800-openipc",
+    # The 3A daemon and ARC firmware of FH8626V100's 4.19 kernel; its 7.3
+    # image has majestic and openfullhan's libraries instead.
+    "arc-binutils", "fh8626-3ad", "fh8626-arc-firmware",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
     "faceter-detector", "fdk-aac-openipc", "ffmpeg-openipc", "gdbserver-lite",
     "go2rtc", "grainmedia-osdrv-gm8138", "herald", "hisi-gpio", "i2c-telemetry",

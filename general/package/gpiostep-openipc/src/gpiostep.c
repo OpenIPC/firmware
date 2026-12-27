@@ -69,6 +69,11 @@
 
 #include "gpiostep.h"
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)
+#include <linux/gpio/consumer.h>
+#define gpio_cansleep(gpio)	gpiod_cansleep(gpio_to_desc(gpio))
+#endif
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 17, 0)
 /* ktime_ms_delta() arrived in 3.17; the GK710x kernel is 3.4 */
 static inline s64 ktime_ms_delta(const ktime_t later, const ktime_t earlier)

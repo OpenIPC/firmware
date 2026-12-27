@@ -18,12 +18,24 @@ check_mem() {
 	reboot
 }
 
+detect_sensor() {
+	[ -z "$(fw_printenv -n sensor 2>/dev/null)" ] || return
+	sensor=$(ipcinfo --short-sensor 2>/dev/null)
+	if [ -z "$sensor" ]; then
+		logger -s -p daemon.warn -t fullhan "No sensor detected"
+		return
+	fi
+	fw_setenv sensor "$sensor" &&
+		logger -s -p daemon.info -t fullhan "Writing $sensor to U-Boot ENV"
+}
+
 case "$1" in
 	-i)
 		check_mem
 		# mdev does not load modules for devices that exist at boot
 		find /sys/devices -name modalias -exec cat {} + | sort -u |
 			xargs modprobe -qa
+		detect_sensor
 		;;
 	*)
 		echo "Usage: $0 -i"
