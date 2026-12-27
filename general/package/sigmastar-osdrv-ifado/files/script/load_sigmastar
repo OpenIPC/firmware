@@ -13,13 +13,15 @@ log() {
 	echo "load_sigmastar: $*" | logger -s -t OpenIPC
 }
 
-detect_sensor() {
+release_sensor() {
 	insmod $MODULE/sensor_config.ko
 	if [ -e /dev/srcfg ]; then
 		echo srcfg 0 1 1 0 1 1 > /dev/srcfg
 		rmmod sensor_config
 	fi
+}
 
+detect_sensor() {
 	SENSOR=$(ipcinfo -s)
 	if [ -n "$SENSOR" ]; then
 		fw_setenv sensor "$SENSOR"
@@ -53,7 +55,7 @@ insert_ko() {
 
 set_sensor() {
 	case $SENSOR in
-		sc2337p|sc431hai|sc4336p)
+		cv2003|sc2337p|sc431hai|sc4336p)
 			insmod $MODULE/sensor_${SENSOR}_mipi.ko chmap=1 lane_num=2
 			;;
 		*)
@@ -84,6 +86,8 @@ fi
 for m in $(lsmod | awk '/^sensor_/ {print $1}'); do
 	rmmod $m
 done
+
+release_sensor
 
 if [ -z "$1" ] || [ -z "$SENSOR" ]; then
 	log "autodetect sensor"
