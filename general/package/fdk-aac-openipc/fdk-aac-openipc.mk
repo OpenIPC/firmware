@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-FDK_AAC_OPENIPC_SITE = $(call github,widgetii,fdk-aac,$(FDK_AAC_OPENIPC_VERSION))
+FDK_AAC_OPENIPC_SITE = $(call github,OpenIPC,fdk-aac,$(FDK_AAC_OPENIPC_VERSION))
 FDK_AAC_OPENIPC_VERSION = tinification
 
 FDK_AAC_OPENIPC_LICENSE = fdk-aac license
