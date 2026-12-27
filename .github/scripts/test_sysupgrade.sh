@@ -1405,6 +1405,93 @@ else
 fi
 rm -rf "$SB/wdproc"
 
+# --- media modules unloaded for the memory they hold ------------------------
+mkdir -p "$SB/media/sys" "$SB/media/proc/77/fd"
+cat > "$SB/media/loader" <<'STUB'
+#!/bin/sh
+case "$1" in
+	-r)
+		echo "media unload" >> "$FLASH_LOG"
+		rmdir "$MEDIA_SYS"
+		printf 'MemAvailable: %d kB\n' "$MEDIA_FREES" > "$STUB_MEMINFO"
+		;;
+	*)
+		echo "media load" >> "$FLASH_LOG"
+		mkdir -p "$MEDIA_SYS"
+		;;
+esac
+STUB
+sed 's/-r)/-u)/' "$SB/media/loader" > "$SB/media/loader-no-unload"
+chmod +x "$SB/media/loader" "$SB/media/loader-no-unload"
+media_env() {
+    reset_env
+    mkdir -p "$SB/media/sys"
+    rm -f "$SB/media/proc/77/fd/5"
+    set_meminfo "$1"
+    STUB_DL_BYTES=8691055
+    RUN_ENV="MEDIA_SYS=$SB/media/sys MEDIA_LOADER=$SB/media/${3:-loader} MEDIA_FREES=$2 WDOG_PROC=$SB/media/proc"
+}
+media_did() { grep -q "^media $1" "$SB/tmp/flash.log"; }
+
+media_env 12000 14400
+run -z -k -r
+if media_did unload && ! printf '%s' "$OUT" | grep -q "Not enough memory to unpack"; then
+    ok "an unpack that would leave under 4 MB unloads the media modules first"
+else
+    bad "tight unpack -> expected the media modules unloaded, rc=$RC out='$OUT'"
+fi
+
+media_env 8192 10600
+run -z -k -r
+if media_did unload && ! printf '%s' "$OUT" | grep -q "Not enough memory to unpack"; then
+    ok "...and one that did not fit goes through on what they gave back"
+else
+    bad "short unpack -> expected it to pass after the unload, rc=$RC out='$OUT'"
+fi
+
+media_env 20000 22400
+run -z -k -r
+! media_did unload && ok "a camera with memory to spare keeps them loaded" \
+    || bad "enough memory -> the media modules must stay, out='$OUT'"
+
+media_env 20000 22400
+unset STUB_DL_BYTES
+run -z -k -r
+! media_did unload && ok "...also when the server does not tell the image's size" \
+    || bad "unknown size, enough memory -> the media modules must stay, out='$OUT'"
+
+media_env 10000 12400
+unset STUB_DL_BYTES
+run -z -k -r
+media_did unload && ok "an image of unknown size unloads them on a camera with little" \
+    || bad "unknown size, 10000 KB free -> expected the unload, out='$OUT'"
+
+media_env 12000 14400 loader-no-unload
+run -z -k -r
+! media_did unload && ! media_did load && ok "a loader without an unload is not run" \
+    || bad "a loader with no -r must not be called, log='$(cat "$SB/tmp/flash.log")'"
+
+media_env 12000 14400
+ln -sf /dev/mi_venc "$SB/media/proc/77/fd/5"
+run -z -k -r
+if ! media_did unload && printf '%s' "$OUT" | grep -q "a program is using them"; then
+    ok "modules a program holds open are left loaded"
+else
+    bad "/dev/mi_venc open -> expected no unload, rc=$RC out='$OUT'"
+fi
+
+media_env 8192 8300
+STUB_MAJESTIC_PID=901
+run -z -k -r
+if [ "$RC" -ne 0 ] && nothing_wrote && media_did unload &&
+    [ "$(logged_at "S95majestic stop")" -lt "$(logged_at "media unload")" ] &&
+    [ "$(logged_at "media load")" -lt "$(logged_at "S95majestic start")" ]; then
+    ok "a refusal loads them again: after majestic stopped, before it starts"
+else
+    bad "refused after an unload -> wrong order, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+rm -rf "$SB/media"
+
 # --- #2484: a builder device profile must not be traded for the generic image
 #
 # A builder per-device build stamps BUILD_PLATFORM=<soc>_<variant>_<device> and
