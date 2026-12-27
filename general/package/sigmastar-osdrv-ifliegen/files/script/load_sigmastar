@@ -29,7 +29,7 @@ detect_sensor() {
 		echo "srcfg 0 1 2 $1 $2 1" > /dev/srcfg 2>/dev/null || continue
 		usleep 20000
 		found=$(timeout -s KILL 3 ipcinfo -s 2>/dev/null)
-		[ -n "$(sensor_module "$found")" ] && break
+		[ -n "$(sensor_module "$(driver_name "$found")")" ] && break
 		found=
 	done
 	echo "srcfg 0 1 2 999 1 0" > /dev/srcfg 2>/dev/null
@@ -37,11 +37,22 @@ detect_sensor() {
 	echo "$found"
 }
 
+# OS03A10 answers with the ID ipcinfo knows as OS04A10. The driver and the
+# tuning file are named after the first, so that is the name to save.
+driver_name() {
+	echo "${1/os04a10/os03a10}"
+}
+
 sensor_name() {
-	name=$(fw_printenv -n sensor 2>/dev/null)
-	[ -n "$(sensor_module "$name")" ] && echo "$name" && return
+	saved=$(fw_printenv -n sensor 2>/dev/null)
+	name=$(driver_name "$saved")
+	if [ -n "$(sensor_module "$name")" ]; then
+		[ "$name" = "$saved" ] || fw_setenv sensor "$name"
+		echo "$name"
+		return
+	fi
 	[ -n "$name" ] && log "no driver for the saved sensor '$name'" >&2
-	name=$(detect_sensor)
+	name=$(driver_name "$(detect_sensor)")
 	if [ -n "$name" ]; then
 		log "found sensor $name" >&2
 		fw_setenv sensor "$name"
@@ -57,8 +68,7 @@ sensor_name() {
 }
 
 sensor_module() {
-	name=${1/os04a10/os03a10}
-	[ -e $MODULE/sensor_${name}_mipi.ko ] && echo sensor_${name}_mipi
+	[ -e $MODULE/sensor_${1}_mipi.ko ] && echo sensor_${1}_mipi
 }
 
 insert_ko() {
