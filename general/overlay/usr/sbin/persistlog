@@ -1,0 +1,72 @@
+#!/bin/sh
+# Mirror the syslogd in-RAM ring buffer to a file on a writable filesystem.
+# Enabled only when SYSLOG_FILE is set in /etc/default/syslogd; syslogd keeps
+# using -C so logread and the WebUI continue to work as before.
+
+[ -r /etc/default/syslogd ] && . /etc/default/syslogd
+[ -n "${SYSLOG_FILE:-}" ] || exit 0
+
+LOG_FILE=$SYSLOG_FILE
+SIZE_KB=${SYSLOG_FILE_SIZE:-16384}
+ROTATE=${SYSLOG_FILE_ROTATE:-4}
+LOG_DIR=$(dirname "$LOG_FILE")
+
+# /var/log is a symlink to tmpfs in many OpenIPC rootfs images; replace it
+# with a real directory so the mirror actually lands on persistent storage.
+if [ -L "$LOG_DIR" ]; then
+	rm -f "$LOG_DIR"
+	mkdir -p "$LOG_DIR"
+fi
+mkdir -p "$LOG_DIR" || exit 1
+chmod 0755 "$LOG_DIR"
+
+rotate() {
+	i=$ROTATE
+	while [ "$i" -gt 1 ]; do
+		prev=$((i - 1))
+		[ -f "$LOG_FILE.$prev" ] && mv -f "$LOG_FILE.$prev" "$LOG_FILE.$i"
+		i=$prev
+	done
+	[ -f "$LOG_FILE" ] && mv -f "$LOG_FILE" "$LOG_FILE.1"
+	: > "$LOG_FILE"
+	chmod 0640 "$LOG_FILE"
+}
+
+# Keep the previous boot's log; start a fresh current one.
+rotate
+
+# Wait for syslogd's shared-memory ring to exist.
+i=0
+while ! logread >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
+	i=$((i + 1))
+	sleep 1
+done
+
+child=
+cleanup() {
+	[ -n "$child" ] && kill "$child" 2>/dev/null
+	exit 0
+}
+trap cleanup TERM INT EXIT
+
+first=1
+while :; do
+	if [ "$first" = 1 ]; then
+		logread -F >> "$LOG_FILE" 2>/dev/null &
+	else
+		logread -f >> "$LOG_FILE" 2>/dev/null &
+	fi
+	lr=$!
+	child=$lr
+	first=0
+	while kill -0 "$lr" 2>/dev/null; do
+		sleep 15
+		size=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)
+		if [ "${size:-0}" -ge $((SIZE_KB * 1024)) ]; then
+			kill "$lr" 2>/dev/null
+			wait "$lr" 2>/dev/null
+			rotate
+			break
+		fi
+	done
+done

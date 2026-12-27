@@ -1,0 +1,42 @@
+#!/bin/sh
+
+DAEMON="/usr/sbin/persistlog"
+PIDFILE="/var/run/persistlog.pid"
+
+SYSLOG_FILE=
+[ -r /etc/default/syslogd ] && . /etc/default/syslogd
+
+start() {
+	[ -n "$SYSLOG_FILE" ] || { echo "Starting persistlog: disabled"; return 0; }
+	echo -n "Starting persistlog: "
+	start-stop-daemon -b -m -S -q -p "$PIDFILE" -x "$DAEMON"
+	case $? in
+		0) echo "OK"; return 0 ;;
+		1) echo "OK (already running)"; return 0 ;;
+		*) echo "FAIL"; return 1 ;;
+	esac
+}
+
+stop() {
+	echo -n "Stopping persistlog: "
+	if [ -s "$PIDFILE" ]; then
+		pid=$(cat "$PIDFILE")
+		kill "$pid" 2>/dev/null
+		i=0
+		while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 10 ]; do
+			i=$((i + 1))
+			sleep 1
+		done
+		if kill -0 "$pid" 2>/dev/null; then
+			kill -9 "$pid" 2>/dev/null
+		fi
+		rm -f "$PIDFILE"
+	fi
+	echo "OK"
+}
+
+case "$1" in
+	start|stop) "$1" ;;
+	restart|reload) stop; sleep 1; start ;;
+	*) echo "Usage: $0 {start|stop|restart|reload}"; exit 1 ;;
+esac
