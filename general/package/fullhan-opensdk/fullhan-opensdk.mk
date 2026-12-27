@@ -5,7 +5,7 @@
 ################################################################################
 
 FULLHAN_OPENSDK_SITE = $(call github,openipc,openfullhan,$(FULLHAN_OPENSDK_VERSION))
-FULLHAN_OPENSDK_VERSION = 65b0cf2d840d2d210daf5d2125b03fcee35fbbf8
+FULLHAN_OPENSDK_VERSION = 8f449d40112c9f4d0e1ae281a7f130dcf5ac2c69
 
 FULLHAN_OPENSDK_LICENSE = GPL-3.0
 FULLHAN_OPENSDK_LICENSE_FILES = LICENSE
@@ -32,7 +32,7 @@ define FULLHAN_OPENSDK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib/sensors $(TARGET_DIR)/etc/sensors
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(FULLHAN_OPENSDK_MEDIA_DIR)/*.so
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/sensors $(FULLHAN_OPENSDK_SENSOR_DIR)/*.so
-	for s in gc1054 gc2053 gc2083; do \
+	for s in gc1054 gc2053 gc2083 sc1345 sc2336; do \
 		echo built-in > $(TARGET_DIR)/etc/sensors/$${s}_mipi_attr.hex; \
 	done
 endef
