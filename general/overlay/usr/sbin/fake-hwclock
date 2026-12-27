@@ -66,9 +66,15 @@ interval() {
 	esac
 }
 
+# /dev/rtc0 is the kernel's RTC class; the Xiongmai SoCs' open_rtc has its
+# own /dev/rtc. It sets the system clock from the chip as it loads, on the
+# XM8520D and XM8536D every 10 minutes too: a chip left wrong takes ntpd's
+# time away again.
 save_rtc() {
-	[ -e /dev/rtc0 ] || return 0
-	hwclock -w -u -f /dev/rtc0 2> /dev/null
+	dev=/dev/rtc0
+	[ -e "$dev" ] || dev=/dev/rtc
+	[ -e "$dev" ] || return 0
+	hwclock -w -u -f "$dev" 2> /dev/null
 	[ -e "$RTC_OFFSET" ] || return 0
 	# A second or two of drift is not worth a flash write
 	new=$(cat "$RTC_OFFSET" 2> /dev/null) || return 0
