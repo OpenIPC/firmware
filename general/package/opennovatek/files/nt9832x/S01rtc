@@ -1,0 +1,85 @@
+#!/bin/sh
+#
+# A battery-backed BM8563 (PCF8563-compatible) on I2C 0 at 0x51, as the
+# AHB8008R-LME-NVT (NT98321) has. The board's device tree has no node for
+# it, so the kernel's rtc-pcf8563 is given the device here, and the clock is
+# read from it: the kernel's own read at boot (RTC_HCTOSYS) ran before the
+# device existed. Before S02fakehwclock, which reads and writes rtc0 too
+# (its restore is forward-only, its saves write the clock back with
+# hwclock -w, after an NTP sync and at shutdown). A board without the chip,
+# or a kernel without the driver, is left alone.
+
+BUS=0
+ADDR=0x51
+DEV=/sys/bus/i2c/devices/$BUS-00${ADDR#0x}
+
+# the rtc device the pcf8563 became
+rtc_dev() {
+	for r in "$DEV"/rtc/rtc*; do
+		[ -e "$r" ] && echo "/dev/${r##*/}" && return 0
+	done
+	return 1
+}
+
+# in_bcd VALUE MASK LOW HIGH: the register's BCD digits are LOW..HIGH
+in_bcd() {
+	v=$(($1 & $2))
+	[ $((v & 15)) -le 9 ] || return 1
+	v=$((v / 16 * 10 + v % 16))
+	[ "$v" -ge "$3" ] && [ "$v" -le "$4" ]
+}
+
+# An answer at 0x51 may be a 24Cxx EEPROM's as well (0x50-0x57), which
+# hwclock -w would then write into: the registers must read as the clock's.
+# Control/status 2 has its top three bits 0; the date and time are BCD in
+# their ranges, unless the chip says that it lost power (VL, bit 7 of the
+# seconds: they may be anything then, and NTP sets them).
+is_pcf8563() {
+	regs=
+	for r in 0x01 0x02 0x03 0x04 0x05 0x07 0x08; do
+		v=$(i2cget -f -y "$BUS" "$ADDR" $r 2> /dev/null) || return 1
+		case "$v" in 0x[0-9a-fA-F]*) ;; *) return 1 ;; esac
+		regs="$regs $v"
+	done
+	set -- $regs
+	[ $(($1 & 0xe0)) -eq 0 ] || return 1
+	[ $(($2 & 0x80)) -eq 0 ] || return 0
+	in_bcd "$2" 0x7f 0 59 && in_bcd "$3" 0x7f 0 59 && in_bcd "$4" 0x3f 0 23 &&
+		in_bcd "$5" 0x3f 1 31 || return 1
+	in_bcd "$7" 0xff 0 99 && in_bcd "$6" 0x1f 1 12 && return 0
+	# As the stock firmware sets it: years from 1900 (2026 is 0xc6), months
+	# from 0. The kernel would read it a month early: written over as the
+	# standard has it.
+	in_bcd "$7" 0xff 100 159 && y=$((v - 100)) && in_bcd "$6" 0x1f 0 11 && m=$((v + 1)) || return 1
+	i2cset -f -y "$BUS" "$ADDR" 0x07 $((m / 10 * 16 + m % 10)) &&
+		i2cset -f -y "$BUS" "$ADDR" 0x08 $((y / 10 * 16 + y % 10))
+}
+
+start() {
+	[ -d /sys/bus/i2c/drivers/rtc-pcf8563 ] || return 0
+	if [ ! -e "$DEV" ]; then
+		is_pcf8563 || return 0
+		echo pcf8563 "$ADDR" > /sys/bus/i2c/devices/i2c-$BUS/new_device || return 1
+	fi
+	rtc=$(rtc_dev) || {
+		echo "rtc: pcf8563 at $BUS-$ADDR did not register" >&2
+		return 1
+	}
+	if hwclock -s -u -f "$rtc" 2> /dev/null; then
+		echo "rtc: system clock set from $rtc: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
+	else
+		echo "rtc: $rtc has no valid time (battery low or never set)"
+	fi
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		;;
+	*)
+		echo "Usage: $0 {start|stop}"
+		exit 1
+		;;
+esac

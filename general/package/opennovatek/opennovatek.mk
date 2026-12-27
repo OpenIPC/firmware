@@ -51,6 +51,13 @@ OPENNOVATEK_KMOD_DST = $(TARGET_DIR)/lib/modules/$(LINUX_VERSION_PROBED)/novatek
 OPENNOVATEK_LOAD_SCRIPT = $(firstword $(wildcard \
 	$(OPENNOVATEK_PKGDIR)/files/$(OPENIPC_SOC_MODEL)/load_novatek \
 	$(OPENNOVATEK_PKGDIR)/files/$(OPENIPC_SOC_FAMILY)/load_novatek))
+# A family's boards' external RTC, made at boot where the chip answers
+# (files/<family>/S01rtc: the NT98321 DVRs' BM8563, absent from their
+# device trees).
+OPENNOVATEK_RTC_SCRIPT = $(wildcard $(OPENNOVATEK_PKGDIR)/files/$(OPENIPC_SOC_FAMILY)/S01rtc)
+# The family's interrupts spread over its cores (files/<family>/S41irq:
+# NA51068's Ethernet on CPU1), after the network is up.
+OPENNOVATEK_IRQ_SCRIPT = $(wildcard $(OPENNOVATEK_PKGDIR)/files/$(OPENIPC_SOC_FAMILY)/S41irq)
 
 define OPENNOVATEK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(OPENNOVATEK_KMOD_DST)
@@ -61,6 +68,8 @@ define OPENNOVATEK_INSTALL_TARGET_CMDS
 	done
 	test -n "$(OPENNOVATEK_LOAD_SCRIPT)"
 	$(INSTALL) -m 755 -D $(OPENNOVATEK_LOAD_SCRIPT) $(TARGET_DIR)/usr/bin/load_novatek
+	$(if $(OPENNOVATEK_RTC_SCRIPT),$(INSTALL) -m 755 -D $(OPENNOVATEK_RTC_SCRIPT) $(TARGET_DIR)/etc/init.d/S01rtc)
+	$(if $(OPENNOVATEK_IRQ_SCRIPT),$(INSTALL) -m 755 -D $(OPENNOVATEK_IRQ_SCRIPT) $(TARGET_DIR)/etc/init.d/S41irq)
 	for m in $$(sed -n '/^MODULES="/,/^"/p' $(OPENNOVATEK_LOAD_SCRIPT) | \
 			sed '1d;$$d' | awk 'NF { sub(/^[?]/, "", $$1); print $$1 }'); do \
 		test -f $(OPENNOVATEK_KMOD_DST)/open_$$m.ko || { \

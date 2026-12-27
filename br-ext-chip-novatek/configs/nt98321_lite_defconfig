@@ -3,7 +3,7 @@ BR2_arm=y
 BR2_cortex_a9=y
 BR2_ARM_ENABLE_NEON=y
 BR2_ARM_ENABLE_VFP=y
-BR2_ARM_FPU_VFPV3=y
+BR2_ARM_FPU_NEON=y
 BR2_ARM_INSTRUCTIONS_THUMB2=y
 
 # Toolchain
@@ -68,6 +68,8 @@ BR2_PACKAGE_YAML_CLI=y
 
 # Media: OpenIPC/opennovatek's open modules, load_novatek, and libhdal
 BR2_PACKAGE_OPENNOVATEK=y
+# vigil's own detection of the cameras (Alarm > Recorder events) on the CNN
+BR2_PACKAGE_NVTNPU_MODELS=y
 # vigil, the DVR/NVR application: cameras decoded to HDMI through libhdal
 BR2_PACKAGE_VIGIL=y
 BR2_PACKAGE_VIGIL_RAID=y

@@ -1,0 +1,30 @@
+#!/bin/sh
+#
+# NA51068 (NT98321, NT98323) has two Cortex-A9 cores, and every interrupt
+# lands on CPU0. A recorder takes about 3000 packets a second from its
+# cameras (measured on an NT98321 with nine NETIP cameras): the Ethernet
+# interrupt and the receive softirq it raises (the TCP work for every
+# segment) then compete on CPU0 with the display's interrupt and the
+# programs, while CPU1 idles more. The Ethernet's interrupt goes to CPU1;
+# its softirq follows it. A single-core part is left alone.
+
+start() {
+	[ "$(grep -c '^processor' /proc/cpuinfo)" -gt 1 ] || return 0
+	irq=$(awk '/DWC_ETH_QOS/ { sub(":", "", $1); print $1; exit }' /proc/interrupts)
+	[ -n "$irq" ] && [ -w "/proc/irq/$irq/smp_affinity" ] || return 0
+	if echo 2 > "/proc/irq/$irq/smp_affinity"; then
+		echo "irq: Ethernet (IRQ $irq) on CPU1"
+	fi
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		;;
+	*)
+		echo "Usage: $0 {start|stop}"
+		exit 1
+		;;
+esac
