@@ -1,0 +1,57 @@
+diff --git a/tools/env/fw_env.c b/tools/env/fw_env.c
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -1815,13 +1815,14 @@ static int detect_env_mmc(void) {
+ 	return 1;
+ }
+ 
+-static int env_valid_at(const char *devname, off_t off, size_t len)
++static int env_valid_at(const char *devname, off_t off, size_t len, int redundant)
+ {
+ 	char *buf;
+ 	ssize_t n;
+ 	int fd, ok;
++	size_t header_size = CRC_SZ + (redundant ? 1 : 0);
+ 
+-	if (!devname || len <= CRC_SZ)
++	if (!devname || len <= header_size)
+ 		return 0;
+ 	fd = open(devname, O_RDONLY);
+ 	if (fd < 0)
+@@ -1830,7 +1831,7 @@ static int env_valid_at(const char *devname, off_t off, size_t len)
+ 	n = buf ? pread(fd, buf, len, off) : -1;
+ 	close(fd);
+ 	ok = n == (ssize_t)len &&
+-	     crc32(0, (uint8_t *)buf + CRC_SZ, len - CRC_SZ) == *(uint32_t *)buf;
++	     crc32(0, (uint8_t *)buf + header_size, len - header_size) == *(uint32_t *)buf;
+ 	free(buf);
+ 	return ok;
+ }
+@@ -1897,7 +1898,7 @@ static int detect_env(void) {
+ 	if (detect_env_pass(1))
+ 		return 1;
+ 	if (detect_env_pass(0))
+-		return env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0));
++		return env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0), 0);
+ 	return detect_env_mmc();
+ }
+ 
+@@ -1910,8 +1911,16 @@ static int parse_config(struct env_opts *opts)
+ 
+ #if defined(CONFIG_FILE)
+ 	/* Fills in DEVNAME(), ENVSIZE(), DEVESIZE(). Or don't. */
+-	if (get_config(opts->config_file) ||
+-	    !env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0))) {
++	int configured = !get_config(opts->config_file);
++
++	if (configured && have_redund_env) {
++		if (!env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0), 1) &&
++		    !env_valid_at(DEVNAME(1), DEVOFFSET(1), ENVSIZE(1), 1)) {
++			fprintf(stderr, "No valid redundant U-Boot environment found\n");
++			return -1;
++		}
++	} else if (!configured ||
++		   !env_valid_at(DEVNAME(0), DEVOFFSET(0), ENVSIZE(0), 0)) {
+ 		have_redund_env = 0;
+ 		if (!detect_env()) {
+ 			fprintf(stderr, "No valid U-Boot environment found\n");
