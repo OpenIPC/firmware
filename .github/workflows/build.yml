@@ -345,8 +345,9 @@ jobs:
           # stale tarball and the nightly silently ships an old version. This is what
           # desynced majestic-webui from majestic (blanking settings labels; later a t31
           # lite image shipped a pre-x-groups majestic vs the current webui — "No
-          # settings groups in schema"). Drop both naming forms so buildroot re-fetches:
+          # settings groups in schema"). Drop every naming form so buildroot re-fetches:
           #   - dash:  <pkg>-<ref>.tar.gz   e.g. majestic-webui-dist.tar.gz
+          #   - git:   <pkg>-<ref>-br1.tar.gz e.g. vigil-HEAD-br1.tar.gz (a git clone)
           #   - dot:   <pkg>.<ref>.tar.bz2  e.g. majestic.t31.lite.master.tar.bz2
           # The dot form is majestic's S3 tarball — it LOOKS S3-pinned but is a moving
           # `master` build re-uploaded every majestic CI run, with no .hash to force a
@@ -358,7 +359,7 @@ jobs:
           # anything else is a real error that reaches the log.
           if [ -d "${BR2_DL_DIR}" ]; then
             find "${BR2_DL_DIR}" -type f -regextype posix-extended \
-              -regex '.*[-.](HEAD|master|main|dist)\.tar\.(gz|bz2|xz)' \
+              -regex '.*[-.](HEAD|master|main|dist)(-br[0-9]+)?\.tar\.(gz|bz2|xz)' \
               -print -delete
             # And the kernel, which the pattern above cannot see. Every board
             # fetches it from openipc/linux/archive/<branch>.tar.gz -- 122 of the
