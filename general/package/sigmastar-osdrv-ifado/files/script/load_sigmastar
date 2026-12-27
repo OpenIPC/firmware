@@ -55,7 +55,7 @@ insert_ko() {
 
 set_sensor() {
 	case $SENSOR in
-		sc2337p|sc431hai|sc4336p)
+		cv2003|sc2337p|sc431hai|sc4336p)
 			insmod $MODULE/sensor_${SENSOR}_mipi.ko chmap=1 lane_num=2
 			;;
 		*)
