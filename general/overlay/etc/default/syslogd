@@ -36,8 +36,10 @@
 # Persistent mirror of the in-RAM ring on a writable filesystem, in addition
 # to logread/WebUI. Leave unset to keep the default RAM-only behaviour.
 # The file is rotated at SYSLOG_FILE_SIZE KiB, keeping SYSLOG_FILE_ROTATE old
-# files. Requires a writable rootfs (e.g. ext4 on eMMC); if /var/log is the
-# stock symlink to tmpfs, the first enabled boot replaces it with a directory.
+# files, so the filesystem needs room for the whole set. Requires a writable
+# rootfs (e.g. ext4 on eMMC); if /var/log is the stock symlink to tmpfs, the
+# first enabled boot replaces it with a directory -- persistlog refuses to do
+# that when the filesystem does not have the room, and stays RAM-only.
 #SYSLOG_FILE=/var/log/messages
-#SYSLOG_FILE_SIZE=16384
+#SYSLOG_FILE_SIZE=2048
 #SYSLOG_FILE_ROTATE=4
