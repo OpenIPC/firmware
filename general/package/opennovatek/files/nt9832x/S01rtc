@@ -45,7 +45,14 @@ is_pcf8563() {
 	[ $(($1 & 0xe0)) -eq 0 ] || return 1
 	[ $(($2 & 0x80)) -eq 0 ] || return 0
 	in_bcd "$2" 0x7f 0 59 && in_bcd "$3" 0x7f 0 59 && in_bcd "$4" 0x3f 0 23 &&
-		in_bcd "$5" 0x3f 1 31 && in_bcd "$6" 0x1f 1 12 && in_bcd "$7" 0xff 0 99
+		in_bcd "$5" 0x3f 1 31 || return 1
+	in_bcd "$7" 0xff 0 99 && in_bcd "$6" 0x1f 1 12 && return 0
+	# As the stock firmware sets it: years from 1900 (2026 is 0xc6), months
+	# from 0. The kernel would read it a month early: written over as the
+	# standard has it.
+	in_bcd "$7" 0xff 100 159 && y=$((v - 100)) && in_bcd "$6" 0x1f 0 11 && m=$((v + 1)) || return 1
+	i2cset -f -y "$BUS" "$ADDR" 0x07 $((m / 10 * 16 + m % 10)) &&
+		i2cset -f -y "$BUS" "$ADDR" 0x08 $((y / 10 * 16 + y % 10))
 }
 
 start() {
