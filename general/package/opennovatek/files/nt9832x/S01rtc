@@ -21,11 +21,37 @@ rtc_dev() {
 	return 1
 }
 
+# in_bcd VALUE MASK LOW HIGH: the register's BCD digits are LOW..HIGH
+in_bcd() {
+	v=$(($1 & $2))
+	[ $((v & 15)) -le 9 ] || return 1
+	v=$((v / 16 * 10 + v % 16))
+	[ "$v" -ge "$3" ] && [ "$v" -le "$4" ]
+}
+
+# An answer at 0x51 may be a 24Cxx EEPROM's as well (0x50-0x57), which
+# hwclock -w would then write into: the registers must read as the clock's.
+# Control/status 2 has its top three bits 0; the date and time are BCD in
+# their ranges, unless the chip says that it lost power (VL, bit 7 of the
+# seconds: they may be anything then, and NTP sets them).
+is_pcf8563() {
+	regs=
+	for r in 0x01 0x02 0x03 0x04 0x05 0x07 0x08; do
+		v=$(i2cget -f -y "$BUS" "$ADDR" $r 2> /dev/null) || return 1
+		case "$v" in 0x[0-9a-fA-F]*) ;; *) return 1 ;; esac
+		regs="$regs $v"
+	done
+	set -- $regs
+	[ $(($1 & 0xe0)) -eq 0 ] || return 1
+	[ $(($2 & 0x80)) -eq 0 ] || return 0
+	in_bcd "$2" 0x7f 0 59 && in_bcd "$3" 0x7f 0 59 && in_bcd "$4" 0x3f 0 23 &&
+		in_bcd "$5" 0x3f 1 31 && in_bcd "$6" 0x1f 1 12 && in_bcd "$7" 0xff 0 99
+}
+
 start() {
 	[ -d /sys/bus/i2c/drivers/rtc-pcf8563 ] || return 0
 	if [ ! -e "$DEV" ]; then
-		# the chip answers: its control/status 2 register reads back
-		i2cget -f -y "$BUS" "$ADDR" 0x01 > /dev/null 2>&1 || return 0
+		is_pcf8563 || return 0
 		echo pcf8563 "$ADDR" > /sys/bus/i2c/devices/i2c-$BUS/new_device || return 1
 	fi
 	rtc=$(rtc_dev) || {
