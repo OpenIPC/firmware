@@ -1,0 +1,9 @@
+config BR2_PACKAGE_INGENIC_OSDRV_A1
+	bool "ingenic-osdrv-a1"
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_INGENIC_OPENSDK
+	help
+	  ingenic-osdrv-a1 - loads openingenic's media drivers for the A1:
+	  the H.264/H.265 decoder, the scaler and the JPEG encoder
+
+	  https://openipc.org

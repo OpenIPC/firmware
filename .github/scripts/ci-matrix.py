@@ -170,6 +170,7 @@ ALL_BOARDS = [
     "ssc337de_ultimate", "ssr621q_ultimate", "ssc30kd_ultimate", "ssc30kq_ultimate", "ssc338q_ultimate", "ssc377d_ultimate",
     "ssc378de_ultimate",
     "t20_ultimate", "t21_ultimate", "t31_ultimate", "t40_ultimate", "t41_ultimate",
+    "a1_ultimate",
     "hi3516av100_ultimate", "hi3516dv100_ultimate", "hi3518ev200_ultimate",
     "hi3516cv300_ultimate", "hi3516ev200_ultimate", "hi3516ev300_ultimate",
     "nt98566_ultimate",

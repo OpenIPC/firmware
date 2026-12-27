@@ -1,0 +1,9 @@
+config BR2_PACKAGE_INGENIC_A1MEDIA
+	bool "ingenic-a1media"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_INGENIC_OSDRV_A1
+	help
+	  ingenic-a1media - openingenic's library for the A1's video decoder,
+	  scaler and display, and the a1-play and a1-decode tools
+
+	  https://github.com/OpenIPC/openingenic
