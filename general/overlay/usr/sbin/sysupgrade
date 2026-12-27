@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.105
+scr_version=1.0.106
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2305,6 +2305,7 @@ majestic_short_for_archive() {
 	need=$(archive_unpack_kb "$archive") || return 1
 	usable_ram || return 1
 	need=$((need + UNPACK_RESERVE_KB))
+	media_unloadable && need=$((need + MEDIA_ROOM_KB))
 	[ "$need" -lt "$ram_kb" ] && return 1
 	majestic_short_kb=$((need - ram_kb))
 }
@@ -2397,6 +2398,43 @@ stop_majestic_for_memory() {
 	majestic_stopped=1
 	sync
 	echo 3 > /proc/sys/vm/drop_caches
+	return 0
+}
+
+# What an unpack should leave free on a camera whose media modules can be
+# unloaded for it. An ssc385 (28 MB) that passed with 400 KB to spare thrashed
+# until its power was cut.
+MEDIA_ROOM_KB=${MEDIA_ROOM_KB:-4096}
+MEDIA_SYS=${MEDIA_SYS:-/sys/module/mi_sys}
+MEDIA_LOADER=${MEDIA_LOADER:-/usr/bin/load_sigmastar}
+
+# Loaded, by a loader that has an unload: without one, -r would load.
+media_unloadable() {
+	[ -d "$MEDIA_SYS" ] && grep -qE '^[[:space:]]*-r\)' "$MEDIA_LOADER" 2>&3
+}
+
+unload_media_modules() {
+	media_unloadable || return 1
+	if ls -l "$WDOG_PROC"/[0-9]*/fd 2>&3 | grep -q ' /dev/mi_'; then
+		echo_c 33 "The media modules stay loaded: a program is using them."
+		return 1
+	fi
+	echo_c 33 "Unloading the media modules, for the memory they hold."
+	media_unloaded=1
+	"$MEDIA_LOADER" -r >/dev/null 2>&1
+	sync
+	echo 3 > /proc/sys/vm/drop_caches
+}
+
+# Before a step that takes $1 KB: majestic and the media modules go when it
+# would leave less than MEDIA_ROOM_KB.
+media_make_room() {
+	local short
+	media_unloadable && usable_ram || return 0
+	short=$(($1 + MEDIA_ROOM_KB - ram_kb))
+	[ "$short" -gt 0 ] || return 0
+	[ -z "$(pidof majestic 2>&3)" ] || stop_majestic_for_memory "$short"
+	unload_media_modules
 	return 0
 }
 
@@ -2637,6 +2675,8 @@ check_unpack_ram() {
 		# the media zone if its capacity beats OS RAM, checking the zone before
 		# stopping majestic so a small zone never drops the WebUI log, and
 		# keeping the same RAM reserve check as the known-size path.
+		# The size of a large image stands in for the one nobody told.
+		[ -n "$(pidof majestic 2>&3)" ] || media_make_room 8192
 		mmz_stage_possible || return 0
 		usable_ram || return 0
 		avail=$ram_kb
@@ -2684,6 +2724,11 @@ CMA (MMZ) area, so that is not counted."
 		avail=$ram_kb
 		[ $((UNPACK_RESERVE_KB + stage)) -lt "$avail" ] && stage_in_mmz "$need" && return 0
 	fi
+	if media_unloadable; then
+		media_make_room "$want"
+		usable_ram || return 0
+		avail=$ram_kb
+	fi
 	[ "$want" -lt "$avail" ] && return 0
 	# --vigil: the NVR application holds RAM too; it goes before majestic.
 	if [ "1" = "$vigil_update" ] && [ "1" != "$vigil_stopped" ]; then
@@ -2718,7 +2763,10 @@ the flash phase runs from"
 # keeps its log; without, it is stopped now, as it would have been.
 majestic_make_room() {
 	local want=$((4096 + FLASH_RAM_FLOOR_KB))
-	[ "1" = "$mmz_stage_mounted" ] || return 0
+	if [ "1" != "$mmz_stage_mounted" ]; then
+		media_make_room "$FLASH_RAM_FLOOR_KB"
+		return 0
+	fi
 	usable_ram || return 0
 	need_handoff && want=$((want + $(ramfs_stage_kb)))
 	[ "$ram_kb" -ge "$want" ] && return 0
@@ -3582,6 +3630,11 @@ restore_resources() {
 	release_vm_for_flash
 	# Best effort: a /tmp still holding more than the old cap keeps the new one.
 	[ -n "$tmp_cap_kb" ] && mount -o remount,size=${tmp_cap_kb}k /tmp 2>&3
+	if [ "1" = "$media_unloaded" ]; then
+		media_unloaded=
+		"$MEDIA_LOADER" -i >/dev/null 2>&1 ||
+			echo_c 31 "The media modules did not load again: reboot the camera to get its video back."
+	fi
 	[ "1" = "$services_stopped" ] || return 0
 	echo_c 37 "\nRestarting the services stopped for the upgrade"
 	local s
