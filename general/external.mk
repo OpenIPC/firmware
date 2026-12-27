@@ -88,6 +88,26 @@ ROOTFS_UBI_PRE_GEN_HOOKS += OPENIPC_UBI_ROOTFS_HEADROOM
 UBI_UBINIZE_CONFIG_FILE_PATH = $(OPENIPC_UBINIZE_CFG)
 endif
 
+# Buildroot appends a device tree to a uImage only if its name has no directory,
+# and calls the result uImage.<name>. Mainline kernels keep them in a directory
+# per vendor, and here everything takes uImage. The name and the addresses are
+# those of the uImage the kernel build made.
+ifeq ($(BR2_LINUX_KERNEL_APPENDED_UIMAGE),y)
+define LINUX_APPEND_DTB
+	cd $(LINUX_ARCH_PATH)/boot && \
+	dtb=$(firstword $(LINUX_DTS_NAME)) && out=uImage.$${dtb##*/} && \
+	cat zImage dts/$$dtb.dtb > zImage.$${dtb##*/} && \
+	args=$$($(MKIMAGE) -l uImage | sed -n -e 's/Image Name:[ ]*\(.*\)/-n \1/p' \
+		-e 's/Load Address:/-a/p' -e 's/Entry Point:/-e/p') && \
+	$(MKIMAGE) -A $(MKIMAGE_ARCH) -O linux -T kernel -C none $$args \
+		-d zImage.$${dtb##*/} $$out
+endef
+define OPENIPC_LINUX_UIMAGE_NAME
+	mv -f $(BINARIES_DIR)/uImage.$(notdir $(firstword $(LINUX_DTS_NAME))) $(BINARIES_DIR)/uImage
+endef
+LINUX_POST_INSTALL_IMAGES_HOOKS += OPENIPC_LINUX_UIMAGE_NAME
+endif
+
 # linux.mk passes INSTALL_MOD_STRIP=1, which the kernel turns into
 # `strip --strip-debug`: every module still ships its full .symtab/.strtab.
 # Any other value is handed to strip as its options, and --strip-unneeded keeps
