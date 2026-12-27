@@ -32,8 +32,12 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	  Axera and Rockchip, whose U-Boot keeps the counter in the last page
 	  of Linux's memory and reserves it in the kernel's tree as
 	  bootcount@<addr>, with ramoops below it where the tree has none;
-	  and HiSilicon's Hi3521D, Hi3520D V400, Hi3536C and Hi3536D, whose
-	  kernels reserve both in their trees).
+	  HiSilicon's Hi3521D, Hi3520D V400, Hi3536C and Hi3536D, whose
+	  kernels reserve both in their trees; and the older HiSilicon
+	  recorders, Hi3520D V200 and V300, Hi3521, Hi3521A, Hi3531A, Hi3535
+	  and Hi3536, whose 3.x kernels have no tree: they keep the counter's
+	  page themselves and name it "bootcount" in /proc/iomem; no pstore
+	  there yet).
 
 	  Ships five pieces, none of which touch flash:
 
@@ -53,7 +57,6 @@ config BR2_PACKAGE_OPENIPC_FAILSAFE
 	      its log for failsafe-rescue and S98crashlog to keep.
 
 	  Enable it only on boards that reserve the counter; the address is
-	  read from the command line or the board DTS, so on an image that
-	  has neither
-	  the counter writes are a safe no-op, but the scripts are dead
-	  weight there and cost rootfs space.
+	  read from the command line, the board DTS or /proc/iomem, so on an
+	  image that has none of them the counter writes are a safe no-op,
+	  but the scripts are dead weight there and cost rootfs space.

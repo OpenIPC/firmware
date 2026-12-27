@@ -4,12 +4,12 @@
 #
 # It writes physical memory, so what matters most is where it does NOT write:
 # only at an address the bootloader named on the kernel command line
-# (bootcount=0x<addr>), and there only over a word that holds the counter, or
-# one the device tree reserves (bootcount@<addr>); nowhere when there is
-# neither.
+# (bootcount=0x<addr>), or of a page the kernel names "bootcount" in
+# /proc/iomem, and there only over a word that holds the counter, or one the
+# device tree reserves (bootcount@<addr>); nowhere when there is none of them.
 #
-# Run the real script against a sandboxed command line and device tree, with a
-# devmem that records its arguments. Pure shell, no root, runs in a second.
+# Run the real script against a sandboxed command line, device tree and
+# iomem, with a devmem that records its arguments. Pure shell, no root, runs in a second.
 
 set -u
 
@@ -25,8 +25,9 @@ trap 'rm -rf "$SB"' EXIT
 mkdir -p "$SB/bin" "$SB/dt/reserved-memory"
 
 sed -e "s|/proc/cmdline|$SB/cmdline|g" \
+    -e "s|/proc/iomem|$SB/iomem|g" \
     -e "s|/sys/firmware/devicetree/base|$SB/dt|g" "$SRC" > "$SB/bootcount-clear"
-for p in /proc/cmdline /sys/firmware/devicetree/base; do
+for p in /proc/cmdline /proc/iomem /sys/firmware/devicetree/base; do
     grep -q "$p" "$SRC" || bad "$p is gone from bootcount-clear; this test is testing nothing there"
 done
 
@@ -44,12 +45,18 @@ exit \${DEVMEM_RC:-0}
 EOF2
 chmod +x "$SB/bin/devmem"
 
-# run <cmdline> [dt node]: what devmem was called with, and the exit status
+# run <cmdline> [dt node] [iomem line]: what devmem was called with, and the exit status
 run() {
     : > "$SB/log"
     echo "$1" > "$SB/cmdline"
     rm -rf "$SB/dt/reserved-memory"/*
     [ -n "${2:-}" ] && mkdir "$SB/dt/reserved-memory/$2"
+    {
+        echo "80000000-85ffffff : System RAM"
+        echo "  80008000-805fffff : Kernel text"
+        [ -n "${3:-}" ] && echo "$3"
+        echo "  80640000-806b1f2f : Kernel data"
+    } > "$SB/iomem"
     PATH="$SB/bin:$PATH" sh "$SB/bootcount-clear"
     rc=$?
     got=$(cat "$SB/log")
@@ -101,6 +108,33 @@ check "lower-case magic" "0x27fff000 32 0" 0
 
 READ_RC=1 run "bootcount=0x27fff000"
 check "a word that cannot be read is reported, not written" "" 1
+
+page="  81f20000-81f20fff : bootcount"
+run "console=ttyAMA0" "" "$page"
+check "the page a kernel with no device tree names" "0x81f20000 32 0" 0
+
+run "bootcount=0x27fff000" "" "$page"
+check "the command line wins over the page" "0x27fff000 32 0" 0
+
+run "console=ttyAMA0" "bootcount@42f00000" "$page"
+check "the node wins over the page" "0x42f00000 32 0" 0
+
+run "console=ttyAMA0" "" "  81f20000-81f20fff : bootcount old"
+check "a page named otherwise: nothing written" "" 0
+
+WORD=0x00000000 run "console=ttyAMA0" "" "$page"
+check "the page's word already cleared: nothing written" "" 0
+
+WORD=0xE92D4000 run "console=ttyAMA0" "" "$page"
+check "the page's word is not the counter: nothing written" "" 0
+
+DEVMEM_RC=1 run "console=ttyAMA0" "" "$page"
+check "a failed write to the page is reported" "0x81f20000 32 0" 1
+
+rm "$SB/iomem"
+: > "$SB/log"
+PATH="$SB/bin:$PATH" sh "$SB/bootcount-clear"; rc=$?; got=$(cat "$SB/log")
+check "no iomem: nothing written" "" 0
 
 [ "$fail" -eq 0 ] && echo "all bootcount-clear tests passed"
 exit "$fail"
