@@ -1,0 +1,18 @@
+#!/bin/sh
+
+case "$1" in
+	start)
+		echo "Loading media modules..."
+		for module in vdec-a1 scaler-a1 jpeg-a1; do
+			modprobe "$module" || echo "$module did not load"
+		done
+		;;
+
+	stop)
+		;;
+
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac
