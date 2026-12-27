@@ -5,7 +5,7 @@
 ################################################################################
 
 FULLHAN_OPENSDK_SITE = $(call github,openipc,openfullhan,$(FULLHAN_OPENSDK_VERSION))
-FULLHAN_OPENSDK_VERSION = 7ee3015a833ca0e13672534caf7f304e76222312
+FULLHAN_OPENSDK_VERSION = ea470ef0ad60c07968c2aa41eff59808ed8d3cd3
 
 FULLHAN_OPENSDK_LICENSE = GPL-3.0
 FULLHAN_OPENSDK_LICENSE_FILES = LICENSE
@@ -13,6 +13,33 @@ FULLHAN_OPENSDK_LICENSE_FILES = LICENSE
 # After the family's vendor package, so a library built here wins over a
 # prebuilt one of the same name.
 FULLHAN_OPENSDK_DEPENDENCIES = fullhan-osdrv-$(OPENIPC_SOC_FAMILY)
+
+ifeq ($(OPENIPC_SOC_FAMILY),fh8626)
+
+FULLHAN_OPENSDK_MEDIA_DIR = $(@D)/libraries/media/fh8626v100
+FULLHAN_OPENSDK_SENSOR_DIR = $(@D)/libraries/sensor/fh8626v100
+FULLHAN_OPENSDK_MODULE_SUBDIRS = kernel/fh8626v100
+
+define FULLHAN_OPENSDK_BUILD_CMDS
+	$(foreach d,$(FULLHAN_OPENSDK_MEDIA_DIR) $(FULLHAN_OPENSDK_SENSOR_DIR),
+		$(TARGET_MAKE_ENV) CFLAGS="$(TARGET_CFLAGS)" LDFLAGS="$(TARGET_LDFLAGS)" \
+			$(MAKE) -C $(d) CC="$(TARGET_CC)"
+	)
+endef
+
+# majestic wants a tuning file for the sensor; the values here are built in
+define FULLHAN_OPENSDK_INSTALL_TARGET_CMDS
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib/sensors $(TARGET_DIR)/etc/sensors
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(FULLHAN_OPENSDK_MEDIA_DIR)/*.so
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/sensors $(FULLHAN_OPENSDK_SENSOR_DIR)/*.so
+	for s in gc1054 gc2053 gc2083; do \
+		echo built-in > $(TARGET_DIR)/etc/sensors/$${s}_mipi_attr.hex; \
+	done
+endef
+
+$(eval $(kernel-module))
+
+else
 
 # Sensors built for each family, by directory under libraries/sensor/.
 FULLHAN_OPENSDK_SENSORS_fh8852v100 = galaxycore_gc4653 soi_jxk05
@@ -38,5 +65,7 @@ define FULLHAN_OPENSDK_INSTALL_TARGET_CMDS
 		$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(FULLHAN_OPENSDK_SENSOR_DIR)/$(s)/*_attr.hex
 	)
 endef
+
+endif
 
 $(eval $(generic-package))

@@ -32,6 +32,15 @@ fi
 # does itself.
 "$(dirname "$0")/post-image-arm64-uimage.sh" "${BINARIES_DIR}"
 
+# A kernel whose own uImage carries no DTB: Buildroot's zImage with it appended.
+for f in "${BINARIES_DIR}"/zImage.*; do
+	[ -f "$f" ] || continue
+	loadaddr=$(sed -n 's/^BR2_LINUX_KERNEL_UIMAGE_LOADADDR="\(.*\)"$/\1/p' "${BINARIES_DIR}/../openipc_defconfig")
+	release=$(cat "${BUILD_DIR}"/linux-*/include/config/kernel.release)
+	"${HOST_DIR}/bin/mkimage" -A arm -O linux -T kernel -C none -a "${loadaddr}" -e "${loadaddr}" \
+		-n "Linux-${release}-${OPENIPC_SOC_MODEL}" -d "$f" "${BINARIES_DIR}/uImage"
+done
+
 KERNEL="${BINARIES_DIR}/uImage"
 KERNEL_SIZE=$(stat -c%s "${KERNEL}")
 OFFSET_BLOCKS=$(( (KERNEL_SIZE + ERASEBLOCK_SIZE - 1) / ERASEBLOCK_SIZE ))
