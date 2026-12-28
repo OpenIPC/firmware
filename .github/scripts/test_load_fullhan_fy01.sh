@@ -81,4 +81,14 @@ else
 	bad "no pool: exit $rc, calls: $(tr '\n' ';' <"$work/calls")"
 fi
 
+for broken in viu vou acw; do
+	run "mem=128M $tail" $broken
+	if [ "$rc" != 0 ] && [ "$(wc -l <"$work/calls")" = 16 ] &&
+	   grep -q "$broken.ko did not load" "$work/out"; then
+		ok "$broken fails: the others are loaded, and it is an error"
+	else
+		bad "$broken fails: exit $rc, $(wc -l <"$work/calls") calls"
+	fi
+done
+
 [ "$fail" = 0 ] || { echo "$fail failed"; exit 1; }

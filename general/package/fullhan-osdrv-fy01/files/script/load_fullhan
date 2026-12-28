@@ -63,18 +63,21 @@ insert_ko()
 	ins fy_media || return 1
 	ins fybase logbuflen=1048576 || return 1
 	ins sys || return 1
-	ins viu buff_size=$((1920 * 2160 * 2 * 3 / 4))
-	ins vpu
-	ins vou
-	ins fyfb video="vram0_size:17280,vram1_size:0,vram2_size:128,vram3_size:0" fbc=0
-	ins vppu wkbuf=1012
-	ins jpeg
-	ins vdu VBSource=1
-	ins bgm_cv
-	ins bgm
-	ins veu
-	ins i2s
-	ins acw project=none
+	# A recorder without one of these can still do the rest, but it is an error
+	rc=0
+	ins viu buff_size=$((1920 * 2160 * 2 * 3 / 4)) || rc=1
+	ins vpu || rc=1
+	ins vou || rc=1
+	ins fyfb video="vram0_size:17280,vram1_size:0,vram2_size:128,vram3_size:0" fbc=0 || rc=1
+	ins vppu wkbuf=1012 || rc=1
+	ins jpeg || rc=1
+	ins vdu VBSource=1 || rc=1
+	ins bgm_cv || rc=1
+	ins bgm || rc=1
+	ins veu || rc=1
+	ins i2s || rc=1
+	ins acw project=none || rc=1
+	return $rc
 }
 
 remove_ko()
