@@ -101,6 +101,16 @@ VIGIL_CONF_OPTS += \
 	-DSIGMASTAR_LIB_DIR=$(SIGMASTAR_OSDRV_INFINITY2M_PKGDIR)/files/lib
 endif
 
+ifeq ($(BR2_PACKAGE_INGENIC_A1MEDIA),y)
+# Ingenic A1: openingenic's decoder and scaler library, the kernel's DRM
+# driver through libdrm, and its sound cards through ALSA. The library is
+# linked in: ingenic-a1media puts only its tools on the board.
+VIGIL_DEPENDENCIES = ingenic-a1media libdrm alsa-lib
+VIGIL_CONF_OPTS += \
+	-DVIGIL_PLATFORM=a1 \
+	-DA1MEDIA_LIBRARY=$(STAGING_DIR)/usr/lib/liba1media.a
+endif
+
 ifeq ($(BR2_PACKAGE_OPENNOVATEK),y)
 # Novatek (NT98331, NT98332, ...): the open libhdal and its headers that
 # opennovatek installs into staging, built for the board's family.
