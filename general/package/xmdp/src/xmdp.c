@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +48,20 @@ void *get_in_addr(struct sockaddr *sa) {
   }
 
   return &(((struct sockaddr_in6 *)sa)->sin6_addr);
+}
+
+// Several channels usually mean a recorder, but an OpenIPC camera with more
+// than one sensor has a channel for each as well. DeviceType does not tell the
+// two apart (cameras answer 0, 1 and 24, among others), the version does:
+// OpenIPC's ends in "+<revision>", which vendor versions never have.
+static bool is_openipc_camera(const char *version) {
+  const char *rev = strrchr(version, '+');
+  if (!rev)
+    return false;
+  size_t n = 0;
+  while (isxdigit((unsigned char)rev[1 + n]))
+    n++;
+  return n >= 7 && rev[1 + n] == '\0';
 }
 
 int ipaddr_from32bit(char *dst, size_t dlen, const char *coded) {
@@ -197,6 +212,7 @@ int scan() {
       ipaddr_from32bit(abuf, sizeof abuf, host_ip);
       host_ip = abuf;
     }
+    const bool dvr = chan_num > 1 && !is_openipc_camera(version);
     enum ConnectStatus netip_conn = netip_connect(host_ip, netip_port);
 
     // Both Version and BuildDate come straight from an unauthenticated UDP
@@ -224,7 +240,7 @@ int scan() {
     }
 
     printf("%s%s\t%s\t%s %s, %s", color(netip_conn), host_ip, mac,
-           chan_num > 1 ? "DVR" : "IPC", sn, hostname);
+           dvr ? "DVR" : "IPC", sn, hostname);
     if (strlen(verstr))
       printf("\t%s", verstr);
     printf("%s\n", *color(netip_conn) ? Reset : "");
