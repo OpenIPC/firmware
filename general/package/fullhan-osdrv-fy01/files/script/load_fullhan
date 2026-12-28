@@ -1,0 +1,96 @@
+#!/bin/sh
+#
+# The media modules of Molchip's FY01 (MC6630, MC6830).
+#
+#   load_fullhan -i   insert them
+#   load_fullhan -r   remove them
+#   load_fullhan -a   remove, then insert
+#
+# The modules are openfullhan's, each in a directory of its own. Order and
+# parameters are those of loadko.sh in the MC6630 SDK V1.3.0, but for the media
+# pool. vppu has the filter tables of the SDK's sccoef_calc in it, veu the parts
+# of media_process and fh_rc.
+#
+# tp2830.ko, the analogue front end's driver, is not loaded: it is the DVR's
+# alone, and its parameters go by the board. Neither is vdsp.ko: the vision DSP
+# needs memory that the media pool takes.
+
+dir=/lib/modules/$(uname -r)/fullhan
+
+# The media pool (mmz) runs from the end of the kernel's memory, mem= in the
+# bootargs, to the end of the DDR, less the last 36 KiB. Those hold the
+# ramoops area and U-Boot's boot counter; U-Boot names the ramoops area in the
+# bootargs, so its address is where the pool ends. Without one (a U-Boot that
+# is not OpenIPC's) the pool ends at 256 MB, the least these recorders have.
+pool()
+{
+	awk 'BEGIN { RS = "[ \n]" }
+		/^mem=[0-9]+[mM]$/ { sub(/^mem=/, ""); os = $0 + 0 }
+		/^ramoops\.mem_address=0x[0-9a-fA-F]+$/ {
+			v = tolower(substr($0, 23)); end = 0
+			for (i = 1; i <= length(v); i++)
+				end = end * 16 + index("0123456789abcdef", substr(v, i, 1)) - 1
+		}
+		END {
+			base = 2147483648
+			if (!os) exit 1
+			start = base + os * 1048576
+			if (!end) end = base + 268435456
+			kb = int((end - start) / 1024)
+			if (kb < 65536) exit 1
+			printf "0x%x00000,%dK\n", start / 1048576, kb
+		}' "${LOAD_FULLHAN_CMDLINE:-/proc/cmdline}"
+}
+
+ins()
+{
+	mod=$1
+	shift
+	insmod "$dir/$mod/$mod.ko" "$@" || {
+		echo "load_fullhan: $mod.ko did not load"
+		return 1
+	}
+}
+
+insert_ko()
+{
+	if ! p=$(pool); then
+		echo "load_fullhan: no room for the media pool: mem= is missing or too large"
+		return 1
+	fi
+	echo "Media pool: $p"
+	ins mmz mmz=anonymous,0,"$p" anony=1 || return 1
+	ins fy_media || return 1
+	ins fybase logbuflen=1048576 || return 1
+	ins sys || return 1
+	# A recorder without one of these can still do the rest, but it is an error
+	rc=0
+	ins viu buff_size=$((1920 * 2160 * 2 * 3 / 4)) || rc=1
+	ins vpu || rc=1
+	ins vou || rc=1
+	ins fyfb video="vram0_size:17280,vram1_size:0,vram2_size:128,vram3_size:0" fbc=0 || rc=1
+	ins vppu wkbuf=1012 || rc=1
+	ins jpeg || rc=1
+	ins vdu VBSource=1 || rc=1
+	ins bgm_cv || rc=1
+	ins bgm || rc=1
+	ins veu || rc=1
+	ins i2s || rc=1
+	ins acw project=none || rc=1
+	return $rc
+}
+
+remove_ko()
+{
+	for mod in acw i2s veu bgm bgm_cv vdu jpeg vppu fyfb vou vpu viu \
+		sys fybase fy_media mmz; do
+		grep -q "^$mod " /proc/modules && rmmod "$mod"
+	done
+}
+
+case "$1" in
+	-i) insert_ko ;;
+	-r) remove_ko ;;
+	-a) remove_ko; insert_ko ;;
+	*) echo "Usage: $0 {-i|-r|-a}"; exit 1 ;;
+esac

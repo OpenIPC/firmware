@@ -1,0 +1,9 @@
+config BR2_PACKAGE_FULLHAN_OSDRV_FY01
+	bool "fullhan-osdrv-fy01"
+	depends on BR2_LINUX_KERNEL
+	help
+	  fullhan-osdrv-fy01 - the video encoder's firmware for Molchip's
+	  FY01 (MC6630, MC6830) and load_fullhan, which loads the media
+	  modules of fullhan-opensdk
+
+	  https://openipc.org

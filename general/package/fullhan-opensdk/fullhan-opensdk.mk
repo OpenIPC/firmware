@@ -39,6 +39,14 @@ endef
 
 $(eval $(kernel-module))
 
+else ifeq ($(OPENIPC_SOC_FAMILY),fy01)
+
+FULLHAN_OPENSDK_VERSION = b3f8650f2a0b50334128796c2df576b94ce1eaeb
+FULLHAN_OPENSDK_MODULE_SUBDIRS = kernel/fy01
+FULLHAN_OPENSDK_MODULE_MAKE_OPTS = INSTALL_MOD_DIR=fullhan
+
+$(eval $(kernel-module))
+
 else
 
 # Sensors built for each family, by directory under libraries/sensor/.

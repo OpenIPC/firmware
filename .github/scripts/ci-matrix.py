@@ -250,7 +250,7 @@ NO_BUILD_SCRIPTS = {
     "test_ca_bundle_lite.sh", "test_network_failover.sh",
     "lint-workflow-shell.py", "push_build.py", "soc_aliases.py",
     "test_automount.sh", "test_automount_card_check.sh", "test_check_mac.sh", "test_excludes_report.sh",
-    "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_goke_gk710x.sh", "test_load_novatek.sh", "test_load_opennovatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_fullhan_fh865x.sh", "test_load_hisilicon_layout.sh", "test_push_build.py", "test_shell_parse.sh",
+    "test_load_hisilicon.sh", "test_load_goke.sh", "test_load_goke_gk710x.sh", "test_load_novatek.sh", "test_load_opennovatek.sh", "test_load_fullhan.sh", "test_load_fullhan_v100.sh", "test_load_fullhan_fh865x.sh", "test_load_fullhan_fy01.sh", "test_load_hisilicon_layout.sh", "test_push_build.py", "test_shell_parse.sh",
     "test_strip_shell_comments.sh", "test_sysupgrade.sh", "test_crashlog.sh", "test_failsafe_log.sh", "test_majestic_supervise.sh",
     "test_bootcount_clear.sh",
     "test_vigil_supervise.sh",
@@ -309,7 +309,8 @@ SMOKE_BOARDS = [
 # The Axera boards are new and not yet run on a camera, so a weekly image is
 # enough until they are (#2670); ax630c_lite (Sipeed MaixCAM2, an SD card
 # image) has been booted only in QEMU. rk3588_lite and rk3568_lite (SD-card and
-# eMMC images, about half an hour each) have run on no board yet.
+# eMMC images, about half an hour each) have run on no board yet. fy01_ultimate
+# (Molchip's MC6630 and MC6830 recorders) has been booted only in qemu-bench.
 #
 # A pull request builds them only for a change nothing else covers: their own
 # defconfigs, their board directory, or a package no nightly board builds. A
@@ -323,7 +324,7 @@ SMOKE_BOARDS = [
 # next WEEKLY_DAY with a new commit.
 WEEKLY_BOARDS = ["v83x_lite", "v83x_ultimate", "ax620e_lite", "ax620u_lite",
                  "ax630c_lite", "rk3588_lite", "rk3568_lite",
-                 "gm8126_lite"]
+                 "gm8126_lite", "fy01_ultimate"]
 WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 
 # Board directories with no board in ALL_BOARDS. Their defconfigs exist but are
