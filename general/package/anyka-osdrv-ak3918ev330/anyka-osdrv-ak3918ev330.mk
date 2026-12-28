@@ -16,11 +16,14 @@ ANYKA_OSDRV_AK3918EV330_LICENSE = PROPRIETARY
 # "4.003" ones of anyka-osdrv-ak3918ev300 are made for that ISP.
 #
 # Each file is a vendor tuning from the stock firmware of an AK3918EV330
-# camera, unchanged:
+# camera:
 #
 #   cv2003.conf   isp_c52003_mipi_2lane_v500_202406281632.conf  v1.0.1
 #                 Rollei IPC-88,
 #                 sha256 949ef6def101f3394f8dbca0a1ae60f940f4a3d6514e26bf06edd3fd524b0f25
+#                 Two styles' frame rate is 25 instead of 20 (one byte each
+#                 at 0x8cb0 and 0x1b45c), the rest is unchanged:
+#                 sha256 e5e981f14f28f239296e70687703127a970008ac2063d95b6b40624b7c694dc3
 
 define ANYKA_OSDRV_AK3918EV330_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensor
