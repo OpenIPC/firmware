@@ -39,6 +39,9 @@ XIONGMAI_OPENSDK_DVR_MODULE_MAKE_OPTS = MMZ_ALLOCATOR=list \
 	VI_CHIP=xm8520d VPSS_ISP_CHIP=xm8520d VPSS_CHIP=xm8520d VO_CHIP=xm8520d \
 	H265D_CHIP=xm8520d I2S_CHIP=xm8520d VAR_CHIP=xm8520d ACODEC_CHIP=xm530
 ifeq ($(OPENIPC_SOC_MODEL),xm8536d)
+# the memory copies (/dev/dma) vigil shows B-frame streams with: a PL330 on
+# IRQ 50, as on the XM530V200
+XIONGMAI_OPENSDK_DVR_MODULE_SUBDIRS += drivers/xm_v200_dma
 # the XM8536D's own builds of its display, VI (a stub), I2C and audio
 XIONGMAI_OPENSDK_DVR_MODULE_MAKE_OPTS := $(subst VO_CHIP=xm8520d,VO_CHIP=xm8536d,\
 	$(subst VI_CHIP=xm8520d,VI_CHIP=xm8536d,\
