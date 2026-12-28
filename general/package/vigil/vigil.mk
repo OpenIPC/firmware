@@ -17,6 +17,17 @@ VIGIL_LICENSE_FILES = LICENSE third_party/lvgl/LICENCE.txt \
 
 VIGIL_CONF_OPTS = -DBUILD_TESTING=OFF
 
+# vigil's version is the date of its last commit, with the commit's short hash.
+# The sources unpacked here have no .git, so both come from the clone they were
+# made from: Buildroot's download cache, or VIGIL_OVERRIDE_SRCDIR. Read when
+# vigil is configured, after the download; without a clone vigil takes the
+# date from its files.
+VIGIL_CLONE = $(or $(VIGIL_OVERRIDE_SRCDIR),$(VIGIL_DL_DIR)/git)
+VIGIL_COMMIT = $(shell test -e $(VIGIL_CLONE)/.git && \
+	TZ=UTC git -C $(VIGIL_CLONE) log -1 --abbrev=7 \
+	--date=format-local:%y.%m.%d --format='-DVIGIL_DATE=%cd -DVIGIL_HASH=%h')
+VIGIL_CONF_OPTS += $(VIGIL_COMMIT)
+
 ifeq ($(BR2_PACKAGE_HISILICON_OSDRV_HI3536DV100),y)
 # Built against the SDK headers openhisilicon carries and the shared libmpi.so
 # family hisilicon-osdrv-hi3536dv100 ships, both Hi3536DV100_SDK_V2.0.2.0, so
