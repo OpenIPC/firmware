@@ -65,11 +65,12 @@ fps=25
 fi
 
 # The video memory layout, needed before the sensor driver is in. With the
-# 720p one a 1080p encoder gets no buffer, and the camera has no video.
+# 720p one a larger encoder gets no buffer, and the camera has no video.
 resolution=$(fw_printenv -n resolution)
 if [ -z "$resolution" ]; then
 	case "$video_frontend" in
 		ov2710 | ov2715 | ps5230 | ar0330 | ar0331 | imx222 | imx236) resolution=1080p ;;
+		ov9710 | ov9712 | ov9715) resolution=800p ;;
 		*) resolution=720p ;;
 	esac
 fi
@@ -134,16 +135,18 @@ case "$video_frontend" in
     ;;
 "ov9715" | "ov9712" | "ov9710")
     codec_max_width=1280
-    codec_max_height=720
+    codec_max_height=800
+    # the whole array does not fit the 720p layout
+    [ "$resolution" = "720p" ] && codec_max_height=720
     if [ "$video_system" == "NTSC" ]; then
         insmod fisp328.ko cfg_path=/etc/sensors/isp328_ov9715.cfg
         insmod fisp_algorithm.ko pwr_freq=0
-        insmod fisp_ov9715.ko sensor_w=1280 sensor_h=720 fps=30 mirror=1 flip=1
+        insmod fisp_ov9715.ko sensor_w=1280 sensor_h=$codec_max_height fps=30 mirror=1 flip=1
 
     elif [ "$video_system" == "PAL" ]; then
         insmod fisp328.ko cfg_path=/etc/sensors/isp328_ov9715.cfg
         insmod fisp_algorithm.ko pwr_freq=1
-        insmod fisp_ov9715.ko sensor_w=1280 sensor_h=720 fps=25 mirror=1 flip=1
+        insmod fisp_ov9715.ko sensor_w=1280 sensor_h=$codec_max_height fps=25 mirror=1 flip=1
     fi
     ;;
 "ov9732")
