@@ -146,6 +146,7 @@ ALL_BOARDS = [
     "fh8858v200_lite", "fh8858v210_lite",
     # FH865x share the fullhan-fh8852v200 kernel and toolchain
     "fh8626v100_lite", "fh8652_lite", "fh8656_lite", "fh8658_lite",
+    "fh8852v201_lite",
     # Grainmedia
     "gm8135_lite", "gm8136_lite",
     # gm8126_lite (the GM8126 on a mainline kernel) is in WEEKLY_BOARDS

@@ -1,0 +1,17 @@
+#!/bin/sh
+
+# The module takes the DDR between the kernel's memory and the ARC's, and
+# loads the ARC's firmware with the first user of the encoder or the codec.
+modprobe fh_media
+
+# majestic's own default is 2560x1440, more than the scaler takes
+[ -s /etc/majestic.yaml ] || cli -s .video0.size 1920x1080
+
+[ -n "$(fw_printenv -n sensor 2>/dev/null)" ] && exit
+sensor=$(ipcinfo --short-sensor 2>/dev/null)
+if [ -z "$sensor" ]; then
+	logger -s -p daemon.warn -t load_fullhan "No sensor detected"
+	exit
+fi
+fw_setenv sensor "$sensor" &&
+	logger -s -p daemon.info -t load_fullhan "Writing $sensor to U-Boot ENV"

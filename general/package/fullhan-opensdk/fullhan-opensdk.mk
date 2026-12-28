@@ -5,20 +5,32 @@
 ################################################################################
 
 FULLHAN_OPENSDK_SITE = $(call github,openipc,openfullhan,$(FULLHAN_OPENSDK_VERSION))
-FULLHAN_OPENSDK_VERSION = 8f449d40112c9f4d0e1ae281a7f130dcf5ac2c69
+FULLHAN_OPENSDK_VERSION = d42dce4a6ef7bbabebbaea6b2f2d51deaeee9ada
 
 FULLHAN_OPENSDK_LICENSE = GPL-3.0
 FULLHAN_OPENSDK_LICENSE_FILES = LICENSE
 
 # After the family's vendor package, so a library built here wins over a
 # prebuilt one of the same name.
+ifeq ($(OPENIPC_SOC_MODEL),fh8852v201)
+FULLHAN_OPENSDK_DEPENDENCIES = fullhan-osdrv-fh8852v201
+FULLHAN_OPENSDK_MEDIA = fh8852v201
+FULLHAN_OPENSDK_TUNED = cv2003 gc1054 gc2053 gc2083 sc1345 sc2336
+else
 FULLHAN_OPENSDK_DEPENDENCIES = fullhan-osdrv-$(OPENIPC_SOC_FAMILY)
+endif
 
 ifeq ($(OPENIPC_SOC_FAMILY),fh8626)
+FULLHAN_OPENSDK_MEDIA = fh8626v100
+FULLHAN_OPENSDK_TUNED = gc1054 gc2053 gc2083 sc1345 sc2336
+endif
 
-FULLHAN_OPENSDK_MEDIA_DIR = $(@D)/libraries/media/fh8626v100
-FULLHAN_OPENSDK_SENSOR_DIR = $(@D)/libraries/sensor/fh8626v100
-FULLHAN_OPENSDK_MODULE_SUBDIRS = kernel/fh8626v100
+# The media module and libraries, and with them every sensor
+ifneq ($(FULLHAN_OPENSDK_MEDIA),)
+
+FULLHAN_OPENSDK_MEDIA_DIR = $(@D)/libraries/media/$(FULLHAN_OPENSDK_MEDIA)
+FULLHAN_OPENSDK_SENSOR_DIR = $(@D)/libraries/sensor/$(FULLHAN_OPENSDK_MEDIA)
+FULLHAN_OPENSDK_MODULE_SUBDIRS = kernel/$(FULLHAN_OPENSDK_MEDIA)
 
 define FULLHAN_OPENSDK_BUILD_CMDS
 	$(foreach d,$(FULLHAN_OPENSDK_MEDIA_DIR) $(FULLHAN_OPENSDK_SENSOR_DIR),
@@ -32,7 +44,7 @@ define FULLHAN_OPENSDK_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib/sensors $(TARGET_DIR)/etc/sensors
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib $(FULLHAN_OPENSDK_MEDIA_DIR)/*.so
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/sensors $(FULLHAN_OPENSDK_SENSOR_DIR)/*.so
-	for s in gc1054 gc2053 gc2083 sc1345 sc2336; do \
+	for s in $(FULLHAN_OPENSDK_TUNED); do \
 		echo built-in > $(TARGET_DIR)/etc/sensors/$${s}_mipi_attr.hex; \
 	done
 endef
