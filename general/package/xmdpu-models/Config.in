@@ -2,11 +2,14 @@ config BR2_PACKAGE_XMDPU_MODELS
 	bool "xmdpu-models"
 	default n
 	help
-	  Xiongmai's person detector for the XM530V200's CNN accelerator
-	  (pd_s_d1_xmdpu1_0.dpu), as the vendor's firmware ships it, for
-	  majestic's object detection on the V200 series: people only, run
-	  by libxmv200's open runtime through open_nn. Majestic uses it only
-	  on a board with more than 64 MB of DRAM. Xiongmai's, unmodified.
+	  Xiongmai's person detector for the V200 series' CNN accelerator,
+	  as the vendor's firmware ships it, for majestic's object
+	  detection: people only, run by libxmv200's open runtime through
+	  open_nn. The XM535D1, D2 and W1 get pd_s_d1_xmdpu1_1.dpu, the
+	  other chips the XM530V200's pd_s_d1_xmdpu1_0.dpu. Majestic runs
+	  it where the media memory left by the streams holds it: about
+	  3 MB on the XM530V200, 1.9 MB on the XM535. Xiongmai's,
+	  unmodified.
 
 if BR2_PACKAGE_XMDPU_MODELS
 
@@ -16,7 +19,8 @@ choice
 	help
 	  Which licence-plate model majestic reads plates with
 	  (lpr.enabled), from OpenIPC/xmdpu-models' releases. The 8 MB
-	  NOR image has room for neither, so a build opts in.
+	  NOR image has room for neither, so a build opts in. For the
+	  XM530V200: the XM535's accelerator does not run them.
 
 config BR2_PACKAGE_XMDPU_MODELS_LPR_NONE
 	bool "None"

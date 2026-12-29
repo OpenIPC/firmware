@@ -14,11 +14,19 @@
 #   - header: magic XMV1, model "Person" version 1.0, made by the vendor's
 #     DPU compiler 1.6.14; sha256
 #     59bbd352331828b70cd3f0f0593bf55eaa4b08acecee82c859960f868e16b0fb.
-# It cannot be rebuilt: Xiongmai publishes neither the network's source nor
-# the compiler. It is replaced only by a newer vendor build, recorded the
+# The XM535's accelerator takes files of another format (XMV3) and has a
+# detector of its own:
+#   - from the stock firmware of an X6E-WEQ (XM535D1), whose video modules
+#     were built 2025-02 and 2025-03: bin/pd_s_d1_xmdpu1_1.dpu of its user
+#     partition, loaded by Sofia;
+#   - header: magic XMV3, model "20250605_person_exp_v200", made by the
+#     vendor's DPU compiler 1.6.14; sha256
+#     717a00043c3efabf022acf5f6e676e9a4739892ee0acb25bc849163920d2dab6.
+# Neither can be rebuilt: Xiongmai publishes neither the networks' source nor
+# the compiler. One is replaced only by a newer vendor build, recorded the
 # same way, or by an open model once one can be compiled for this
 # accelerator.
-# The .json beside it is majestic's description of the model: its one class
+# The .json beside each is majestic's description of the model: its one class
 # and the vendor library's three thresholds as majestic's presets.
 # The licence-plate model is a choice (Config.in), none by default: the
 # first models, for Russian and Soviet-era plates, or lpr-world-v2 -- one
@@ -27,7 +35,9 @@
 # made with, lpr-spotter-v13b. Both are OpenIPC/xmdpu-models releases, built
 # and published by that repository's release workflow, never by hand; they
 # are what this package downloads. The vendor's detector is installed from
-# files/ beside this file.
+# files/ beside this file, the one the chip runs.
+XMDPU_MODELS_PERSON = $(if $(filter xm535%,$(OPENIPC_SOC_MODEL)),pd_s_d1_xmdpu1_1,pd_s_d1_xmdpu1_0)
+
 ifeq ($(BR2_PACKAGE_XMDPU_MODELS_LPR_WORLD),y)
 XMDPU_MODELS_VERSION = v2
 XMDPU_MODELS_LPR = lpr-spotter-v13b.dpu lpr-spotter-v13b.json lpr-world-v2.json \
@@ -62,8 +72,8 @@ define XMDPU_MODELS_INSTALL_TARGET_CMDS
 	# models package may share the directory
 	rm -f $(TARGET_DIR)/usr/share/majestic/npu/lpr_*.dpu $(TARGET_DIR)/usr/share/majestic/npu/lpr-*.dpu
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/share/majestic/npu \
-		$(XMDPU_MODELS_PKGDIR)/files/pd_s_d1_xmdpu1_0.dpu \
-		$(XMDPU_MODELS_PKGDIR)/files/pd_s_d1_xmdpu1_0.json \
+		$(XMDPU_MODELS_PKGDIR)/files/$(XMDPU_MODELS_PERSON).dpu \
+		$(XMDPU_MODELS_PKGDIR)/files/$(XMDPU_MODELS_PERSON).json \
 		$(addprefix $(@D)/,$(XMDPU_MODELS_LPR))
 endef
 
