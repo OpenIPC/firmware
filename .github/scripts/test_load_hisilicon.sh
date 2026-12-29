@@ -507,6 +507,29 @@ T "load=[] pads=1/1 dir=0x10 lvl=0x1c" "$(bb 0x60 6 7 gpio:-1:6:7)" \
    "ad_i2c=gpio:-1:6:7 -> refused"
 grep -q 'rmmod open_gpioi2c' "$a21" && ok "remove_ad unloads gpioi2c" || bad "remove_ad unloads gpioi2c"
 
+# ----- neo: modules of the running kernel -----
+# neo boards run Linux 7.0. hi3516av200_neo's loader changed to the vendor
+# kernel's /lib/modules/3.18.20, where every insmod failed: no video at all.
+echo "=== loaders of neo boards use the running kernel's modules ==="
+neo_loaders=0
+for pkg in $(sed -n 's/^BR2_PACKAGE_\(HISILICON_OSDRV_[A-Z0-9]*\)=y$/\1/p' \
+        br-ext-chip-hisilicon/configs/*_neo_defconfig | sort -u | tr 'A-Z_' 'a-z-'); do
+    l="general/package/$pkg/files/script/load_hisilicon"
+    [ -f "$l" ] || continue
+    neo_loaders=$((neo_loaders + 1))
+    if grep -v '^[[:space:]]*#' "$l" | grep -q '/lib/modules/[0-9]'; then
+        bad "$pkg: load_hisilicon names a kernel version; use \$(uname -r)"
+    else
+        ok "$pkg: no fixed kernel version"
+    fi
+done
+[ "$neo_loaders" -gt 0 ] || bad "found no loader of a neo board"
+
+# The sensor search has to unload what it loaded before the full set goes in.
+grep -q '^CONFIG_MODULE_UNLOAD=y' br-ext-chip-hisilicon/board/hi3519v101/hi3516av200.neo.config \
+    && ok "hi3516av200_neo can unload modules after the sensor search" \
+    || bad "hi3516av200_neo needs CONFIG_MODULE_UNLOAD"
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "All load_hisilicon regression checks passed."

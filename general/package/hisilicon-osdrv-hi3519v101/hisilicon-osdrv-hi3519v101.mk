@@ -9,10 +9,16 @@ HISILICON_OSDRV_HI3519V101_SITE =
 HISILICON_OSDRV_HI3519V101_LICENSE = MIT
 HISILICON_OSDRV_HI3519V101_LICENSE_FILES = LICENSE
 
-define HISILICON_OSDRV_HI3519V101_INSTALL_TARGET_CMDS
-	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
-	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(HISILICON_OSDRV_HI3519V101_PKGDIR)/files/sensor/config/*.ini
-
+# The vendor's modules are for its 3.18.20 kernel. neo runs Linux 7.0, which
+# cannot load them, and takes the set hisilicon-opensdk builds; they were 3.3 MB
+# of dead weight there. A rebuild over an earlier neo target would keep the
+# copies it installed then, so neo removes the directory outright.
+ifeq ($(OPENIPC_VARIANT),neo)
+define HISILICON_OSDRV_HI3519V101_INSTALL_KMODS
+	rm -rf $(TARGET_DIR)/lib/modules/3.18.20
+endef
+else
+define HISILICON_OSDRV_HI3519V101_INSTALL_KMODS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/lib/modules/3.18.20/hisilicon
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.18.20/hisilicon $(HISILICON_OSDRV_HI3519V101_PKGDIR)/files/kmod/hi3519v101_adec.ko
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.18.20/hisilicon $(HISILICON_OSDRV_HI3519V101_PKGDIR)/files/kmod/hi3519v101_aenc.ko
@@ -55,6 +61,14 @@ define HISILICON_OSDRV_HI3519V101_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.18.20/hisilicon $(HISILICON_OSDRV_HI3519V101_PKGDIR)/files/kmod/hi_sensor_spi.ko
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.18.20/hisilicon $(HISILICON_OSDRV_HI3519V101_PKGDIR)/files/kmod/hi_ssp_sony.ko
 	# $(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.18.20/hisilicon $(HISILICON_OSDRV_HI3519V101_PKGDIR)/files/kmod/hi_user.ko
+endef
+endif
+
+define HISILICON_OSDRV_HI3519V101_INSTALL_TARGET_CMDS
+	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensors
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(HISILICON_OSDRV_HI3519V101_PKGDIR)/files/sensor/config/*.ini
+
+	$(HISILICON_OSDRV_HI3519V101_INSTALL_KMODS)
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
 	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin $(HISILICON_OSDRV_HI3519V101_PKGDIR)/files/script/load*
