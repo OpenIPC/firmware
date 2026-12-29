@@ -8,8 +8,8 @@ config BR2_PACKAGE_SGSNPU_MODELS
 	  sigmastar-osdrv-infinity6e) or Ifado (SSC373/SSC375, the driver from
 	  sigmastar-opensdk), for majestic's object detection. Eight
 	  classes: person, bicycle, car, motorcycle, bus, truck, cat and dog
-	  (majestic reports them as human, vehicle and animal), and, except on
-	  Ifado, the licence-plate models majestic reads plates with (lpr.enabled):
+	  (majestic reports them as human, vehicle and animal), and the
+	  licence-plate models majestic reads plates with (lpr.enabled):
 	  three IPU networks and their decoder. 2.6 MB in a squashfs for the
 	  detector, 2.9 MB for the plates. AGPL-3.0.
 
@@ -20,7 +20,6 @@ if BR2_PACKAGE_SGSNPU_MODELS
 choice
 	prompt "Licence-plate model"
 	default BR2_PACKAGE_SGSNPU_MODELS_LPR_RU
-	depends on BR2_OPENIPC_SOC_FAMILY != "ifado"
 	help
 	  Which licence-plate model majestic reads plates with
 	  (lpr.enabled).

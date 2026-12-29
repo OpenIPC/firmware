@@ -18,14 +18,11 @@
 # NOR ones keep the first models unless a build chooses otherwise. Each is
 # its own release, so the version follows the choice; each release keeps
 # its downloads in a directory of its own, as their files share names.
-# Ifado has the detector only: majestic reads no plates there while the
-# scaler's three outputs are taken by the streams.
-ifeq ($(OPENIPC_SOC_FAMILY),ifado)
-SGSNPU_MODELS_VERSION = ifado-v1
-SGSNPU_MODELS_LPR =
-else ifeq ($(BR2_PACKAGE_SGSNPU_MODELS_LPR_WORLD),y)
+ifeq ($(BR2_PACKAGE_SGSNPU_MODELS_LPR_WORLD),y)
 ifeq ($(OPENIPC_SOC_FAMILY),infinity6e)
 SGSNPU_MODELS_VERSION = i6e-v2
+else ifeq ($(OPENIPC_SOC_FAMILY),ifado)
+SGSNPU_MODELS_VERSION = ifado-v3
 else
 SGSNPU_MODELS_VERSION = v4
 endif
@@ -34,6 +31,8 @@ SGSNPU_MODELS_LPR = lpr-spotter-v13b.img lpr-spotter-v13b.json lpr-world-v2.json
 else
 ifeq ($(OPENIPC_SOC_FAMILY),infinity6e)
 SGSNPU_MODELS_VERSION = i6e-v1
+else ifeq ($(OPENIPC_SOC_FAMILY),ifado)
+SGSNPU_MODELS_VERSION = ifado-v2
 else
 SGSNPU_MODELS_VERSION = v3
 endif
