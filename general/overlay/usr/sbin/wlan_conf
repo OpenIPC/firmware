@@ -36,4 +36,7 @@ else
 	key="psk=$psk"
 fi
 
+# Without a control socket wpa_cli, and the web page's network scan, cannot
+# reach the running wpa_supplicant.
+printf 'ctrl_interface=/var/run/wpa_supplicant\n'
 printf 'network={\n\tssid=%s\n\tscan_ssid=1\n\t%s\n}\n' "$hex" "$key"
