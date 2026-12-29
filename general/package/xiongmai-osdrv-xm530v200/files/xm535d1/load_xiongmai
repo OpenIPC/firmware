@@ -128,6 +128,33 @@ remove_ko() {
 	rmmod -w open_i2c 2>/dev/null || rmmod -w i2c
 }
 
+# mem=35M is the XM530's split, from its install commands, and a camera that
+# keeps its vendor U-Boot may be installed with it. It leaves this chip's 64 MB
+# a 29 MB media zone, where the two lenses of a X6E-WEQ get no video ("mmz: out
+# of memory isp_nr_fetch_ch1", OpenIPC/firmware#3376). Moved to the 22M
+# OpenIPC's U-Boot gives this chip, as the XM550's 35M is moved to its own.
+# Only 35M, booted and stored: any other split is the owner's. It applies at
+# the next boot.
+fix_split() {
+	[ "$MEM_OS" = 35 ] || return 0
+	local args osmem
+	args=$(fw_printenv -n bootargs 2>/dev/null)
+	osmem=$(fw_printenv -n osmem 2>/dev/null)
+	case " $args " in
+	*" mem=35M "*)
+		args=$(echo " $args " | sed 's/ mem=35M / mem=22M /; s/^ //; s/ $//')
+		fw_setenv bootargs "$args" || return 0
+		[ "$osmem" != 35M ] || fw_setenv osmem 22M
+		;;
+	*'mem=${osmem}'*)
+		[ "$osmem" = 35M ] && fw_setenv osmem 22M || return 0
+		;;
+	*) return 0 ;;
+	esac
+	logger -s -p daemon.info -t xiongmai \
+		"XM535D1 booted with the XM530's mem=35M; mem=22M from the next boot"
+}
+
 load_usage() {
 	echo "Usage: $0 [-option]"
 	echo "options:"
@@ -140,6 +167,7 @@ cd $MODULE || exit 1
 
 if [ "$1" = "-i" ]; then
 	insert_ko
+	fix_split
 fi
 
 if [ "$1" = "-r" ]; then
