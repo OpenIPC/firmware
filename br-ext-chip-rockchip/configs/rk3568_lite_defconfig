@@ -28,10 +28,10 @@ BR2_GCC_VERSION_13_X=y
 BR2_TOOLCHAIN_EXTERNAL_CXX=y
 
 # Kernel -- Rockchip's 6.1 vendor kernel (6.1.115) as Armbian carries it,
-# branch rk-6.1-rkr5.1, pinned. OpenIPC/linux has no rk35xx branch yet.
+# branch rk-6.1-rkr5.1 at 372ce582b94a, with OpenIPC's dtoverlay= on top.
 BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_CUSTOM_TARBALL=y
-BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github.com/armbian/linux-rockchip/archive/372ce582b94a3360a29727c3c49c88bb7509da22.tar.gz"
+BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="https://github.com/openipc/linux/archive/$(OPENIPC_KERNEL).tar.gz"
 BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/rk35xx.generic.config"
 # Image for the SD card's FAT; post-image.sh makes it and the DTB the
@@ -44,8 +44,8 @@ BR2_PACKAGE_HOST_UBOOT_TOOLS_FIT_SUPPORT=y
 BR2_LINUX_KERNEL_DTS_SUPPORT=y
 # rk3568-nanopi5-rev02 with the eMMC as mmc0 and the SD card as mmc1
 BR2_LINUX_KERNEL_CUSTOM_DTS_PATH="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/dts/rk3568-nanopi-r5c.dts"
-# Every patch the tree applies but the kernel ones: those are made for the
-# OpenIPC/linux trees (linux/0010 does not apply to a 6.1 scripts/mkcompile_h).
+# Every patch the tree applies but the kernel ones: those are made for older
+# kernels (linux/0010 does not apply to a 6.1 scripts/mkcompile_h).
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL)/package/all-patches-nokernel"
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/post-image.sh"
 

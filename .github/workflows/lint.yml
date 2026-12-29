@@ -142,6 +142,24 @@ jobs:
       - name: Lint the forms, and check the labeller's own rules
         run: python3 .github/scripts/lint-issue-forms.py --self-test
 
+  # A device tree kernel without dtoverlay= builds and boots, so nothing else
+  # notices a new board that forgot it. build.yml repeats the check on the
+  # kernel config a build really used.
+  dtoverlay:
+    name: device tree boards support dtoverlay=
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the checker still catches what it should
+        run: python3 .github/scripts/check-dtoverlay.py --self-test
+      - name: Check every defconfig
+        run: python3 .github/scripts/check-dtoverlay.py
+
   # Everything above reported advisory contexts, and advisory means a pull
   # request can merge straight through them. #2351 did: it landed with "build
   # summariser agrees with build.yml" red, which left master failing its own
@@ -155,7 +173,7 @@ jobs:
   # covered by it.
   lint-gate:
     name: Lint Gate
-    needs: [workflow-shell, build-summary, issue-forms]
+    needs: [workflow-shell, build-summary, issue-forms, dtoverlay]
     # always() so the gate still reports when a needed job fails -- but not on a
     # run whose jobs the guard above deliberately skipped. Upstream the added
     # disjunct is true, so this reduces to always().
@@ -168,7 +186,7 @@ jobs:
     steps:
       - name: Require every lint job to succeed
         run: |
-          echo "workflow-shell=${{ needs.workflow-shell.result }} build-summary=${{ needs.build-summary.result }} issue-forms=${{ needs.issue-forms.result }}"
+          echo "workflow-shell=${{ needs.workflow-shell.result }} build-summary=${{ needs.build-summary.result }} issue-forms=${{ needs.issue-forms.result }} dtoverlay=${{ needs.dtoverlay.result }}"
           # 'skipped' is not accepted. Upstream the guard on those jobs is a
           # tautology, so a skipped one means the guard changed or the job was
           # dropped from `needs` -- either way this context would go green
@@ -181,4 +199,7 @@ jobs:
           fi
           if [ "${{ needs.issue-forms.result }}" != "success" ]; then
             echo "::error::issue form schema check did not succeed"; exit 1
+          fi
+          if [ "${{ needs.dtoverlay.result }}" != "success" ]; then
+            echo "::error::dtoverlay= check did not succeed"; exit 1
           fi
