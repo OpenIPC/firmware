@@ -102,6 +102,16 @@ qr_wifi_classify() {
 	fi
 }
 
+# Wait up to 3 s for a stopped wpa_supplicant to exit: while it holds the
+# control socket, the next one refuses to start.
+wpa_gone() {
+	i=0
+	while [ $i -lt 30 ] && pidof wpa_supplicant >/dev/null; do
+		usleep 100000
+		i=$((i + 1))
+	done
+}
+
 # Try the network. Prints connected, wrongkey, nonetwork or nodhcp; leaves
 # the interface up and addressed only for connected.
 qr_wifi_try() {
@@ -119,6 +129,7 @@ qr_wifi_try() {
 
 	ifdown -f "$IFACE" >/dev/null 2>&1
 	killall -q wpa_supplicant
+	wpa_gone
 	ip link set "$IFACE" up 2>/dev/null
 	wpa_supplicant -i "$IFACE" -D nl80211,wext -c "$STATE/wpa.conf" \
 		> "$STATE/wpa.log" 2>&1 &
@@ -142,6 +153,7 @@ qr_wifi_try() {
 		outcome=nodhcp
 	fi
 	kill "$pid" 2>/dev/null
+	wpa_gone
 	ip link set "$IFACE" down 2>/dev/null
 	echo "$outcome"
 }
