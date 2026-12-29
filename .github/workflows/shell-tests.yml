@@ -76,6 +76,7 @@ jobs:
             general/package/fullhan-osdrv-fy01/files/script/load_fullhan > /tmp/load_fullhan_fy01.stripped
           SCRIPT_UNDER_TEST=/tmp/load_fullhan_fy01.stripped bash .github/scripts/test_load_fullhan_fy01.sh
       - run: bash .github/scripts/test_load_hisilicon_layout.sh
+      - run: bash .github/scripts/test_imx335_profile_name.sh
 
   # The sysupgrade suite is the one slow job here -- about 16 minutes a pass,
   # run twice (as in git, then comment-stripped) -- and it reads six files.

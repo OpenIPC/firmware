@@ -452,6 +452,20 @@ if [ "$b_arg_insmod" = "1" ]; then
     modprobe open_hwrng 2>/dev/null
 fi
 
+# The 128 MB parts call the 4 MP IMX335 profile 4M_imx335_i2c.ini since #2482.
+# A majestic.yaml that names the old file outlives sysupgrade, and majestic
+# then stops without video. A link under the old name would make the default
+# ambiguous (see the package's .mk), so the setting follows the file instead:
+# same mode, new name. The 64 MB parts still ship the old name and are skipped.
+sensors=${LOAD_HISILICON_SENSORS:-/etc/sensors}
+majestic_cfg=${LOAD_HISILICON_MAJESTIC:-/etc/majestic.yaml}
+if [ "$b_arg_insmod" = "1" ] && [ ! -e "$sensors/imx335_i2c_4M.ini" ] &&
+	[ -e "$sensors/4M_imx335_i2c.ini" ] &&
+	grep -q '^ *sensorConfig:.*/etc/sensors/imx335_i2c_4M\.ini' "$majestic_cfg" 2>/dev/null; then
+	sed -i '/^ *sensorConfig:/s#/etc/sensors/imx335_i2c_4M\.ini#/etc/sensors/4M_imx335_i2c.ini#' "$majestic_cfg" &&
+		logger -s -p daemon.info -t hisilicon "isp.sensorConfig: imx335_i2c_4M.ini is now 4M_imx335_i2c.ini"
+fi
+
 
 
 
