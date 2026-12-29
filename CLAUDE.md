@@ -157,6 +157,32 @@ On the RV1109/RV1126 only OpenIPC's U-Boot (the NAND images) passes the variable
 keeps the vendor U-Boot, and `fw_setenv` there writes a file that U-Boot never reads, so an owner
 cannot pick an overlay on it.
 
+Before you reach for anything else to describe a board:
+
+- **What an overlay replaces.** A pin function, a clock or a controller's mode that one board needs
+  goes in its overlay. Not a kernel module, not `devmem` in an init script, `muxes.sh` or
+  `customizer.sh`, not a patch to the family's `.dts` carried in OpenIPC/builder, and not a U-Boot
+  build of its own.
+- **Selecting it.** The board's `customizer.sh` in OpenIPC/builder runs `fw_setenv dtoverlay <name>`
+  and ends with `(sleep 3 ; reboot -f) &`, as `fh8626v100_lite_tenda-cp3-v22` does. A vendor U-Boot,
+  or an OpenIPC one from before the variable, does not pass it on: `cat /proc/cmdline` must show
+  `dtoverlay=`. If the profile has its own kernel config, that needs `CONFIG_OF_DTOVERLAY=y` too.
+- **What every board could use is not an overlay.** A clock that can stay on, a missing `compatible`
+  or a driver bug is fixed for the whole family, in its shared tree or driver.
+- **A clock that several devices share is changed on all of them.** A driver may read the rate once,
+  at probe. The Reolink E1 profile switched the PWM clock with `devmem` later, and its IR LEDs ran
+  at 144 kHz instead of 20 (OpenIPC/builder#368).
+- **A whole tree needs the same `/reserved-memory`** as the family's, or the kernel refuses it. A
+  board that needs another one gets its own image: on Anyka, `CONFIG_AK_OPENIPC_DTB` in its builder
+  profile. A whole tree also costs every camera of the family about 8 KB of kernel.
+- **`devmem` is still right in two cases**, with a comment that says which: the family's kernel
+  config has no `CONFIG_OF_DTOVERLAY=y` (most of the rest have no device tree at all: `hi3516cv100`,
+  `gm8136`, `xm530`, `gk710x`), or a vendor module resets the pad after boot. A pad
+  used as a GPIO often needs neither, because the kernel switches it when the GPIO is taken: read
+  the pad's register before and after `gpio set`.
+- **Test it in QEMU or on the board** and look for `dtoverlay: applied <name>` in `dmesg`. An
+  overlay that compiles can still be refused at boot.
+
 ### Change or add a package
 
 `general/package/<name>/` holds `Config.in`, `<name>.mk`, and usually `files/`. Forks of upstream
@@ -201,6 +227,8 @@ Summarised from `pr_compliance_checklist.yaml`; the reasoning is in `best_practi
 - **`*_SITE` points at an OpenIPC-org repository or a documented upstream**, never a personal
   fork, and a `*_VERSION` bump never becomes less specific than the pin it replaces — a full
   40-character SHA for anything new. `Config.in` help text must name the URL the `.mk` fetches.
+- **No board wiring outside the device tree** where the kernel takes overlays. See *Add a device
+  tree overlay* above.
 - **No board-specific value in shared files.** A sensor name, I2C address, GPIO number,
   resolution, MAC prefix or IP literal does not belong in `general/overlay/` or in a shared
   `load_<vendor>` default. Extending a `load_<vendor>` case arm, or adding a sensor to a
