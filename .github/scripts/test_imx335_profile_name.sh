@@ -20,7 +20,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 cat >"$work/wrapper" <<'EOW'
-modprobe() { :; }
+modprobe() { echo "modprobe $*" >>"$CALLS"; }
+rmmod() { echo "rmmod $*" >>"$CALLS"; }
 fw_setenv() { :; }
 fw_printenv() { return 1; }
 ipcinfo() { echo "$CHIP"; }
@@ -48,20 +49,37 @@ boot() {
 	rm -f "$work/yaml"
 	[ -z "$2" ] || printf 'system:\n  webPort: 80\nisp:\n%s\nvideo0:\n  fps: 20\n' "$2" >"$work/yaml"
 	cp "$work/yaml" "$work/before" 2>/dev/null || : >"$work/before"
-	(cd "$work" && SCRIPT="$script" CHIP="$chip" ACTION="${3:--i}" \
+	: >"$work/calls"
+	(cd "$work" && SCRIPT="$script" CALLS="$work/calls" CHIP="$chip" ACTION="${3:--i}" \
 		LOAD_HISILICON_MEM="$work/params" LOAD_HISILICON_CMDLINE="$work/cmdline" \
 		LOAD_HISILICON_SENSORS="$work/sensors" LOAD_HISILICON_MAJESTIC="$work/yaml" \
 		LOAD_GOKE_MEM="$work/params" LOAD_GOKE_CMDLINE="$work/cmdline" \
 		LOAD_GOKE_SENSORS="$work/sensors" LOAD_GOKE_MAJESTIC="$work/yaml" \
 		busybox sh "$work/wrapper" >"$work/out" 2>&1) || true
+	# The script's status says nothing here, but it (un)loads osal only after
+	# the profile step: without that, "untouched" would prove nothing.
+	ran=yes
+	case "${3:--i}" in
+		-r) grep -qE '^(rmmod|modprobe -r) .*osal' "$work/calls" || ran=no ;;
+		*) grep -q '^modprobe open_osal' "$work/calls" || ran=no ;;
+	esac
+}
+
+# reached NAME: whether the script got past the profile step
+reached() {
+	[ "$ran" = yes ] && return 0
+	bad "$1 -- the script stopped early: $(tail -n 3 "$work/out" | tr '\n' ';')"
+	return 1
 }
 
 changed_to() {
+	reached "$2" || return 0
 	printf 'system:\n  webPort: 80\nisp:\n%s\nvideo0:\n  fps: 20\n' "$1" >"$work/want"
 	if cmp -s "$work/want" "$work/yaml"; then ok "$2"; else bad "$2 -- got: $(tr '\n' ';' <"$work/yaml")"; fi
 }
 
 untouched() {
+	reached "$1" || return 0
 	if cmp -s "$work/before" "$work/yaml"; then ok "$1"; else bad "$1 -- got: $(tr '\n' ';' <"$work/yaml")"; fi
 }
 
@@ -89,6 +107,7 @@ check() {
 	boot "$mb128" "  sensorConfig: $old" -r
 	untouched "unloading the modules: untouched"
 	boot "$mb128" ""
+	reached "no majestic.yaml" || return 0
 	if [ -e "$work/yaml" ]; then bad "no majestic.yaml: one was made"; else ok "no majestic.yaml: none is made"; fi
 }
 
