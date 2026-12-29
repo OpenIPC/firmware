@@ -310,6 +310,64 @@ else
 	bad "nested DT subpartitions: unwrapped flash must not be called aliased"
 fi
 
+# ---------------------------------------------------------------------------
+# Part 6: a system started from files on an SD card keeps its settings in
+# overlay.bin on that card. The function runs for real with /media and /proc/mtd
+# in the sandbox; losetup, modprobe and mount are the stubs that log.
+sed -n '/^mount_card_overlay() {/,/^}/p' "$SRC" |
+	sed -e "s|=/media/|=$SB/media/|g; s|/proc/mtd|$SB/proc/mtd|g; s| /overlay$| $SB/ovl|" > "$SB/card.sh"
+[ -s "$SB/card.sh" ] || bad "mount_card_overlay() not found in $SRC"
+losetup() { echo "losetup $*" >> "$SB/log"; }
+modprobe() { echo "modprobe $*" >> "$SB/log"; return "${MODPROBE_RC:-0}"; }
+# shellcheck disable=SC1091
+. "$SB/card.sh"
+mkdir -p "$SB/media" "$SB/proc"
+printf 'dev:    size   erasesize  name\nmtd0: 01000000 00010000 "flash"\nmtd1: 00800000 00010000 "block2mtd: /dev/loop1"\n' > "$SB/proc/mtd"
+card=$SB/media/overlay.bin
+head -c 8388608 /dev/zero | tr '\000' '\377' > "$SB/erased"
+card_run() { : > "$SB/log"; mount_card_overlay 2>/dev/null; RC=$?; }
+
+echo cut-short > "$card.new"
+card_run
+if [ "$RC" -eq 0 ] && cmp -s "$card" "$SB/erased" && [ ! -e "$card.new" ]; then
+	ok "overlay.bin is made as 8 MB of erased flash, over what a power cut left"
+else
+	bad "overlay.bin creation, rc=$RC size=$(stat -c %s "$card" 2>/dev/null)"
+fi
+grep -q "mount -t jffs2 /dev/mtdblock1 " "$SB/log" \
+	&& ok "...and mounted from the block2mtd device, not the flash" \
+	|| bad "card overlay mounted from the wrong device, log='$(cat "$SB/log")'"
+
+echo settings > "$card"
+card_run
+[ "$RC" -eq 0 ] && [ "$(cat "$card")" = settings ] \
+	&& ok "an overlay.bin that is there is kept" \
+	|| bad "an existing overlay.bin was changed, rc=$RC"
+
+MODPROBE_RC=1 card_run
+[ "$RC" -ne 0 ] && ! grep -q '^mount' "$SB/log" \
+	&& ok "without block2mtd nothing is mounted, and init is told" \
+	|| bad "missing block2mtd, rc=$RC log='$(cat "$SB/log")'"
+
+rm -f "$card"
+tr() { head -c 1000; return 1; }
+card_run
+unset -f tr
+[ "$RC" -ne 0 ] && [ ! -e "$card" ] && [ ! -e "$card.new" ] \
+	&& ok "a full card leaves no short overlay.bin behind" \
+	|| bad "full card, rc=$RC, left: $(ls "$SB/media")"
+
+if sed -n '/^elif \$is_card_root/,/^elif \$is_nfs_root/p' "$SRC" | grep -q 'mount -t tmpfs tmpfs /overlay'; then
+	ok "a card overlay that will not mount falls back to tmpfs"
+else
+	bad "no tmpfs fallback for the card overlay in $SRC"
+fi
+if grep -q "mmcblk.*mountpoint -q /media && is_card_root=true" "$SRC"; then
+	ok "other cameras with an mmcblk root are not taken for one started from card files"
+else
+	bad "is_card_root must need both an mmcblk root and a mounted /media in $SRC"
+fi
+
 echo
 [ "$fail" -eq 0 ] && echo "All init overlay checks passed." || echo "$fail check(s) failed."
 exit "$fail"
