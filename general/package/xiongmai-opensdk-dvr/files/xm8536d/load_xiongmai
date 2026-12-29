@@ -57,7 +57,7 @@ set_pll() {
 
 insert_ko() {
 	set_pll
-	modprobe open_dma
+	modprobe open_dma || echo "load_xiongmai: open_dma did not load, no /dev/dma: vigil will refuse B-frame streams" >&2
 	modprobe open_i2c
 	modprobe open_mmz mmz_start="$MEM_START" mmz_size="$MEM_LEN" || report_error
 	modprobe open_sys
