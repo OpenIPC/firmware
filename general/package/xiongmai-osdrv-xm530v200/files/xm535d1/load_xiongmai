@@ -146,7 +146,7 @@ fix_split() {
 		fw_setenv bootargs "$args" || return 0
 		[ "$osmem" != 35M ] || fw_setenv osmem 22M
 		;;
-	*'mem=${osmem}'*)
+	*' mem=${osmem} '* | *' mem=\${osmem} '*) # as U-Boot's defaults spell it
 		[ "$osmem" = 35M ] && fw_setenv osmem 22M || return 0
 		;;
 	*) return 0 ;;
