@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.106
+scr_version=1.0.107
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -61,6 +61,9 @@ WDOG_STATE=${WDOG_STATE:-/sys/class/watchdog/watchdog0/state}
 # pivot /tmp is the tmpfs enter_ramfs moved across, the same one set_progress
 # smuggles its status through.
 WDOG_RELEASE=/tmp/.sysupgrade-wdog-release
+# How long watchdog_stage_guard feeds the dog, and the shortest timeout it arms.
+WDOG_STAGE_SEC=${WDOG_STAGE_SEC:-120}
+WDOG_STAGE_MIN=${WDOG_STAGE_MIN:-30}
 # Where UBI publishes its devices and volumes, and the inittab PID 1 parsed at
 # boot. Overridable so the test harness can point both at its sandbox.
 UBI_SYS=${UBI_SYS:-/sys/class/ubi}
@@ -215,6 +218,7 @@ die() {
 		# stops here takes it back, as ramfs_discard does.
 		untaught_init
 		watchdog_guard_stop
+		watchdog_stage_guard_stop disarm
 		restore_resources
 		# Only ever remove a lock this process owns. die() is reachable before
 		# create_lock has run (get_system_info, called from print_sysinfo, can
@@ -2405,12 +2409,17 @@ stop_majestic_for_memory() {
 # unloaded for it. An ssc385 (28 MB) that passed with 400 KB to spare thrashed
 # until its power was cut.
 MEDIA_ROOM_KB=${MEDIA_ROOM_KB:-4096}
-MEDIA_SYS=${MEDIA_SYS:-/sys/module/mi_sys}
+# One module per block up to mercury6, a single mi.ko on Ifado.
+if [ -z "$MEDIA_SYS" ]; then
+	MEDIA_SYS=/sys/module/mi_sys
+	[ -d "$MEDIA_SYS" ] || MEDIA_SYS=/sys/module/mi
+fi
 MEDIA_LOADER=${MEDIA_LOADER:-/usr/bin/load_sigmastar}
 
 # Loaded, by a loader that has an unload: without one, -r would load.
 media_unloadable() {
-	[ -d "$MEDIA_SYS" ] && grep -qE '^[[:space:]]*-r\)' "$MEDIA_LOADER" 2>&3
+	[ -d "$MEDIA_SYS" ] &&
+		grep -qE '^[[:space:]]*-r\)|= "-r" \]' "$MEDIA_LOADER" 2>&3
 }
 
 unload_media_modules() {
@@ -2668,6 +2677,11 @@ release_mmz_stage() {
 # not optional: it is staged after the unpack, from the same memory, and a
 # staging that runs out is not a clean fallback but an OOM kill in the middle
 # of the hand-off. So for that run it is reserved, at its real size.
+#
+# So it is for every run that stages one, which is any that rewrites the flash
+# the camera runs from. Not counted, a 12800 KB image was let in on an SSC373
+# with about 16 MB to give, and the 2 MB stage after it hung the camera (#3449).
+# What the flash phase needs on top of it, check_stage_ram asks for later.
 check_unpack_ram() {
 	local need=$1 src=$2 avail want stage=0 why zone_kb
 	if ! { [ -n "$need" ] && [ "$need" -gt 0 ] 2>&3; }; then
@@ -2682,7 +2696,7 @@ check_unpack_ram() {
 		avail=$ram_kb
 		zone_kb=$(mmz_zone_kb) || return 0
 		[ "$zone_kb" -ge $((avail + 1024)) ] || return 0
-		need_handoff && stage=$(ramfs_stage_kb)
+		stages_ramfs && stage=$(ramfs_stage_kb)
 		if ! majestic_gave_zone; then
 			stop_majestic_for_memory "" || return 0
 		fi
@@ -2703,7 +2717,7 @@ the flash phase runs from"
 	[ -n "$ram_cma_kb" ] && why="
 On this kernel that tmpfs is ramfs, which cannot use the $ram_cma_kb KB free in the
 CMA (MMZ) area, so that is not counted."
-	need_handoff && stage=$(ramfs_stage_kb)
+	stages_ramfs && stage=$(ramfs_stage_kb)
 	want=$((need + UNPACK_RESERVE_KB + stage))
 	# Where the media zone is a carve-out, it is the first choice and not a
 	# fallback. Passing this check is not the end of what the run needs: the
@@ -2865,21 +2879,43 @@ elf_libs() {
 
 # What enter_ramfs stages into the RAM root, in KB, counted the way the RAM is
 # taken: busybox, busybox_libs (the same list enter_ramfs copies) and this
-# script, each rounded up to whole pages; on ramfs a page for
-# every applet link as well, because a ramfs symlink keeps its target in a page
-# of its own (227 links, 908 KB, on a gk7205v510) where a real tmpfs keeps a
-# short one inline; and 16 KB for the directories, sysupgrade.env and the
-# /sbin/init the hand-off writes.
+# script, each rounded up to whole pages; and 16 KB for the directories,
+# sysupgrade.env and the /sbin/init the hand-off writes. The applets are hard
+# links, which take no page.
 ramfs_stage_kb() {
-	local f sz kb=16 links
+	local f sz kb=16
 	for f in /bin/busybox $(busybox_libs) "$0"; do
 		sz=$(stat -L -c %s "$f" 2>&3) && [ -n "$sz" ] && kb=$((kb + (sz + 4095) / 4096 * 4))
 	done
-	if tmpfs_is_ramfs; then
-		links=$(/bin/busybox --list 2>&3 | wc -l)
-		kb=$((kb + ${links:-0} * 4))
-	fi
 	echo "$kb"
+}
+
+# Will this run move into a RAM root? Asked before the unpack, so a combined
+# image behind a bare -k is not known yet; check_stage_ram asks again.
+stages_ramfs() {
+	need_handoff && return 0
+	[ "1" != "$skip_ramfs" ] && command -v pivot_root >/dev/null 2>&1 &&
+		rewrites_live_flash
+}
+
+# Is there room to build the RAM root and still have what check_flash_ram wants
+# once it is there? Asked before the first copy: on a camera without it, the
+# copying is what hangs, and check_flash_ram is never reached (#3449).
+check_stage_ram() {
+	local stage want
+	flash_ram_refusal=
+	usable_ram || return 0
+	stage=$(ramfs_stage_kb)
+	want=$((stage + FLASH_RAM_FLOOR_KB))
+	[ "$ram_kb" -ge "$want" ] && return 0
+	stop_majestic_for_memory "$((want - ram_kb))"
+	[ -n "$(pidof majestic 2>&3)" ] || [ "1" = "$media_unloaded" ] || unload_media_modules
+	usable_ram || return 0
+	[ "$ram_kb" -ge "$want" ] && return 0
+	flash_ram_refusal="Not enough memory left to flash safely: $ram_kb KB${majestic_stopped:+ with majestic stopped}, and it
+needs $want KB -- $stage KB for the RAM root the flash phase runs from and
+$FLASH_RAM_FLOOR_KB KB to run in. Nothing was written."
+	return 1
 }
 
 # Members of the archive this run does not unpack, as tar options.
@@ -3371,6 +3407,56 @@ watchdog_guard_stop() {
 	kill -9 "$wdog_keeper" 2>&3
 	wait "$wdog_keeper" 2>&3
 	wdog_keeper=
+}
+
+# The dog while the RAM root is staged.
+#
+# majestic gives its watchdog back when it is stopped or prepared for the
+# upgrade, and watchdog_keep only takes it in the flash phase. In between an
+# SSC373 ran out of memory building the RAM root and hung, answering ping and
+# nothing else, until its power was cut (#3449). Nothing is written there, so a
+# reset costs only the attempt.
+#
+# Fed for WDOG_STAGE_SEC and no longer: a feeder that never gives up would keep
+# a hung camera hung. Only where majestic fed the dog before, and only where the
+# timeout it left is long enough for the hand-off, whose init kills this feeder
+# and leaves the timer running for watchdog_keep to take over.
+watchdog_stage_guard() {
+	local t
+	[ "1" = "$wdog_userspace_owned" ] && [ -c "$WDOG" ] || return 0
+	read -r t 2>&3 < "${WDOG_STATE%/*}/timeout" || return 0
+	[ "$t" -ge "$WDOG_STAGE_MIN" ] 2>&3 || return 0
+	watchdog_owner >/dev/null && return 0
+	(
+		command exec 9>"$WDOG" || exit 0
+		n=0
+		while [ "$n" -lt "$WDOG_STAGE_SEC" ]; do
+			printf 1 >&9
+			# Without the device: a sleep that outlives the kill below
+			# would still read as its owner.
+			sleep 3 9>&-
+			n=$((n + 3))
+		done
+		# Held open: closing it is not what stops the count.
+		while :; do sleep 60 9>&-; done
+	) 2>&3 &
+	wdog_stage_pid=$!
+	export wdog_stage_pid
+}
+
+# Ends it. "disarm" for a run that goes no further; otherwise the dog is left to
+# the flash phase's keeper. Only a process that still holds the device: after
+# the hand-off that pid may be somebody else's.
+watchdog_stage_guard_stop() {
+	[ -n "$wdog_stage_pid" ] || return 0
+	if [ "$(watchdog_owner)" = "$wdog_stage_pid" ]; then
+		kill -9 "$wdog_stage_pid" 2>&3
+		wait "$wdog_stage_pid" 2>&3
+	fi
+	wdog_stage_pid=
+	[ "disarm" = "$1" ] || return 0
+	watchdog_owner >/dev/null || watchdog_disarm
+	return 0
 }
 
 # Ask majestic, over its API on this camera, to enter or leave upgrade mode
@@ -4231,6 +4317,11 @@ path_after_pivot() {
 	esac
 }
 
+ramfs_applet() {
+	ln -f "$RAM_ROOT/bin/busybox" "$RAM_ROOT/bin/$1" 2>/dev/null ||
+		ln -sf busybox "$RAM_ROOT/bin/$1" 2>/dev/null
+}
+
 # Move the whole flashing phase into a RAM filesystem and re-exec there, so that
 # nothing it needs afterwards lives on the partition it is about to overwrite.
 #
@@ -4255,7 +4346,9 @@ enter_ramfs() {
 	[ "1" = "$skip_ramfs" ] && return 1
 	command -v pivot_root >/dev/null 2>&1 || return 1
 
+	check_stage_ram || die "$flash_ram_refusal"
 	echo_c 37 "\nMoving the flash phase into RAM"
+	watchdog_stage_guard
 
 	# Not under /tmp: /tmp is moved into the new root below, and a mount point
 	# cannot be moved underneath itself.
@@ -4289,15 +4382,18 @@ enter_ramfs() {
 	# phase reaches for -- od, xxd, cut, grep, losetup, flashcp -- is simply "not
 	# found" once we are in the new root. The first hardware run pivoted
 	# perfectly and then could not find a single one of them.
+	#
+	# Hard links: on a kernel without CONFIG_SHMEM a symlink keeps its target in
+	# a page of its own, 908 KB for the 227 of an SSC373.
 	local applet
 	for applet in $("$RAM_ROOT/bin/busybox" --list 2>/dev/null); do
-		ln -sf busybox "$RAM_ROOT/bin/$applet" 2>/dev/null
+		ramfs_applet "$applet"
 	done
 	# --list is a build option; fall back to what the flash phase actually uses.
 	for applet in sh ash awk basename cat cut dd flash_eraseall flashcp grep \
 		head ln losetup ls mkdir mount od printf reboot rm rmdir sed sleep \
 		stat sync tail timeout umount xxd; do
-		[ -e "$RAM_ROOT/bin/$applet" ] || ln -sf busybox "$RAM_ROOT/bin/$applet" 2>/dev/null
+		[ -e "$RAM_ROOT/bin/$applet" ] || ramfs_applet "$applet"
 	done
 	# If the essentials are not there, the ramfs is worse than useless: better to
 	# hand back to the in-place path than to pivot into a root with no tools.
@@ -5733,6 +5829,7 @@ reboot_system() {
 		# stops here takes it back, as ramfs_discard does.
 		untaught_init
 		watchdog_guard_stop
+		watchdog_stage_guard_stop disarm
 		restore_resources
 		rm $LOCK_FILE
 		restore_majestic
@@ -5777,6 +5874,7 @@ flash_and_reboot() {
 # the pivot: there every exit is a reboot, so there is nothing to hand back, and
 # `sleep` is the copy in RAM rather than one more exec off the partition being
 # erased. The in-place fallback gets watchdog_guard, which needs no exec.
+watchdog_stage_guard_stop
 if [ "1" = "$_ramfs_phase" ] && [ "1" = "$wdog_userspace_owned" ]; then
 	watchdog_keep &
 	wdog_keeper=$!

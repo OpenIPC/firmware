@@ -362,7 +362,13 @@ chmod +x "$SB/bin/umount"
 stub pivot_root 'echo "pivot_root $*" >> "$FLASH_LOG"; exit ${STUB_PIVOT_RC:-1}'
 # enter_ramfs proves the staged root can run before it moves anything; an
 # unprivileged host cannot chroot, so that probe answers STUB_CHROOT_RC (#2605).
-stub chroot     'echo "chroot $*" >> "$FLASH_LOG"; exit ${STUB_CHROOT_RC:-0}'
+# The probe of the staged RAM root is the last step before the memory left is
+# read, so STUB_MEM_STAGED ("MemAvailable CmaFree") stands in for what staging
+# took.
+stub chroot     'echo "chroot $*" >> "$FLASH_LOG"
+[ -n "$STUB_MEM_STAGED" ] && set -- $STUB_MEM_STAGED &&
+    printf "MemAvailable: %d kB\nCmaFree: %d kB\n" "$1" "${2:-0}" > "$STUB_MEMINFO"
+exit ${STUB_CHROOT_RC:-0}'
 stub losetup    'case "$1" in -f) echo /dev/loop0;; -d) echo "losetup -d $2" >> "$FLASH_LOG";; esac; exit 0'
 
 # download_firmware runs `md5sum -s -c`. -s (silent) is a busybox extension; GNU
@@ -724,6 +730,7 @@ run() {
         STUB_SETENV_LIE="${STUB_SETENV_LIE:-}" \
         STUB_BIND_RC="${STUB_BIND_RC:-0}" \
         UNPACK_RESERVE_KB="${UNPACK_RESERVE_KB:-512}" \
+        STUB_MEM_STAGED="${STUB_MEM_STAGED:-}" \
         STUB_MEM_AFTER_STOP="${STUB_MEM_AFTER_STOP:-}" STUB_MEMINFO="$SB/proc/meminfo" \
         STUB_LOCK="$SB/tmp/sysupgrade.lock" \
         STUB_STOP_FAILS="${STUB_STOP_FAILS:-}" \
@@ -761,6 +768,7 @@ reset_env() {
     unset STUB_BIND_RC
     rm -f "$SB"/tmp/inittab.handoff*
     unset STUB_DL_BYTES STUB_ISIZE STUB_RANGE_IGNORED UNPACK_RESERVE_KB FLASH_RAM_FLOOR_KB
+    unset STUB_MEM_STAGED
     unset STUB_MEM_AFTER_STOP STUB_MAJESTIC_PID STUB_STOP_FAILS WDOG WDOG_PROC
     unset STUB_VIGILD_PID STUB_VIGIL_STOP_FAILS
     unset STUB_PREPARE STUB_ABORT STUB_UMOUNT_BUSY STUB_UMOUNT_HIDES RUN_ENV FOLLOW_LOG STUB_UBI_SLOW
@@ -1422,7 +1430,10 @@ case "$1" in
 esac
 STUB
 sed 's/-r)/-u)/' "$SB/media/loader" > "$SB/media/loader-no-unload"
-chmod +x "$SB/media/loader" "$SB/media/loader-no-unload"
+# Ifado's asks with a test, not a case.
+{ echo '#!/bin/sh'; echo 'if [ "$1" = "-r" ]; then'; sed -n '/^\t-r)/,/;;/p' "$SB/media/loader" | sed '1d;$d'
+  echo '	exit 0'; echo fi; echo 'echo "media load" >> "$FLASH_LOG"; mkdir -p "$MEDIA_SYS"'; } > "$SB/media/loader-if"
+chmod +x "$SB/media/loader" "$SB/media/loader-no-unload" "$SB/media/loader-if"
 media_env() {
     reset_env
     mkdir -p "$SB/media/sys"
@@ -1441,7 +1452,12 @@ else
     bad "tight unpack -> expected the media modules unloaded, rc=$RC out='$OUT'"
 fi
 
-media_env 8192 10600
+media_env 12000 14400 loader-if
+run -z -k -r
+media_did unload && ok "...also through a loader that asks with a test (Ifado)" \
+    || bad "Ifado's loader -> expected the unload, out='$OUT'"
+
+media_env 8192 14600
 run -z -k -r
 if media_did unload && ! printf '%s' "$OUT" | grep -q "Not enough memory to unpack"; then
     ok "...and one that did not fit goes through on what they gave back"
@@ -1825,24 +1841,39 @@ set_meminfo
 # MemAvailable is read and live alongside the pages they write -- 96 pages
 # between them in the #2457 OOM dump -- so an unpack that fits with nothing to
 # spare does not fit. 8691055 B is 8487 KB, and the reserve is 512.
+#
+# The RAM root staged afterwards is counted on top (#3449); its size is this
+# host's busybox, so it is read out of a refusal first.
 reset_env
-set_meminfo 9000
+set_meminfo 1
+STUB_DL_BYTES=8691055
+run -z --web -k -r
+stage=$(printf '%s' "$OUT" | sed -n 's/.* and \([0-9]*\) KB for the RAM root.*/\1/p' | head -1)
+if [ -n "$stage" ] && [ "$stage" -gt 0 ]; then
+    ok "a run that moves into RAM reserves the RAM root before the unpack"
+else
+    bad "expected the RAM root in the refusal, out='$OUT'"
+    stage=0
+fi
+
+reset_env
+set_meminfo $((9000 + stage))
 STUB_DL_BYTES=8691055
 run -z --web -k -r
 if ! printf '%s' "$OUT" | grep -q "Not enough memory to unpack"; then
     ok "an image that fits with the reserve to spare is not refused"
 else
-    bad "8487+512 KB into 9000 KB should pass, out='$OUT'"
+    bad "8487+512+$stage KB into $((9000 + stage)) KB should pass, out='$OUT'"
 fi
 
 reset_env
-set_meminfo 8999
+set_meminfo $((8999 + stage))
 STUB_DL_BYTES=8691055
 run -z --web -k -r
 if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -q "Not enough memory to unpack"; then
     ok "...and one kilobyte tighter is refused, with the reserve counted in"
 else
-    bad "8487+512 KB into 8999 KB should refuse, rc=$RC out='$OUT'"
+    bad "8487+512+$stage KB into $((8999 + stage)) KB should refuse, rc=$RC out='$OUT'"
 fi
 
 # Content-Length is a floor, not a bound. It is the unpacked size to within a
@@ -2343,7 +2374,8 @@ rm -f "$SB/bin/rmdir"
 # rmdir stubbed for the reason the test above gives.
 stub rmdir 'echo "rmdir $*" >> "$FLASH_LOG"; exit 0'
 reset_env
-set_meminfo 1500
+set_meminfo
+STUB_MEM_STAGED=1500
 run -z --kernel="$K" --rootfs="$R"
 rm -f "$SB/bin/rmdir"
 if [ "$RC" -ne 0 ] && nothing_wrote && ! rebooted &&
@@ -2361,7 +2393,8 @@ fi
 
 # The floor itself is enough.
 reset_env
-set_meminfo 2048
+set_meminfo
+STUB_MEM_STAGED=2048
 run -z --kernel="$K" --rootfs="$R"
 if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && rebooted &&
     printf '%s' "$OUT" | grep -q "RAM left to flash from: 2048 KB"; then
@@ -2373,7 +2406,8 @@ fi
 # Short at the pivot too, and majestic is what gives it back: the floor is
 # asked again with majestic stopped, and the run flashes.
 reset_env
-set_meminfo 1500
+set_meminfo
+STUB_MEM_STAGED=1500
 STUB_MAJESTIC_PID=901 STUB_MEM_AFTER_STOP=4000
 run -z --kernel="$K" --rootfs="$R"
 if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && rebooted &&
@@ -2383,6 +2417,32 @@ if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && rebooted &&
 else
     bad "short at the pivot with majestic running -> expected a flash, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
 fi
+
+# Short before the first copy is refused there: with less than the RAM root and
+# the floor, the staging itself is what hung an SSC373 for good (#3449).
+reset_env
+set_meminfo 1500
+run -z --kernel="$K" --rootfs="$R"
+if [ "$RC" -ne 0 ] && nothing_wrote && ! rebooted &&
+    ! grep -q "^chroot" "$SB/tmp/flash.log" &&
+    ! printf '%s' "$OUT" | grep -q "Moving the flash phase into RAM" &&
+    printf '%s' "$OUT" | grep -q "KB for the RAM root the flash phase runs from"; then
+    ok "no room for the RAM root -> refused before anything is staged"
+else
+    bad "no room for the RAM root -> expected a refusal, rc=$RC out='$OUT' log='$(cat "$SB/tmp/flash.log")'"
+fi
+
+reset_env
+set_meminfo 1500
+STUB_MAJESTIC_PID=901 STUB_MEM_AFTER_STOP=60000
+run -z --kernel="$K" --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && rebooted &&
+    grep -q "S95majestic stop" "$SB/tmp/flash.log"; then
+    ok "...and majestic is stopped first when that makes the room"
+else
+    bad "room once majestic stops -> expected a flash, rc=$RC out='$OUT'"
+fi
+set_meminfo
 
 # --- NOR: a rootfs write hands PID 1 off too (#2647) ------------------------
 #
@@ -3583,7 +3643,7 @@ fi
 stub rmdir 'echo "rmdir $*" >> "$FLASH_LOG"; exit 0'
 reset_env
 stub_ramfs_tmp
-set_meminfo_cma 3000 2000
+STUB_MEM_STAGED="3000 2000"
 run -z --kernel="$K" --rootfs="$R"
 rm -f "$SB/bin/stat" "$SB/bin/rmdir"
 if [ "$RC" -ne 0 ] && nothing_wrote && ! rebooted &&
@@ -3596,7 +3656,7 @@ fi
 
 # ...and a real tmpfs with the same numbers has its 3000 KB.
 reset_env
-set_meminfo_cma 3000 2000
+STUB_MEM_STAGED="3000 2000"
 run -z --kernel="$K" --rootfs="$R"
 if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
     printf '%s' "$OUT" | grep -q "RAM left to flash from: 3000 KB$"; then
@@ -3631,8 +3691,8 @@ else
 fi
 set_meminfo
 
-# ...and counted the way ramfs takes it: a page per applet link, which a real
-# tmpfs keeps inline. 250 links are 1000 KB on ramfs and nothing on tmpfs.
+# ...and the applets cost nothing on either: a symlink takes a page on ramfs
+# (250 of them 1000 KB), so they are hard links.
 ram_root_kb() {
     reset_env; ubi_setup ubifs
     make_archive "$UFIT" "$UFS"
@@ -3645,10 +3705,10 @@ stub_ramfs_tmp
 on_ramfs=$(ram_root_kb)
 rm -f "$SB/bin/stat"
 set_meminfo
-if [ -n "$on_tmpfs" ] && [ -n "$on_ramfs" ] && [ "$((on_ramfs - on_tmpfs))" -eq 1000 ]; then
-    ok "the RAM root on ramfs reserves a page per applet link"
+if [ -n "$on_tmpfs" ] && [ -n "$on_ramfs" ] && [ "$on_ramfs" -eq "$on_tmpfs" ]; then
+    ok "the RAM root reserves the same on ramfs as on tmpfs"
 else
-    bad "RAM root on tmpfs '$on_tmpfs' KB, on ramfs '$on_ramfs' KB: expected 1000 KB apart"
+    bad "RAM root on tmpfs '$on_tmpfs' KB, on ramfs '$on_ramfs' KB: expected the same"
 fi
 
 # --- stage 2, as PID 1: release the old root, copy the settings out, rebuild
@@ -5983,9 +6043,14 @@ grep -q '_ramfs_phase' "$SRC" \
     && ok "the second phase has an entry point" \
     || bad "the re-exec'd process has no way to skip to the flash"
 # busybox dispatches on argv[0]; without symlinks the new root has no tools.
-awk '/^enter_ramfs\(\)/,/^}/' "$SRC" | grep -q 'ln -sf busybox' \
-    && ok "enter_ramfs installs busybox applet symlinks" \
-    || bad "without applet symlinks the pivoted root cannot run od/cut/grep/flashcp"
+[ "$(awk '/^enter_ramfs\(\)/,/^}/' "$SRC" | grep -c 'ramfs_applet "\$applet"')" -eq 2 ] \
+    && ok "enter_ramfs installs busybox applet links" \
+    || bad "without applet links the pivoted root cannot run od/cut/grep/flashcp"
+ra=$SB/applets; rm -rf "$ra"; mkdir -p "$ra/bin"; echo x > "$ra/bin/busybox"
+RAM_ROOT=$ra dash -c "$(sed -n '/^ramfs_applet()/,/^}/p' "$SRC"); ramfs_applet cut"
+[ "$ra/bin/cut" -ef "$ra/bin/busybox" ] && [ ! -L "$ra/bin/cut" ] \
+    && ok "...as hard links" || bad "ramfs_applet must hard-link busybox"
+rm -rf "$ra"
 awk '/^enter_ramfs\(\)/,/^}/' "$SRC" | grep -q 'for applet in sh flashcp reboot' \
     && ok "enter_ramfs refuses to pivot into a root missing the essentials" \
     || bad "enter_ramfs must verify the staged root can actually flash and reboot"
@@ -6523,6 +6588,33 @@ for WD_SHELL in dash "busybox ash"; do
     esac
 done
 unset WD_SHELL
+
+# Between majestic letting go and the flash phase: fed for a while, not for ever.
+wdf="$wdf
+$(for f in watchdog_stage_guard watchdog_stage_guard_stop; do sed -n "/^$f()/,/^}/p" "$SRC"; done)"
+sg() { WDOG_STAGE_SEC=3 WDOG_STAGE_MIN=30 wd_sh "wdog_userspace_owned=$1; watchdog_owner() { [ -n \"\$own\" ] && echo \"\$own\"; }; own=$2; $3"; }
+rm -f "$WS/proc/900/fd/3"; echo active > "$WS/state"; echo 300 > "$WS/timeout"
+[ "$(sg 1 '' 'watchdog_stage_guard; [ -n "$wdog_stage_pid" ] && echo armed; own=$wdog_stage_pid; p=$own; watchdog_stage_guard_stop; kill -0 $p 2>/dev/null || echo ended')" = "armed
+ended" ] && ok "staging the RAM root is watched, and the flash phase takes the dog over" \
+    || bad "watchdog_stage_guard must arm the dog majestic let go of, and end when told"
+[ -z "$(sg '' '' 'watchdog_stage_guard; echo $wdog_stage_pid')" ] &&
+    [ -z "$(sg 1 77 'watchdog_stage_guard; echo $wdog_stage_pid')" ] \
+    && ok "...not where nobody fed it before, or somebody does now" \
+    || bad "watchdog_stage_guard took a dog that is not its to take"
+echo 10 > "$WS/timeout"; a=$(sg 1 '' 'watchdog_stage_guard; echo $wdog_stage_pid')
+rm -f "$WS/timeout"; b=$(sg 1 '' 'watchdog_stage_guard; echo $wdog_stage_pid')
+[ -z "$a$b" ] && ok "...nor one too short for the hand-off, or of unknown length" \
+    || bad "watchdog_stage_guard armed a short or unknown timeout [$a|$b]"
+[ "$(sg 1 '' 'sleep 30 & p=$!; wdog_stage_pid=$p; own=901; watchdog_stage_guard_stop; kill -0 $p && echo alive; kill $p')" = alive ] \
+    && ok "...and a pid that no longer holds the device is left alone" \
+    || bad "watchdog_stage_guard_stop killed a process that does not hold the watchdog"
+sgb=$(awk '/^watchdog_stage_guard\(\)/,/^}/' "$SRC")
+printf '%s\n' "$sgb" | grep -q 'while \[ "\$n" -lt "\$WDOG_STAGE_SEC" \]' \
+    && ok "...and it stops feeding, so a hung camera is reset" \
+    || bad "watchdog_stage_guard must not feed the dog for ever"
+[ "$(printf '%s\n' "$sgb" | grep -c 'sleep [0-9]* 9>&-')" -eq "$(printf '%s\n' "$sgb" | grep -c '^[^#]*[^a-z]sleep [0-9]')" ] \
+    && ok "...and none of its sleeps holds the device after it" \
+    || bad "watchdog_stage_guard's sleep must not inherit the watchdog"
 rm -rf "$WS"
 for f in reboot_system die; do
     b=$(awk "/^$f\\(\\)/,/^}/" "$SRC")
@@ -6723,6 +6815,7 @@ $cur_fn
 mmz_stage_possible() { return 0; }
 mmz_zone_kb() { echo 81920; }
 need_handoff() { return 0; }
+stages_ramfs() { return 0; }
 ramfs_stage_kb() { echo 1172; }
 pidof() { echo 1234; }
 stop_majestic_for_memory() { echo stop:\$1; stopped=1; return 0; }
@@ -6740,6 +6833,7 @@ $cur_fn
 mmz_stage_possible() { return 0; }
 mmz_zone_kb() { echo 28672; }
 need_handoff() { return 0; }
+stages_ramfs() { return 0; }
 ramfs_stage_kb() { echo 1172; }
 pidof() { echo 1234; }
 stop_majestic_for_memory() { echo stop; return 0; }
@@ -6772,6 +6866,7 @@ $cur_fn
 mmz_stage_possible() { return 0; }
 mmz_zone_kb() { echo 81920; }
 need_handoff() { return 0; }
+stages_ramfs() { return 0; }
 ramfs_stage_kb() { echo 2000; }
 pidof() { echo 1234; }
 stop_majestic_for_memory() { echo stop; majestic_stopped=1; return 0; }
@@ -6794,6 +6889,7 @@ $cur_fn
 mmz_stage_possible() { return 0; }
 mmz_zone_kb() { echo 81920; }
 need_handoff() { return 0; }
+stages_ramfs() { return 0; }
 ramfs_stage_kb() { echo 1172; }
 pidof() { echo 1234; }
 stop_majestic_for_memory() { echo stop; return 0; }
@@ -6857,6 +6953,7 @@ up_room() { # $1 free RAM, $2 staged in the zone
 FLASH_RAM_FLOOR_KB=2048 mmz_stage_mounted=$2
 usable_ram() { ram_kb=$1; }
 need_handoff() { return 0; }
+stages_ramfs() { return 0; }
 ramfs_stage_kb() { echo 1300; }
 pidof() { echo '${4:-}'; }
 die() { echo refused; exit 1; }
@@ -6880,6 +6977,7 @@ mmz_stage_possible() { return 0; }
 usable_ram() { ram_kb=9000; }
 mmz_zone_kb() { echo 40000; }
 need_handoff() { return 1; }
+stages_ramfs() { return 1; }
 stage_in_mmz() { echo stage; }
 stop_majestic_for_memory() { echo stop; }
 check_unpack_ram '' upload" 3>/dev/null | tr '\n' ' '
