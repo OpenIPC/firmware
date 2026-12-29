@@ -519,7 +519,7 @@ jobs:
         run: |
           soc=${{ matrix.platform }}
           python3 .github/scripts/check_clock_gates.py --soc "${soc%_neo}" \
-            --linux output/build/linux-custom
+            --linux output/build/linux-custom --target output/target
 
       # The image's own load_hisilicon in the emulator, which stops at a block
       # whose clock is off as the camera does. Only the boards that ship a
@@ -546,6 +546,7 @@ jobs:
           key: qemu-bench-arm-${{ steps.emulator.outputs.sha }}
 
       - name: Load the vendor modules in the emulator
+        id: neo-modules
         if: steps.emulator.outputs.sha != ''
         continue-on-error: true
         timeout-minutes: 45
@@ -559,7 +560,7 @@ jobs:
           if [ ! -x qemu-src/build/qemu-system-arm ]; then
             bash qemu/setup.sh > /tmp/qemu-build.log 2>&1 || {
               tail -40 /tmp/qemu-build.log
-              echo "::warning::the emulator did not build, ${soc} not booted"
+              echo "the emulator did not build" > /tmp/emulator-why
               exit 1
             }
           fi
@@ -568,9 +569,19 @@ jobs:
             --rootfs ${GITHUB_WORKSPACE}/output/images/rootfs.squashfs.${soc} \
             --log /tmp/neo-modules.log || {
               tail -40 /tmp/neo-modules.log
-              echo "::warning::${soc}_neo does not load its vendor modules in the emulator"
+              echo "the vendor modules did not load" > /tmp/emulator-why
               exit 1
             }
+
+      # One line for the Build summary job, whichever step broke.
+      - name: Report a failed emulator run
+        if: steps.emulator.outcome == 'failure' || steps.neo-modules.outcome == 'failure'
+        run: |
+          why="could not get the emulator"
+          if [ "${{ steps.neo-modules.outcome }}" = failure ]; then
+            why=$(cat /tmp/emulator-why 2>/dev/null || echo "stopped early, see the step's log")
+          fi
+          echo "::warning::${{matrix.platform}}: emulator run failed (${why})"
 
       # Both reports feed "Upload build artifacts" below, which never runs on a
       # pull_request -- so on a PR they were computed once per board and then

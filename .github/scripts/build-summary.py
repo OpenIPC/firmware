@@ -123,6 +123,10 @@ GRAMMARS = [
     ("upload_retry",
      re.compile(r"^(?P<board>\S+): artifact upload failed, retrying in (?P<sleep>\d+)s$"),
      "artifact upload failed, retrying in "),
+    # echo "::warning::<board>: emulator run failed (<why>)"
+    ("emulator",
+     re.compile(r"^(?P<board>\S+): emulator run failed \((?P<why>.*)\)$"),
+     "emulator run failed ("),
 ]
 
 # Annotations build.yml emits that are deliberately NOT summarised: they cost a
@@ -137,10 +141,6 @@ IGNORED_ANCHORS = [
     # unsent Telegram notification says nothing about the board and belongs in
     # no cause bucket. It is a warning precisely so it cannot fail the run.
     "Telegram upload of ",
-    # The emulator run of a neo image's module loader is advisory until it has
-    # proven stable, and it does not fail the board, so it is no cause either.
-    "the emulator did not build, ",
-    "does not load its vendor modules in the emulator",
 ]
 
 PASS, FAIL, ABSENT = "✓", "✗", "·"
@@ -265,6 +265,7 @@ def summarise_board(job, hits):
         "retry_causes": [],
         "upload_retries": len(hits.get("upload_retry", [])),
         "headroom": [],
+        "emulator": [e["why"] for e in hits.get("emulator", [])],
     }
 
     retries = hits.get("retry", [])
@@ -470,6 +471,15 @@ def render(results, history, title, calls, notes):
             out.append(f"| `{board}` | {image} | {left}KB | {cap}KB |")
         out.append("")
 
+    emulator = [(r["board"], why) for r in results for why in r["emulator"]]
+    if emulator:
+        out += ["### Emulator runs that failed", "",
+                "The image was built and published. These boards also load their "
+                "vendor modules in the emulator, and that did not work.", "",
+                "| Board | Reason |", "|---|---|"]
+        out += [f"| `{board}` | {why} |" for board, why in sorted(emulator)]
+        out.append("")
+
     rows = streaks(history)
     if history:
         out += [f"### Last {len(history)} scheduled runs", ""]
@@ -541,7 +551,8 @@ def _fixture_run():
             f"board{index:02d}_lite: build failed after 7 attempts — "
             "majestic-webui-dist/target_installed",
         ]
-    messages[2001] = ["green01_lite: uImage has 25KB left of 2048KB"]
+    messages[2001] = ["green01_lite: uImage has 25KB left of 2048KB",
+                      "green01_lite: emulator run failed (the emulator did not build)"]
     messages[2002] = [
         "flaky01_lite: attempt 1 failed (opus-1.4/downloaded), retrying after 30s",
         "flaky01_lite: attempt 2 failed (opus-1.4/downloaded), retrying after 60s",
@@ -645,7 +656,8 @@ def self_test():
     text = render(results, history, "t", 120, [])
     for expected in ["97 of 100 boards failed", "majestic-webui-dist/target_installed",
                      "Flakes the retry loop absorbed", "`artifact-upload`",
-                     "Headroom warnings", "120 API request(s)"]:
+                     "Headroom warnings", "| `green01_lite` | the emulator did not build |",
+                     "120 API request(s)"]:
         if expected not in text:
             problems.append(f"summary is missing {expected!r}")
     green = render([r for r in results if r["conclusion"] == "success"], [], "t", 3, [])

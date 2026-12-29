@@ -2,6 +2,10 @@
 # Read by check_clock_gates.py: SOC GATE REASON.  A gate whose block a vendor
 # module uses does not belong here: give it CLK_IGNORE_UNUSED in the driver.
 #
+# "no vendor module is loaded" is checked: the image ships the modules but no
+# load_hisilicon. Once it gets one, every such gate needs a new look, as most of
+# those modules do not turn their clock on.
+#
 # hi3516cv100 and hi3520dv200 have no entries: their device trees enable no CRG
 # clock controller, so Linux knows none of their gates.
 
@@ -41,42 +45,42 @@ hi3516av200 clk_spi0 bus not enabled in the device tree
 hi3516av200 clk_spi1 bus not enabled in the device tree
 hi3516av200 clk_spi2 bus not enabled in the device tree
 
-# --- hi3516cv200 (ships no load_hisilicon, so no vendor module runs)
+# --- hi3516cv200 (ships no load_hisilicon)
 # open_sys_config writes the CRG words of these blocks when it loads.
-hi3516cv200 clk_vi open_sys_config turns it on (0x2c)
-hi3516cv200 clk_mipi open_sys_config sets it (0x2c)
-hi3516cv200 clk_sensor open_sys_config turns it on (0x2c)
-hi3516cv200 clk_vedu open_sys_config turns it on (0x40)
-hi3516cv200 clk_vpss open_sys_config turns it on (0x48)
-hi3516cv200 clk_tde open_sys_config turns it on (0x58)
-hi3516cv200 clk_vgs open_sys_config turns it on (0x5c)
-hi3516cv200 clk_jpge open_sys_config turns it on (0x60)
-hi3516cv200 clk_cipher open_sys_config turns it on (0x7c)
-hi3516cv200 clk_aiao open_sys_config turns it on (0x8c)
-hi3516cv200 clk_dmac open_sys_config turns it on (0xd8)
-hi3516cv200 clk_pwm open_sys_config turns it on (0x38)
+hi3516cv200 clk_vi no vendor module is loaded
+hi3516cv200 clk_mipi no vendor module is loaded
+hi3516cv200 clk_sensor no vendor module is loaded
+hi3516cv200 clk_vedu no vendor module is loaded
+hi3516cv200 clk_vpss no vendor module is loaded
+hi3516cv200 clk_tde no vendor module is loaded
+hi3516cv200 clk_vgs no vendor module is loaded
+hi3516cv200 clk_jpge no vendor module is loaded
+hi3516cv200 clk_cipher no vendor module is loaded
+hi3516cv200 clk_aiao no vendor module is loaded
+hi3516cv200 clk_dmac no vendor module is loaded
+hi3516cv200 clk_pwm no vendor module is loaded
 hi3516cv200 clk_usb no USB node enabled in the device tree
 hi3516cv200 clk_fmc flash controller not enabled in the device tree
 hi3516cv200 clk_mmc0 controller not enabled in the device tree
 hi3516cv200 clk_mmc1 controller not enabled in the device tree
-hi3516cv200 clk_ir no infrared node in the device tree, nothing loads open_ir
+hi3516cv200 clk_ir no vendor module is loaded
 hi3516cv200 clk_uart1 port not enabled in the device tree
 hi3516cv200 clk_uart2 port not enabled in the device tree
 hi3516cv200 clk_spi1 bus not enabled in the device tree
 
-# --- hi3516cv300 (ships no load_hisilicon, so no vendor module runs)
-hi3516cv300 clk_cipher open_cipher turns it on
-hi3516cv300 clk_hash open_cipher turns it on
-hi3516cv300 clk_rsa open_cipher turns it on
-hi3516cv300 clk_trng open_hwrng and open_cipher turn it on
-hi3516cv300 clk_klad only open_cipher uses the key ladder, and nothing loads it
+# --- hi3516cv300 (ships no load_hisilicon)
+hi3516cv300 clk_cipher no vendor module is loaded
+hi3516cv300 clk_hash no vendor module is loaded
+hi3516cv300 clk_rsa no vendor module is loaded
+hi3516cv300 clk_trng no vendor module is loaded
+hi3516cv300 clk_klad no vendor module is loaded
 hi3516cv300 clk_mmc3 controller not enabled in the device tree
-hi3516cv300 clk_ir only open_ir uses it, and nothing loads it
+hi3516cv300 clk_ir no vendor module is loaded
 hi3516cv300 clk_uart1 port not enabled in the device tree
 hi3516cv300 clk_uart2 port not enabled in the device tree
 hi3516cv300 clk_spi1 bus not enabled in the device tree
 
-# --- hi3516av100 (ships no load_hisilicon, so no vendor module runs)
+# --- hi3516av100 (ships no load_hisilicon)
 hi3516av100 clk_snor no flash controller node in the device tree
 hi3516av100 clk_snand no flash controller node in the device tree
 hi3516av100 clk_nand no flash controller node in the device tree

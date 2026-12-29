@@ -16,7 +16,10 @@ An entry there that no longer matches a gate fails too, so the list can not
 go stale.
 
     check_clock_gates.py --soc hi3516ev300 --linux output/build/linux-custom
-        [--dtbs DIR] [--reviewed FILE] [--list]
+        [--target output/target] [--dtbs DIR] [--reviewed FILE] [--list]
+
+With --target, a gate excused by "no vendor module is loaded" fails once the
+image has a load_hisilicon.
 
 A new HiSilicon neo board has to be added to BUILDS.
 """
@@ -40,6 +43,7 @@ BUILDS = {
     "hi3520dv200": (None, "hi3520dv200-generic"),
 }
 KEEP = {"CLK_IGNORE_UNUSED", "CLK_IS_CRITICAL"}
+NOT_LOADED = "no vendor module is loaded"
 
 
 def strip_comments(s):
@@ -140,6 +144,7 @@ def main():
     ap.add_argument("--linux", required=True, help="kernel source tree")
     ap.add_argument("--dtbs", help="default: the build's own, under --linux")
     ap.add_argument("--soc", required=True)
+    ap.add_argument("--target", help="the image's root directory")
     ap.add_argument("--reviewed",
                     default=os.path.join(HERE, "clock_gates_reviewed.txt"))
     ap.add_argument("--list", action="store_true", help="print, never fail")
@@ -207,6 +212,15 @@ def main():
         bad += 1
         print("%s: %s is reviewed, but no such loose gate exists any more"
               % (a.soc, name))
+    if a.target:
+        if not os.path.isdir(a.target + "/usr/bin"):
+            sys.exit("%s: no root directory of an image" % a.target)
+        if os.path.exists(a.target + "/usr/bin/load_hisilicon"):
+            for name in sorted(names):
+                if reviewed.get(name, "").startswith(NOT_LOADED):
+                    bad += 1
+                    print("%s: %s is excused by \"%s\", but the image has a "
+                          "load_hisilicon now" % (a.soc, name, NOT_LOADED))
     if not bad:
         print("%s: %d gates, %d loose, all reviewed"
               % (a.soc, len(all_gates), len(loose)))
