@@ -266,7 +266,8 @@ NO_BUILD_SCRIPTS = {
 # ends up on a camera, so what needs proving is that the steps still work. These
 # get SMOKE_BOARDS.
 SMOKE_WORKFLOWS = {"build.yml"}
-SMOKE_SCRIPTS = {"check_target_modules.sh"}
+SMOKE_SCRIPTS = {"check_target_modules.sh", "check_clock_gates.py",
+                 "clock_gates_reviewed.txt"}
 
 # The most affected boards a pull request builds; SMOKE_BOARDS come on top. Not
 # below the largest SoC family, so a change to one family is built in full.

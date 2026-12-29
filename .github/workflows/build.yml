@@ -512,6 +512,66 @@ jobs:
       - name: Verify kernel modules
         run: sh .github/scripts/check_target_modules.sh
 
+      # Linux turns off every clock no driver claims, and the vendor modules
+      # claim none: hi3516ev300_neo hung on every camera that way (#3399).
+      - name: Check for clocks Linux would turn off under the vendor modules
+        if: startsWith(matrix.platform, 'hi35') && endsWith(matrix.platform, '_neo')
+        run: |
+          soc=${{ matrix.platform }}
+          python3 .github/scripts/check_clock_gates.py --soc "${soc%_neo}" \
+            --linux output/build/linux-custom
+
+      # The image's own load_hisilicon in the emulator, which stops at a block
+      # whose clock is off as the camera does. Only the boards that ship a
+      # loader, and not on pull requests: a QEMU build is about 20 minutes when
+      # the emulator has moved. It warns and does not hold the release back
+      # until it has proven stable.
+      - name: Get the emulator
+        id: emulator
+        if: >-
+          github.event_name != 'pull_request' &&
+          contains(fromJSON('["hi3516ev300_neo", "hi3516av300_neo"]'), matrix.platform)
+        continue-on-error: true
+        run: |
+          git clone -q --depth 1 https://github.com/OpenIPC/qemu-bench.git /tmp/qemu-bench
+          echo "sha=$(git -C /tmp/qemu-bench rev-parse HEAD)" >> ${GITHUB_OUTPUT}
+
+      - name: Cache the emulator
+        id: emulator-cache
+        if: steps.emulator.outputs.sha != ''
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: /tmp/qemu-bench/qemu-src/build/qemu-system-arm
+          key: qemu-bench-arm-${{ steps.emulator.outputs.sha }}
+
+      - name: Load the vendor modules in the emulator
+        if: steps.emulator.outputs.sha != ''
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          soc=${{ matrix.platform }}
+          soc=${soc%_neo}
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build python3-venv libglib2.0-dev \
+            libpixman-1-dev libfdt-dev libslirp-dev libx264-dev libx265-dev
+          cd /tmp/qemu-bench
+          if [ ! -x qemu-src/build/qemu-system-arm ]; then
+            bash qemu/setup.sh > /tmp/qemu-build.log 2>&1 || {
+              tail -40 /tmp/qemu-build.log
+              echo "::warning::the emulator did not build, ${soc} not booted"
+              exit 1
+            }
+          fi
+          python3 qemu-boot/test-hisi-neo-modules.py --soc ${soc} \
+            --kernel ${GITHUB_WORKSPACE}/output/images/uImage.${soc} \
+            --rootfs ${GITHUB_WORKSPACE}/output/images/rootfs.squashfs.${soc} \
+            --log /tmp/neo-modules.log || {
+              tail -40 /tmp/neo-modules.log
+              echo "::warning::${soc}_neo does not load its vendor modules in the emulator"
+              exit 1
+            }
+
       # Both reports feed "Upload build artifacts" below, which never runs on a
       # pull_request -- so on a PR they were computed once per board and then
       # dropped on the floor, kconfiglib install and all.
