@@ -85,6 +85,3 @@ BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC=y
 # BR2_PACKAGE_WPA_SUPPLICANT_OPENIPC_CLI is not set
 BR2_PACKAGE_YAML_CLI=y
 BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_GENERAL_PATH)/scripts/post-image-split.sh"
-# OpenIPC's U-Boot for this board, the only one that boots this image, reads
-# the kernel for the size its layout scan finds, past 2 MiB too.
-BR2_OPENIPC_NOR_KERNEL_READ_SIZE=0x300000

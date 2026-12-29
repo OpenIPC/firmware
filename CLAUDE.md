@@ -81,8 +81,8 @@ and put it where the next `make` finds it.
 
 ### Add a WiFi driver to a board
 
-Most images ship no driver for your dongle because a driver is often 1.5 MB and a board may have
-5120 KB of rootfs in total.
+Most images ship no driver for your dongle because a driver is often 1.5 MB and an 8 MB board has
+7552 KB for the kernel and the rootfs together.
 
 1. Find the package: `general/package/` carries `rtl8188fu-openipc`, `rtl8189fs-openipc`,
    `rtl88x2eu-openipc`, `aic8800-openipc`, `atbm-wifi` and others. `make package` lists them all.
@@ -122,13 +122,21 @@ defconfig` concatenates with the board defconfig — not into a hundred separate
 
 ### Make an image fit flash
 
-The caps are enforced by `CHECK_SIZE` in the `Makefile` and come from the image layout:
+NOR boards ship one image, `firmware.bin`: the uImage, then the squashfs at the next 64 KB, in one
+`firmware` partition that the kernel splits at boot. **Only the whole is bounded. There is no
+separate cap on the kernel or the rootfs**, and a kernel over 2048 KB is fine: OpenIPC's U-Boot
+finds the images on the flash and reads the kernel's real size. Do not cut a kernel down or move
+options to modules to fit a slot. The fixed 2048 KB + 5120 KB slots are retired; `sysupgrade` still
+knows them only to move old cameras off them. The exceptions are `gm8126` and `dm36x`, whose
+kernels cannot split yet.
 
-| Layout | Caps |
+`CHECK_SIZE` in the `Makefile` enforces the caps:
+
+| Image | Cap |
 | --- | --- |
-| 8 MB NOR | 2048 KB kernel + 5120 KB squashfs |
-| 16 MB NOR | 2048 KB kernel + 8192 KB squashfs |
-| NAND (UBI) | 16384 KB rootfs, plus a 4096 KB kernel on vendors that flash one separately |
+| 8 MB NOR, `firmware.bin` | 7552 KB: the chip, less 320 KB of boot area and 320 KB for the smallest overlay |
+| 16 MB NOR, `firmware.bin` | 15744 KB, by the same sum |
+| NAND | the `repack` target has the number for each kind of image |
 
 `make BOARD=<board> size-report` shows what is taking the space. A board within 32 KB of its cap
 prints a headroom warning — that is a real signal, not noise: several boards sit close enough

@@ -221,17 +221,18 @@ ifneq ($(wildcard $(TARGET)/images/firmware.bin),)
 # only NOR package such a board ships: cameras still on fixed slots move to it
 # through sysupgrade and defib, which install it over either layout.
 	@$(call CHECK_SIZE,firmware.bin,$(shell expr $(subst ",,$(BR2_OPENIPC_FLASH_SIZE)) \* 1024 - $$(( $(or $(BR2_OPENIPC_NOR_FIRMWARE_OFFSET),0x50000) / 1024 )) - 320))
-	@$(call CHECK_KERNEL_READ)
+	@$(call CHECK_SPLIT)
 	@$(call REPACK_NOR_SPLIT)
 else
 ifeq ($(BR2_TARGET_ROOTFS_SQUASHFS),y)
-ifeq ($(BR2_OPENIPC_FLASH_SIZE),"8")
-ifneq ($(UBOOT_ROOTMTD_VENDOR),)
-	@$(call CHECK_UBOOT_ROOTMTD)
-endif
+# The fixed slots are retired. Only these two still get them, as their kernels
+# have no splitter to find a rootfs with: gm8126 (mainline) and dm36x (built by
+# no CI job). Anything else without a firmware.bin is a defconfig that forgot
+# post-image-split.sh.
+ifneq ($(filter "gm8126" "dm36x",$(BR2_OPENIPC_SOC_MODEL)),)
 	@$(call PREPARE_REPACK,uImage,2048,rootfs.squashfs,5120,nor)
 else
-	@$(call PREPARE_REPACK,uImage,2048,rootfs.squashfs,8192,nor)
+	@echo "-- no firmware.bin: a NOR board needs BR2_ROOTFS_POST_IMAGE_SCRIPT with general/scripts/post-image-split.sh"; exit 1
 endif
 endif
 endif
@@ -444,44 +445,28 @@ define PREPARE_REPACK
 	$(call REPACK_FIRMWARE,$(1),$(3),$(5))
 endef
 
+# firmware.bin is laid out as the bootloader and the kernel look for it: a uImage
+# (its data size is big-endian at byte 12, after a 64-byte header), then the
+# squashfs at the next 64K. Prints what each part takes; neither has a cap of
+# its own, only firmware.bin as a whole does.
+define CHECK_SPLIT
+	fw=$(TARGET)/images/firmware.bin; \
+	if test "$$(od -An -tx1 -N4 $$fw | tr -d ' \n')" != 27051956; then \
+		echo "-- firmware.bin does not start with a uImage"; exit 1; fi; \
+	kernel=$$((64 + 0x$$(od -An -tx1 -j12 -N4 $$fw | tr -d ' \n'))); \
+	rootfs=$$(((kernel + 65535) / 65536 * 65536)); \
+	if test "$$(od -An -tx1 -j$$rootfs -N4 $$fw 2>/dev/null | tr -d ' \n')" != 68737173; then \
+		echo "-- firmware.bin has no squashfs at $$((rootfs / 1024))KB, right after the uImage"; exit 1; fi; \
+	used=$$(od -An -tu8 -j$$((rootfs + 40)) -N8 $$fw | tr -d ' '); \
+	echo "- firmware.bin holds: kernel $$((kernel / 1024))KB, rootfs $$((used / 1024))KB"
+endef
+
 # The headroom line exists because "fits" and "only just fits" read the same in
 # a green build. hi3519v101_lite sat at exactly 5120KB of a 5120KB cap for weeks
 # -- reported, passing, and one 34-line edit from the overflow it hit on
 # 2026-08-18. 32KB is the threshold because what tips these boards is a change
 # to the shared overlay, which is single-digit KB at a time; a board under that
 # is a couple of ordinary commits from red, and a board over it is not.
-# The uImage at the start of firmware.bin against what a bootloader in the field
-# reads from there to boot it (BR2_OPENIPC_NOR_KERNEL_READ_SIZE), in bytes: one
-# byte over is a kernel read short and a failed CRC. Measured as a bootloader
-# sees it, from firmware.bin's own uImage header (64 bytes, then the data size
-# big-endian at byte 12): the fixed-slot package's repack has already renamed
-# images/uImage on the boards that ship one.
-define CHECK_KERNEL_READ
-	hex=$$(od -An -tx1 -j12 -N4 $(TARGET)/images/firmware.bin | tr -d ' \n'); \
-	test -n "$$hex" || exit 1; \
-	size=$$((64 + 0x$$hex)); \
-	limit=$$(( $(or $(BR2_OPENIPC_NOR_KERNEL_READ_SIZE),0x200000) )); \
-	echo "- uImage: [$$((size / 1024))KB/$$((limit / 1024))KB read by the bootloader]"; \
-	if test $$size -gt $$limit; then \
-		echo "-- size exceeded by: $$((size - limit)) bytes; bootloaders reading $$((limit / 1024))KB would cut it short"; exit 1; fi
-endef
-
-# OpenIPC's SigmaStar and XMedia U-Boot size the rootfs partition on every boot
-# from the squashfs at 0x250000, not from the chip: 8192k once bytes_used + 4K
-# reaches 5120K (cmd_sf.c). On 8 MB that leaves no rootfs_data, so their fixed
-# 5120K slot holds 4K less. An image over the slot is CHECK_SIZE's to report.
-UBOOT_ROOTMTD_VENDOR = $(filter $(BR2_OPENIPC_SOC_VENDOR),"sigmastar" "xiongmai")
-UBOOT_ROOTMTD_LIMIT = $(shell echo $$((5120 * 1024 - 4096)))
-
-define CHECK_UBOOT_ROOTMTD
-	used=$$(od -An -tu8 -j40 -N8 $(TARGET)/images/rootfs.squashfs | tr -d ' '); \
-	test -n "$$used" || exit 1; \
-	limit=$(UBOOT_ROOTMTD_LIMIT); \
-	if test $$used -ge $$limit && test $$used -le $$((5120 * 1024)); then \
-		echo "- rootfs.squashfs: [$$used/$$limit bytes used, U-Boot's 5120k rootfs limit]"; \
-		echo "-- size exceeded by: $$((used - limit + 1)) bytes; U-Boot would boot it with an 8192k rootfs and no overlay"; exit 1; fi
-endef
-
 define CHECK_SIZE
 	$(eval FILE_SIZE = $(shell expr $(shell stat -c %s $(TARGET)/images/$(1) || echo 0) / 1024))
 	if test $(FILE_SIZE) -eq 0; then exit 1; fi
