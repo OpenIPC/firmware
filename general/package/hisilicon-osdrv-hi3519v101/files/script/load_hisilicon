@@ -38,29 +38,56 @@ report_error() {
 	exit 1
 }
 
+# rmmod takes the name a module registers, not its file name. The SDK's binary
+# modules register their own names on the vendor's 3.18.20 kernel and open_* on
+# any other (neo), under the same file names. Remove whichever is loaded.
+rmmod_loaded() {
+	for m in "$@"; do
+		if grep -q "^$m " /proc/modules; then
+			rmmod -w "$m"
+			return
+		fi
+	done
+}
+
 insert_osal() {
+	# neo: the kernel symbols the SDK modules expect and Linux 7.0 lacks
+	if [ -f v3a_shim.ko ] && ! grep -q "^open_v3a_shim " /proc/modules; then
+		insmod v3a_shim.ko || report_error
+	fi
 	insmod hi_osal.ko mmz=anonymous,0,$mmz_start,$mmz_size anony=1 || report_error
 }
 
+# The bus of SPI sensors: the vendor's module where there is one (3.18.20),
+# opensdk's on neo.
+insert_ssp() {
+	if [ -f hi_ssp_sony.ko ]; then
+		insmod hi_ssp_sony.ko
+	else
+		insmod hi_sensor_spi.ko
+	fi
+}
+
 insert_detect() {
-	cd /lib/modules/3.18.20/hisilicon
+	cd /lib/modules/$(uname -r)/hisilicon
 	sysconfig
 	insert_osal
 	insmod hi3519v101_base.ko
 	insmod hi3519v101_sys.ko vi_vpss_online=$b_arg_online sensor=$SNS_TYPE0,$SNS_TYPE1 mem_total=$mem_total
 	insert_isp
 	insmod hi_sensor_i2c.ko
-	insmod hi_ssp_sony.ko
+	insert_ssp
 	insert_sns
 }
 
 remove_detect() {
-	rmmod -w hi_ssp_sony
+	rmmod_loaded hi_ssp_sony open_sensor_spi
 	rmmod -w open_sensor_i2c
-	rmmod -w hi3519v101_isp
-	rmmod -w hi3519v101_sys
-	rmmod -w hi3519v101_base
-	rmmod -w open_osal
+	rmmod_loaded hi3519v101_isp open_isp
+	rmmod_loaded hi3519v101_sys open_sys
+	rmmod_loaded hi3519v101_base open_base
+	rmmod_loaded open_osal
+	rmmod_loaded open_v3a_shim
 }
 
 insert_audio() {
@@ -74,13 +101,13 @@ insert_audio() {
 }
 
 remove_audio() {
-	rmmod -w hi_acodec
+	rmmod_loaded hi_acodec open_acodec
 	#rmmod -w hi_tlv320aic31
-	rmmod -w hi3519v101_adec
-	rmmod -w hi3519v101_aenc
-	rmmod -w hi3519v101_ao
-	rmmod -w hi3519v101_ai
-	rmmod -w hi3519v101_aio
+	rmmod_loaded hi3519v101_adec open_adec
+	rmmod_loaded hi3519v101_aenc open_aenc
+	rmmod_loaded hi3519v101_ao open_ao
+	rmmod_loaded hi3519v101_ai open_ai
+	rmmod_loaded hi3519v101_aio open_aio
 }
 
 sysconfig() {
@@ -359,7 +386,7 @@ insert_sns() {
 			devmem 0x1201004c 32 0x00094c23
 			devmem 0x12010054 32 0x00024041
 			spi0_4wire_pin_mux
-			insmod hi_ssp_sony.ko
+			insert_ssp
 			;;
 		imx274)
 			tmp=0x11
@@ -369,7 +396,7 @@ insert_sns() {
 			devmem 0x1201004c 32 0x00094c23
 			devmem 0x12010054 32 0x0004041
 			spi0_4wire_pin_mux
-			insmod hi_ssp_sony.ko
+			insert_ssp
 			;;
 		imx274_mipi | imx334 | imx335)
 			tmp=0x14
@@ -397,7 +424,7 @@ insert_sns() {
 			devmem 0x12010054 32 0x0004041
 			devmem 0x12010040 32 0x11 # sensor0 clk_en, 72MHz
 			spi0_4wire_pin_mux
-			insmod hi_ssp_sony.ko
+			insert_ssp
 			;;
 		imx265)
 			tmp=0x18
@@ -407,7 +434,7 @@ insert_sns() {
 			devmem 0x12010054 32 0x0004041
 			devmem 0x12010040 32 0x18 # sensor0 clk_en, 37.125MHz
 			spi0_4wire_pin_mux
-			insmod hi_ssp_sony.ko
+			insert_ssp
 			;;
 		imx377)
 			tmp=0x14
@@ -426,7 +453,7 @@ insert_sns() {
 			devmem 0x12010054 32 0x0004041
 			devmem 0x12010040 32 0x11 # sensor0 clk_en, 72MHz
 			spi0_4wire_pin_mux
-			insmod hi_ssp_sony.ko
+			insert_ssp
 			;;
 		imx290)
 			tmp=0x18
@@ -446,7 +473,7 @@ insert_sns() {
 			# devmem 0x12010040 32 0x11 # sensor0 clk_en, 72MHz
 			devmem 0x12010040 32 0x18 # sensor0 clk_en, 37.125MHz
 			spi0_4wire_pin_mux
-			insmod hi_ssp_sony.ko
+			insert_ssp
 			;;
 		imx327)
 			tmp=0x18
@@ -502,7 +529,7 @@ insert_sns() {
 			devmem 0x1204099c 32 0x120
 			devmem 0x12040998 32 0x120
 			spi0_4wire_pin_mux
-			insmod hi_ssp_sony.ko
+			insert_ssp
 			;;
 		imx385_i2c_lvds)
 			tmp=0x16
@@ -701,35 +728,36 @@ remove_ko() {
 	rmmod -w open_pwm
 	rmmod -w open_piris
 
-	rmmod -w hi3519v101_photo
+	rmmod_loaded hi3519v101_photo open_photo
 	#rmmod -w hi3519v101_ive
 
-	rmmod -w hi3519v101_rc
-	rmmod -w hi3519v101_jpege
-	rmmod -w hi3519v101_h264e
-	rmmod -w hi3519v101_h265e
-	rmmod -w hi3519v101_vedu
-	rmmod -w hi3519v101_chnl
-	rmmod -w hi3519v101_venc
+	rmmod_loaded hi3519v101_rc open_rc
+	rmmod_loaded hi3519v101_jpege open_jpege
+	rmmod_loaded hi3519v101_h264e open_h264e
+	rmmod_loaded hi3519v101_h265e open_h265e
+	rmmod_loaded hi3519v101_vedu open_vedu
+	rmmod_loaded hi3519v101_chnl open_chnl
+	rmmod_loaded hi3519v101_venc open_venc
 
 	#rmmod -w hifb
 	#rmmod -w hi3519v101_vou
-	rmmod -w hi3519v101_vpss
-	rmmod -w hi3519v101_isp
-	rmmod -w hi3519v101_viu
+	rmmod_loaded hi3519v101_vpss open_vpss
+	rmmod_loaded hi3519v101_isp open_isp
+	rmmod_loaded hi3519v101_viu open_vi
 	rmmod -w open_mipi_rx
 	#rmmod -w hi3519v101_fisheye
 
 	#rmmod -w hi3519v101_vgs
-	rmmod -w hi3519v101_region
+	rmmod_loaded hi3519v101_region open_rgn
 	#rmmod -w hi3519v101_tde
 
 	rmmod -w open_sensor_i2c &>/dev/null
 	rmmod -w hi_ssp_3wire.ko &>/dev/null
 
-	rmmod -w hi3519v101_sys
-	rmmod -w hi3519v101_base
-	rmmod -w open_osal
+	rmmod_loaded hi3519v101_sys open_sys
+	rmmod_loaded hi3519v101_base open_base
+	rmmod_loaded open_osal
+	rmmod_loaded open_v3a_shim
 }
 
 sys_restore() {
@@ -938,7 +966,7 @@ if [ "$SENSOR" = "unknown" ]; then
 	exit 1
 else
 	if [ $b_arg_insmod -eq 1 ]; then
-		cd /lib/modules/3.18.20/hisilicon
+		cd /lib/modules/$(uname -r)/hisilicon
 		insert_ko;
 	fi
 fi

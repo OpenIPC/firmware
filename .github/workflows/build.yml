@@ -530,7 +530,7 @@ jobs:
         id: emulator
         if: >-
           github.event_name != 'pull_request' &&
-          contains(fromJSON('["hi3516ev300_neo", "hi3516av300_neo"]'), matrix.platform)
+          contains(fromJSON('["hi3516ev300_neo", "hi3516av300_neo", "hi3516av200_neo"]'), matrix.platform)
         continue-on-error: true
         run: |
           git clone -q --depth 1 https://github.com/OpenIPC/qemu-bench.git /tmp/qemu-bench
@@ -564,7 +564,7 @@ jobs:
               exit 1
             }
           fi
-          python3 qemu-boot/test-hisi-neo-modules.py --soc ${soc} \
+          python3 qemu-boot/test-hisi-neo-modules.py --soc ${soc} --strict \
             --kernel ${GITHUB_WORKSPACE}/output/images/uImage.${soc} \
             --rootfs ${GITHUB_WORKSPACE}/output/images/rootfs.squashfs.${soc} \
             --log /tmp/neo-modules.log || {

@@ -36,7 +36,6 @@ hi3516av300 clk_i2c7 bus not enabled in the device tree
 
 # --- hi3516av200 (loads the vendor modules; load_hisilicon sets the media
 # clocks itself, and this clock driver does not know them)
-hi3516av200 clk_fmc no flash controller node in the device tree
 hi3516av200 clk_uart1 port not enabled in the device tree
 hi3516av200 clk_uart2 port not enabled in the device tree
 hi3516av200 clk_uart3 port not enabled in the device tree
@@ -60,7 +59,6 @@ hi3516cv200 clk_aiao no vendor module is loaded
 hi3516cv200 clk_dmac no vendor module is loaded
 hi3516cv200 clk_pwm no vendor module is loaded
 hi3516cv200 clk_usb no USB node enabled in the device tree
-hi3516cv200 clk_fmc flash controller not enabled in the device tree
 hi3516cv200 clk_mmc0 controller not enabled in the device tree
 hi3516cv200 clk_mmc1 controller not enabled in the device tree
 hi3516cv200 clk_ir no vendor module is loaded
@@ -81,7 +79,6 @@ hi3516cv300 clk_uart2 port not enabled in the device tree
 hi3516cv300 clk_spi1 bus not enabled in the device tree
 
 # --- hi3516av100 (ships no load_hisilicon)
-hi3516av100 clk_snor no flash controller node in the device tree
 hi3516av100 clk_snand no flash controller node in the device tree
 hi3516av100 clk_nand no flash controller node in the device tree
 hi3516av100 clk_usb2_utmi0_req no USB node uses it
