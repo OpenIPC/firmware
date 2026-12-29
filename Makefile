@@ -221,6 +221,7 @@ ifneq ($(wildcard $(TARGET)/images/firmware.bin),)
 # only NOR package such a board ships: cameras still on fixed slots move to it
 # through sysupgrade and defib, which install it over either layout.
 	@$(call CHECK_SIZE,firmware.bin,$(shell expr $(subst ",,$(BR2_OPENIPC_FLASH_SIZE)) \* 1024 - $$(( $(or $(BR2_OPENIPC_NOR_FIRMWARE_OFFSET),0x50000) / 1024 )) - 320))
+	@$(call CHECK_SPLIT)
 	@$(call REPACK_NOR_SPLIT)
 else
 ifeq ($(BR2_TARGET_ROOTFS_SQUASHFS),y)
@@ -442,6 +443,22 @@ define PREPARE_REPACK
 	$(if $(1),$(call CHECK_SIZE,$(1),$(2)))
 	$(if $(3),$(call CHECK_SIZE,$(3),$(4)))
 	$(call REPACK_FIRMWARE,$(1),$(3),$(5))
+endef
+
+# firmware.bin is laid out as the bootloader and the kernel look for it: a uImage
+# (its data size is big-endian at byte 12, after a 64-byte header), then the
+# squashfs at the next 64K. Prints what each part takes; neither has a cap of
+# its own, only firmware.bin as a whole does.
+define CHECK_SPLIT
+	fw=$(TARGET)/images/firmware.bin; \
+	if test "$$(od -An -tx1 -N4 $$fw | tr -d ' \n')" != 27051956; then \
+		echo "-- firmware.bin does not start with a uImage"; exit 1; fi; \
+	kernel=$$((64 + 0x$$(od -An -tx1 -j12 -N4 $$fw | tr -d ' \n'))); \
+	rootfs=$$(((kernel + 65535) / 65536 * 65536)); \
+	if test "$$(od -An -tx1 -j$$rootfs -N4 $$fw 2>/dev/null | tr -d ' \n')" != 68737173; then \
+		echo "-- firmware.bin has no squashfs at $$((rootfs / 1024))KB, right after the uImage"; exit 1; fi; \
+	used=$$(od -An -tu8 -j$$((rootfs + 40)) -N8 $$fw | tr -d ' '); \
+	echo "- firmware.bin holds: kernel $$((kernel / 1024))KB, rootfs $$((used / 1024))KB"
 endef
 
 # The headroom line exists because "fits" and "only just fits" read the same in
