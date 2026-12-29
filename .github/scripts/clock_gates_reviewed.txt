@@ -1,0 +1,92 @@
+# Clock gates of the neo builds that Linux may turn off, and why that is fine.
+# Read by check_clock_gates.py: SOC GATE REASON.  A gate whose block a vendor
+# module uses does not belong here: give it CLK_IGNORE_UNUSED in the driver.
+#
+# "no vendor module is loaded" is checked: the image ships the modules but no
+# load_hisilicon. Once it gets one, every such gate needs a new look, as most of
+# those modules do not turn their clock on.
+#
+# hi3516cv100 and hi3520dv200 have no entries: their device trees enable no CRG
+# clock controller, so Linux knows none of their gates.
+
+# --- hi3516ev300 (loads the vendor modules)
+hi3516ev300 clk_uart2 port not enabled in the device tree
+hi3516ev300 clk_mmc1 controller not enabled in the device tree
+
+# --- hi3516av300 (loads the vendor modules)
+# With the vendor 4.9 kernel and the media modules running, an av300 camera has
+# the MMC0, MMC2, DMAC and PWM gates off: nothing there needs them.
+hi3516av300 clk_mmc0 no user; off on a running av300 camera
+hi3516av300 clk_mmc1 no MMC node in the device tree
+hi3516av300 clk_mmc2 no user; off on a running av300 camera
+hi3516av300 clk_dmac no user; off on a running av300 camera
+hi3516av300 axiclk_dmac no user; off on a running av300 camera
+hi3516av300 clk_pwm no user; off on a running av300 camera
+hi3516av300 clk_uart1 port not enabled in the device tree
+hi3516av300 clk_uart2 port not enabled in the device tree
+hi3516av300 clk_uart3 port not enabled in the device tree
+hi3516av300 clk_uart4 port not enabled in the device tree
+hi3516av300 clk_i2c1 bus not enabled in the device tree
+hi3516av300 clk_i2c2 bus not enabled in the device tree
+hi3516av300 clk_i2c3 bus not enabled in the device tree
+hi3516av300 clk_i2c4 bus not enabled in the device tree
+hi3516av300 clk_i2c5 bus not enabled in the device tree
+hi3516av300 clk_i2c6 bus not enabled in the device tree
+hi3516av300 clk_i2c7 bus not enabled in the device tree
+
+# --- hi3516av200 (loads the vendor modules; load_hisilicon sets the media
+# clocks itself, and this clock driver does not know them)
+hi3516av200 clk_fmc no flash controller node in the device tree
+hi3516av200 clk_uart1 port not enabled in the device tree
+hi3516av200 clk_uart2 port not enabled in the device tree
+hi3516av200 clk_uart3 port not enabled in the device tree
+hi3516av200 clk_uart4 port not enabled in the device tree
+hi3516av200 clk_spi0 bus not enabled in the device tree
+hi3516av200 clk_spi1 bus not enabled in the device tree
+hi3516av200 clk_spi2 bus not enabled in the device tree
+
+# --- hi3516cv200 (ships no load_hisilicon)
+# open_sys_config writes the CRG words of these blocks when it loads.
+hi3516cv200 clk_vi no vendor module is loaded
+hi3516cv200 clk_mipi no vendor module is loaded
+hi3516cv200 clk_sensor no vendor module is loaded
+hi3516cv200 clk_vedu no vendor module is loaded
+hi3516cv200 clk_vpss no vendor module is loaded
+hi3516cv200 clk_tde no vendor module is loaded
+hi3516cv200 clk_vgs no vendor module is loaded
+hi3516cv200 clk_jpge no vendor module is loaded
+hi3516cv200 clk_cipher no vendor module is loaded
+hi3516cv200 clk_aiao no vendor module is loaded
+hi3516cv200 clk_dmac no vendor module is loaded
+hi3516cv200 clk_pwm no vendor module is loaded
+hi3516cv200 clk_usb no USB node enabled in the device tree
+hi3516cv200 clk_fmc flash controller not enabled in the device tree
+hi3516cv200 clk_mmc0 controller not enabled in the device tree
+hi3516cv200 clk_mmc1 controller not enabled in the device tree
+hi3516cv200 clk_ir no vendor module is loaded
+hi3516cv200 clk_uart1 port not enabled in the device tree
+hi3516cv200 clk_uart2 port not enabled in the device tree
+hi3516cv200 clk_spi1 bus not enabled in the device tree
+
+# --- hi3516cv300 (ships no load_hisilicon)
+hi3516cv300 clk_cipher no vendor module is loaded
+hi3516cv300 clk_hash no vendor module is loaded
+hi3516cv300 clk_rsa no vendor module is loaded
+hi3516cv300 clk_trng no vendor module is loaded
+hi3516cv300 clk_klad no vendor module is loaded
+hi3516cv300 clk_mmc3 controller not enabled in the device tree
+hi3516cv300 clk_ir no vendor module is loaded
+hi3516cv300 clk_uart1 port not enabled in the device tree
+hi3516cv300 clk_uart2 port not enabled in the device tree
+hi3516cv300 clk_spi1 bus not enabled in the device tree
+
+# --- hi3516av100 (ships no load_hisilicon)
+hi3516av100 clk_snor no flash controller node in the device tree
+hi3516av100 clk_snand no flash controller node in the device tree
+hi3516av100 clk_nand no flash controller node in the device tree
+hi3516av100 clk_usb2_utmi0_req no USB node uses it
+hi3516av100 clk_usb2_hrst_req no USB node uses it
+hi3516av100 clk_dmac no DMA node in the device tree
+hi3516av100 clk_uart1 port not enabled in the device tree
+hi3516av100 clk_uart2 port not enabled in the device tree
+hi3516av100 clk_uart3 port not enabled in the device tree

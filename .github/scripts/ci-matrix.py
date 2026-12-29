@@ -268,6 +268,12 @@ NO_BUILD_SCRIPTS = {
 SMOKE_WORKFLOWS = {"build.yml"}
 SMOKE_SCRIPTS = {"check_target_modules.sh"}
 
+# Scripts that only some boards run: a change to one builds those.
+SCRIPT_BOARDS = {
+    "check_clock_gates.py": re.compile(r"hi35\w+_neo"),
+    "clock_gates_reviewed.txt": re.compile(r"hi35\w+_neo"),
+}
+
 # The most affected boards a pull request builds; SMOKE_BOARDS come on top. Not
 # below the largest SoC family, so a change to one family is built in full.
 MAX_AFFECTED = 24
@@ -735,6 +741,10 @@ def classify(tree, changed, labels=(), event="pull_request", draft=False,
         if script and script.group(1) in NO_BUILD_SCRIPTS and \
                 (script.group(1) != SELECTOR or base_boards is not None):
             continue
+        if script and script.group(1) in SCRIPT_BOARDS:
+            users = SCRIPT_BOARDS[script.group(1)]
+            named.update(b for b in tree.built if users.fullmatch(b))
+            continue
 
         defconfig = DEFCONFIG.match(path)
         if defconfig:
@@ -1037,7 +1047,7 @@ def self_test():
     # A renamed or deleted entry stops matching. Harmless, but it is a list of
     # names that no longer describe anything.
     for names, directory in [(NO_BUILD_WORKFLOWS | SMOKE_WORKFLOWS, "workflows"),
-                             (NO_BUILD_SCRIPTS | SMOKE_SCRIPTS, "scripts")]:
+                             (NO_BUILD_SCRIPTS | SMOKE_SCRIPTS | set(SCRIPT_BOARDS), "scripts")]:
         for name in sorted(names):
             if not os.path.exists(os.path.join(REPO_ROOT, ".github", directory, name)):
                 problems.append(
@@ -1046,7 +1056,7 @@ def self_test():
     # An unlisted one builds the smoke set on every push of every PR that
     # touches it -- so make the PR that adds it decide.
     for names, directory in [(NO_BUILD_WORKFLOWS | SMOKE_WORKFLOWS, "workflows"),
-                             (NO_BUILD_SCRIPTS | SMOKE_SCRIPTS, "scripts")]:
+                             (NO_BUILD_SCRIPTS | SMOKE_SCRIPTS | set(SCRIPT_BOARDS), "scripts")]:
         for name in sorted(os.listdir(os.path.join(REPO_ROOT, ".github", directory))):
             if os.path.isfile(os.path.join(REPO_ROOT, ".github", directory, name)) \
                     and name not in names:
@@ -1094,6 +1104,8 @@ def self_test():
         (["general/package/majestic/majestic.mk"], 13, "a sample of majestic's 122 boards"),
         (["general/package/motors/Config.in", "general/package/motors/motors.mk"],
          11, "a sample of motors' 100 boards (#3342)"),
+        # A script that only the HiSilicon neo boards run.
+        ([".github/scripts/clock_gates_reviewed.txt"], 8, "the clock gate review"),
         # Board configs and kernel configs.
         (["br-ext-chip-goke/configs/gk7205v200_lite_defconfig"], 1, "one defconfig"),
         (["br-ext-chip-hisilicon/board/hi3516ev200/hi3516ev300.generic.config"],
