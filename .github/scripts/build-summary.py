@@ -137,6 +137,10 @@ IGNORED_ANCHORS = [
     # unsent Telegram notification says nothing about the board and belongs in
     # no cause bucket. It is a warning precisely so it cannot fail the run.
     "Telegram upload of ",
+    # The emulator run of a neo image's module loader is advisory until it has
+    # proven stable, and it does not fail the board, so it is no cause either.
+    "the emulator did not build, ",
+    "does not load its vendor modules in the emulator",
 ]
 
 PASS, FAIL, ABSENT = "✓", "✗", "·"
