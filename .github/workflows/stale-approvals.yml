@@ -1,10 +1,10 @@
 # Delete fork-PR workflow runs still waiting for approval once their PR is gone.
 #
 # Why: fork PRs need a maintainer's approval for every run they trigger, and
-# qodo-gate fires on every review and review comment, so each review round on
-# a fork PR leaves runs nobody approves (the one gate run that matters gets
-# approved; the rest are noise). On merge GitHub closes the pending
-# pull_request runs but NOT the pull_request_review_comment ones: those sit
+# the qodo-gate workflow (since removed) fired on every review and review
+# comment, so each review round on a fork PR left runs nobody approved. On
+# merge GitHub closes the pending pull_request runs but NOT the
+# pull_request_review_comment ones: those sit
 # until GitHub expires them 30 days later, records the expiry as a failure,
 # and mails a "run failed" notification for each. That is what #2463's author
 # got a month after the merge -- six qodo-gate runs, "30d 0h 5m", and nothing
