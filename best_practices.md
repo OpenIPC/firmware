@@ -785,3 +785,22 @@ enforces them. Summarised here because they are the most common review findings:
   hand-rolled majestic restart in place of `/etc/init.d/S95majestic restart`.
 - A test plan whose boxes are unchecked, or a description stating the change was not
   tested on hardware.
+
+---
+
+## 9. Before you raise a finding
+
+Each of these was reported on a pull request that already had the answer, and somebody had
+to write it out again.
+
+- **Look in the companion pull request.** Most defconfigs fetch the kernel as a branch of
+  OpenIPC/linux (`archive/$(OPENIPC_KERNEL).tar.gz`), so a module or option the description
+  attributes to a kernel pull request arrives when that one merges (`#3293`). Raise it if the
+  companion does not contain it, or if nothing says the companion merges first.
+- **`OF_DTOVERLAY` is the right name.** It is OpenIPC's own kernel option, for `dtoverlay=`;
+  mainline's `OF_OVERLAY` is a different one and stays off (`#3398`).
+- **Follow the value past the diff.** A failure may be stopped by a limit elsewhere in the
+  file or in a caller: the gain steps questioned in `#3352` lie beyond that file's own
+  exposure limits. Name the input or the camera state that gets past the limit.
+- **Report each cause once**, even when it shows in several files, and say which boards it
+  reaches, what triggers it and what the camera then does.
