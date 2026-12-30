@@ -134,8 +134,9 @@ endef
 # The Counting page reads what majestic's object detection counts, so it is of
 # use only on an image with a detection model: BR2_PACKAGE_MAJESTIC_WEBUI_COUNTING
 # follows xmnpu-models, xmdpu-models, sgsnpu-models, svpnpu-models and cpu-models' person
-# detector by default (the drum reader alone is no detection model). The same
-# three paths are listed in the WebUI's sbin/updatewebui, which installs them only where the
+# detector by default (the drum reader alone is no detection model). So do the
+# messages sent when someone is seen or crosses a line, and the daily count. The same
+# five paths are listed in the WebUI's sbin/updatewebui, which installs them only where the
 # image carries the page itself (/var/www/cgi-bin/counting.cgi). The Settings
 # page's line and zone editor is not part of it: it is drawn only where
 # majestic has a counting section.
@@ -143,6 +144,8 @@ define MAJESTIC_WEBUI_COUNTING_FIXUP
 	rm -f $(TARGET_DIR)/var/www/cgi-bin/counting.cgi
 	rm -f $(TARGET_DIR)/var/www/a/counting.js
 	rm -f $(TARGET_DIR)/var/www/a/counting-data.js
+	rm -f $(TARGET_DIR)/usr/sbin/event-notify.sh
+	rm -f $(TARGET_DIR)/usr/sbin/count-report
 endef
 
 define MAJESTIC_WEBUI_INSTALL_TARGET_CMDS
