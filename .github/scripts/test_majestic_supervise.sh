@@ -285,5 +285,24 @@ daemons=$(pgrep -f "^sleep 1000" | wc -l)
 sh "$SB/S95majestic" stop > /dev/null
 sleep 0.5
 
+# 15. A restart typed in the WebUI's console, which majestic serves: the stop
+#     takes the terminal away, so SIGHUP arrives and every echo fails after it.
+#     /dev/full stands for that terminal.
+reset run
+sh "$SB/S95majestic" start > /dev/null
+for _ in $(seq 50); do [ "$(starts)" -ge 1 ] && break; sleep 0.1; done
+sh "$SB/S95majestic" restart > /dev/full 2>&1 &
+restart=$!
+sleep 0.5
+kill -HUP "$restart" 2>/dev/null || bad "the restart was over before the hangup; this tests nothing"
+wait "$restart"
+sleep 1
+daemons=$(pgrep -f "^sleep 1000" | wc -l)
+[ "$daemons" = 1 ] && [ "$(starts)" = 2 ] \
+    && ok "a restart whose terminal goes away with majestic still starts it again" \
+    || bad "restart after a hangup: daemons $daemons, starts $(starts)"
+sh "$SB/S95majestic" stop > /dev/null
+sleep 0.5
+
 [ "$fail" -eq 0 ] && echo "all passed" || echo "$fail failed"
 exit "$fail"
