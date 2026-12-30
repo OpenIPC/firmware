@@ -3573,6 +3573,7 @@ envf="$SB/ram/sysupgrade.env"
 if handed_off && nothing_ubi && [ -x "$SB/ram/sbin/init" ] && [ ! -e "$SB/ram/bin/umount" ] &&
     [ -L "$SB/ram/sbin/umount" ] &&
     grep -q "_handoff=1" "$envf" 2>/dev/null && grep -q "_ramfs_phase=.1" "$envf" &&
+    grep -q "^unset wdog_stage_pid$" "$envf" &&
     grep -q "ubi_rootfs_dev=./dev/ubi0_0" "$envf" && grep -q "sysupgrade.env" "$SB/ram/sbin/init"; then
     ok "ubifs: the RAM root is staged for PID 1 and SIGQUIT sent before any write"
     printf '%s' "$OUT" | grep -q "SSH, the WebUI and every other login end here" &&
@@ -6592,6 +6593,7 @@ unset WD_SHELL
 # Between majestic letting go and the flash phase: fed for a while, not for ever.
 wdf="$wdf
 $(for f in watchdog_stage_guard watchdog_stage_guard_stop; do sed -n "/^$f()/,/^}/p" "$SRC"; done)"
+export FNS="$(sed -n '/^watchdog_stage_guard_stop()/,/^}/p' "$SRC")"
 sg() { WDOG_STAGE_SEC=3 WDOG_STAGE_MIN=30 wd_sh "wdog_userspace_owned=$1; watchdog_owner() { [ -n \"\$own\" ] && echo \"\$own\"; }; own=$2; $3"; }
 rm -f "$WS/proc/900/fd/3"; echo active > "$WS/state"; echo 300 > "$WS/timeout"
 [ "$(sg 1 '' 'watchdog_stage_guard; [ -n "$wdog_stage_pid" ] && echo armed; own=$wdog_stage_pid; p=$own; watchdog_stage_guard_stop; kill -0 $p 2>/dev/null || echo ended')" = "armed
@@ -6605,9 +6607,16 @@ echo 10 > "$WS/timeout"; a=$(sg 1 '' 'watchdog_stage_guard; echo $wdog_stage_pid
 rm -f "$WS/timeout"; b=$(sg 1 '' 'watchdog_stage_guard; echo $wdog_stage_pid')
 [ -z "$a$b" ] && ok "...nor one too short for the hand-off, or of unknown length" \
     || bad "watchdog_stage_guard armed a short or unknown timeout [$a|$b]"
-[ "$(sg 1 '' 'sleep 30 & p=$!; wdog_stage_pid=$p; own=901; watchdog_stage_guard_stop; kill -0 $p && echo alive; kill $p')" = alive ] \
-    && ok "...and a pid that no longer holds the device is left alone" \
-    || bad "watchdog_stage_guard_stop killed a process that does not hold the watchdog"
+[ "$(sg 1 '' 'p=$(sleep 30 >/dev/null 2>&1 & echo $!); wdog_stage_pid=$p; watchdog_stage_guard_stop; kill -0 $p && echo alive; kill $p')" = alive ] \
+    && ok "...and a pid that is no longer its feeder is left alone" \
+    || bad "watchdog_stage_guard_stop killed a process that is not its feeder"
+[ "$(sg 1 '' 'sleep 30 & p=$!; wdog_stage_pid=$p; watchdog_stage_guard_stop; kill -0 $p 2>/dev/null || echo ended')" = ended ] \
+    && ok "...while a feeder stopped before it has opened the device is ended too" \
+    || bad "watchdog_stage_guard_stop left a feeder that had not opened the watchdog yet"
+[ "$(sg 1 '' 'sleep 30 & export wdog_stage_pid=$!; exec dash -c "exec 3>/dev/null; $FNS
+watchdog_stage_guard_stop; sleep 1; kill -0 $wdog_stage_pid 2>/dev/null || echo ended"')" = ended ] \
+    && ok "...also after the re-exec into the RAM root" \
+    || bad "watchdog_stage_guard_stop must know its feeder after the re-exec"
 sgb=$(awk '/^watchdog_stage_guard\(\)/,/^}/' "$SRC")
 printf '%s\n' "$sgb" | grep -q 'while \[ "\$n" -lt "\$WDOG_STAGE_SEC" \]' \
     && ok "...and it stops feeding, so a hung camera is reset" \
@@ -6615,7 +6624,7 @@ printf '%s\n' "$sgb" | grep -q 'while \[ "\$n" -lt "\$WDOG_STAGE_SEC" \]' \
 [ "$(printf '%s\n' "$sgb" | grep -c 'sleep [0-9]* 9>&-')" -eq "$(printf '%s\n' "$sgb" | grep -c '^[^#]*[^a-z]sleep [0-9]')" ] \
     && ok "...and none of its sleeps holds the device after it" \
     || bad "watchdog_stage_guard's sleep must not inherit the watchdog"
-rm -rf "$WS"
+rm -rf "$WS"; unset FNS
 for f in reboot_system die; do
     b=$(awk "/^$f\\(\\)/,/^}/" "$SRC")
     gs=$(printf '%s\n' "$b" | grep -n 'watchdog_guard_stop' | head -1 | cut -d: -f1)
@@ -6952,7 +6961,7 @@ up_room() { # $1 free RAM, $2 staged in the zone
     dash -c "$up_fn
 FLASH_RAM_FLOOR_KB=2048 mmz_stage_mounted=$2
 usable_ram() { ram_kb=$1; }
-need_handoff() { return 0; }
+need_handoff() { return 1; }
 stages_ramfs() { return 0; }
 ramfs_stage_kb() { echo 1300; }
 pidof() { echo '${4:-}'; }

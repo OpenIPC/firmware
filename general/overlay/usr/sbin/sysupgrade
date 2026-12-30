@@ -2782,7 +2782,7 @@ majestic_make_room() {
 		return 0
 	fi
 	usable_ram || return 0
-	need_handoff && want=$((want + $(ramfs_stage_kb)))
+	stages_ramfs && want=$((want + $(ramfs_stage_kb)))
 	[ "$ram_kb" -ge "$want" ] && return 0
 	stop_majestic_for_memory "$((want - ram_kb))" && return 0
 	# Every other run in the zone is there because majestic stopped.
@@ -3445,11 +3445,13 @@ watchdog_stage_guard() {
 }
 
 # Ends it. "disarm" for a run that goes no further; otherwise the dog is left to
-# the flash phase's keeper. Only a process that still holds the device: after
-# the hand-off that pid may be somebody else's.
+# the flash phase's keeper. Whether or not it holds the device yet: one stopped
+# before it got that far would open it later, and feed it only for a while. Only
+# a child of this shell, as it stays through the re-exec: once it has ended, that
+# pid may be somebody else's.
 watchdog_stage_guard_stop() {
 	[ -n "$wdog_stage_pid" ] || return 0
-	if [ "$(watchdog_owner)" = "$wdog_stage_pid" ]; then
+	if grep -q "^PPid:[[:space:]]*$$\$" "/proc/$wdog_stage_pid/status" 2>&3; then
 		kill -9 "$wdog_stage_pid" 2>&3
 		wait "$wdog_stage_pid" 2>&3
 	fi
@@ -4186,8 +4188,10 @@ hand_off_pid1() {
 	# the /sysupgrade.env that /sbin/init sources.
 	# `command`: export is a special builtin, and one whose redirection fails
 	# takes the shell with it -- here past the pivot, with nothing to reboot.
+	# Without the staging feeder's pid: init kills it, and PID 1 is the parent of
+	# whatever has that number next.
 	command export -p > ./sysupgrade.env 2>&3 &&
-		echo "export _handoff=1" >> ./sysupgrade.env 2>&3 || {
+		printf 'export _handoff=1\nunset wdog_stage_pid\n' >> ./sysupgrade.env 2>&3 || {
 		echo_c 31 "Cannot write the state the flash phase needs; rebooting (nothing was flashed)"
 		nor_split_env_restore
 		./bin/busybox reboot -d 1 -f
