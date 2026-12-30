@@ -35,7 +35,8 @@ define SIGMASTAR_OPENSDK_BUILD_CMDS
 endef
 
 ifeq ($(OPENIPC_SOC_FAMILY),ifado)
-SIGMASTAR_OPENSDK_KO = mi.ko
+# mi_ipu.ko, the IPU's driver, has a use only beside a model for it.
+SIGMASTAR_OPENSDK_KO = mi.ko $(if $(BR2_PACKAGE_SGSNPU_MODELS),mi_ipu.ko)
 SIGMASTAR_OPENSDK_SO = libcam_os_wrapper.so libmi_common.so libmi_sys.so \
 	libmi_sensor.so libmi_vif.so libmi_isp.so libmi_scl.so libmi_rgn.so \
 	libmi_venc.so libmi_ai.so libmi_ao.so libcus3a.so libispalgo.so
