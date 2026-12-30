@@ -63,4 +63,32 @@ void isp_tuning_update(struct isp_tuning *t, uint32_t total_gain, uint32_t again
 		       uint32_t exposure_us, uint32_t gain_r, uint32_t gain_g,
 		       uint32_t gain_b, uint32_t motion);
 
+/*
+ * Fixed overrides from the command line (-T name=value), for comparing
+ * tunings on a sensor without measured tables:
+ *   sat=Q6                 chroma gain scale (64 is 1.0)
+ *   apc=sd,se,gd,ge        edge enhancement strength and gain, detail and
+ *                          edge paths (8-bit each)
+ *   ccm=c0,...,c8          colour matrix, row-major, Q9 (512 is 1.0)
+ *   hlr=N                  highlight chroma suppression from luma N (0..1023)
+ * An overridden block is written once and left out of the gain schedule.
+ */
+#define ISP_OVR_SAT	(1U << 0)
+#define ISP_OVR_APC	(1U << 1)
+#define ISP_OVR_CCM	(1U << 2)
+#define ISP_OVR_HLR	(1U << 3)
+
+struct isp_override {
+	unsigned int mask;
+	int32_t sat;
+	uint16_t apc_str[2];
+	uint16_t apc_gain[2];
+	int32_t ccm[9];
+	int32_t hlr;
+};
+
+int isp_override_parse(struct isp_override *o, const char *arg);
+int isp_override_apply(int isp_fd, const struct isp_override *o);
+void isp_tuning_exclude(struct isp_tuning *t, const struct isp_override *o);
+
 #endif /* _ISP_TUNING_H */

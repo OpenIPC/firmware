@@ -11,3 +11,7 @@ AWB_METHOD=
 # (frames/s) before raising the analogue gain above 4x; "off" keeps the
 # nominal frame rate.
 SLOW_SHUTTER_MIN_FPS=12.5
+# Fixed ISP settings, space separated (fh8626-3ad -T): sat=Q6 (64 = 1.0),
+# apc=detail,edge strength,detail,edge gain (8-bit), ccm=9 Q9 values (512 =
+# 1.0, row-major), hlr=luma (0..1023). Empty: the sensor's own tuning or the ISP defaults.
+ISP_TUNE=
