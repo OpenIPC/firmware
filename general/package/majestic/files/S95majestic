@@ -289,6 +289,9 @@ stop() {
 	rm -f "/var/run/$DAEMON.pid" "$SUPERVISOR"
 	unlock
 	echo "OK"
+	# Not echo's status: it fails when the terminal went with majestic, and
+	# restart would take that for a failed stop.
+	return 0
 }
 
 case "$1" in
@@ -301,6 +304,11 @@ case "$1" in
 		;;
 
 	restart)
+		# The WebUI's console is a shell majestic itself serves: stopping
+		# majestic hangs up that terminal, and the SIGHUP ended this script
+		# between the stop and the start, leaving the camera without video or
+		# WebUI until a power cycle (OpenIPC/majestic#520).
+		trap '' HUP
 		stop || exit 1
 		sleep 3
 		start
