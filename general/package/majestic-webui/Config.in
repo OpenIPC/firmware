@@ -27,7 +27,7 @@ config BR2_PACKAGE_MAJESTIC_WEBUI_PTZ
 config BR2_PACKAGE_MAJESTIC_WEBUI_COUNTING
 	bool "Counting page"
 	default y if BR2_PACKAGE_XMNPU_MODELS || BR2_PACKAGE_XMDPU_MODELS || BR2_PACKAGE_SGSNPU_MODELS || BR2_PACKAGE_SVPNPU_MODELS || BR2_PACKAGE_AXNPU_MODELS || BR2_PACKAGE_NVTNPU_MODELS || BR2_PACKAGE_RKNPU_MODELS || BR2_PACKAGE_CPU_MODELS_PERSON
-	default y if BR2_OPENIPC_SOC_FAMILY = "fh8852v200"
+	default y if BR2_PACKAGE_FULLHAN_OSDRV_FH8852V200
 	help
 	  The Counting page: people crossing lines in and out, who is in
 	  each zone and for how long, by the hour and by the day. Counting
