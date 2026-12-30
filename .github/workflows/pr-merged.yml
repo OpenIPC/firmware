@@ -21,9 +21,6 @@
 # Merged only. A closed PR can be reopened, and its new runs would then sit on
 # the head commit beside the ones cancelled here.
 #
-# qodo-gate is left out: branch protection counts every one of its runs on the
-# head commit (see its header), so it has no per-PR group to cancel through.
-#
 # A workflow renamed without this list following it is skipped silently -- a
 # group nobody holds cancels nothing -- so keep the names in step with each
 # workflow's `name:`.

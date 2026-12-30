@@ -234,7 +234,7 @@ UNBUILT_BOARDS = {
 NO_BUILD_WORKFLOWS = {
     "build-one.yml", "cleanup.yml", "gcc-compat.yml", "image.yml",
     "issue-labeler.yml", "lint.yml", "manifest.yml", "pr-merged.yml",
-    "qodo-gate.yml", "shell-tests.yml", "stale-approvals.yml", "toolchain-asan.yml",
+    "shell-tests.yml", "stale-approvals.yml", "toolchain-asan.yml",
     "toolchain-aarch64.yml", "toolchain.yml", "uboot.yml", "vendor-abi.yml",
 }
 
@@ -1152,7 +1152,7 @@ def self_test():
         # whether the steps still run.
         ([".github/workflows/build.yml"], smoke, "the build workflow smoke-tests"),
         ([".github/scripts/check_target_modules.sh"], smoke, "the module check"),
-        ([".github/workflows/build.yml", ".github/workflows/qodo-gate.yml"],
+        ([".github/workflows/build.yml", ".github/workflows/lint.yml"],
          smoke, "smoke plus something that never builds"),
         ([".github/workflows/build.yml", "general/overlay/etc/passwd"],
          smoke, "two shared paths are one smoke set"),
@@ -1175,7 +1175,6 @@ def self_test():
         (["pr_compliance_checklist.yaml"], 0, "compliance checklist"),
         (["best_practices.md"], 0, "review standards are markdown"),
         (["CLAUDE.md"], 0, "agent instructions are markdown"),
-        ([".github/workflows/qodo-gate.yml"], 0, "review gate never builds"),
         ([".github/workflows/issue-labeler.yml"], 0, "the issue labeller never builds"),
         ([".github/workflows/stale-approvals.yml"], 0, "the run pruner never builds"),
         ([".github/workflows/pr-merged.yml"], 0, "the merged-PR canceller never builds"),
