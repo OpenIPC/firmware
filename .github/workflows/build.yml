@@ -512,6 +512,10 @@ jobs:
       - name: Verify kernel modules
         run: sh .github/scripts/check_target_modules.sh
 
+      # The option is dropped without a word when the kernel branch lacks the code.
+      - name: Verify dtoverlay= support
+        run: python3 .github/scripts/check-dtoverlay.py --built output
+
       # Linux turns off every clock no driver claims, and the vendor modules
       # claim none: hi3516ev300_neo hung on every camera that way (#3399).
       - name: Check for clocks Linux would turn off under the vendor modules

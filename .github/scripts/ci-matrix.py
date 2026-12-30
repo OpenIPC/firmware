@@ -266,7 +266,7 @@ NO_BUILD_SCRIPTS = {
 # ends up on a camera, so what needs proving is that the steps still work. These
 # get SMOKE_BOARDS.
 SMOKE_WORKFLOWS = {"build.yml"}
-SMOKE_SCRIPTS = {"check_target_modules.sh"}
+SMOKE_SCRIPTS = {"check_target_modules.sh", "check-dtoverlay.py"}
 
 # Scripts that only some boards run: a change to one builds those.
 SCRIPT_BOARDS = {
@@ -433,10 +433,9 @@ NOT_BUILT = {
 # a Config.in, so they are shared code like any path no board owns;
 # --self-test pins that so a Config.in appearing in one is noticed.
 # all-patches-nokernel is all-patches without linux/, as symlinks, for boards
-# whose kernel is not an OpenIPC/linux tree (rk35xx: Rockchip's 6.1, where
-# linux/0010's scripts/mkcompile_h hunk does not apply), and its own linux/
-# with that kernel tarball's hash; --self-test keeps it in step with
-# all-patches.
+# whose kernel is too new for those patches (rk35xx: Rockchip's 6.1, where
+# linux/0010's scripts/mkcompile_h hunk does not apply); --self-test keeps it
+# in step with all-patches.
 PACKAGE_NON_PACKAGES = {"all-patches", "all-patches-neo", "all-patches-nokernel",
                         "busybox", "gcc", "legacy"}
 
@@ -981,21 +980,17 @@ def self_test():
     base = f"{REPO_ROOT}/general/package"
     want = {d for d in os.listdir(f"{base}/all-patches")
             if d != "linux" and os.path.isdir(f"{base}/all-patches/{d}")}
-    #     Its own linux/ holds the kernel tarball's hash only, no patch.
     have, odd = set(), []
     for d in os.listdir(f"{base}/all-patches-nokernel"):
         p = f"{base}/all-patches-nokernel/{d}"
         if os.path.islink(p) and os.readlink(p) == f"../all-patches/{d}":
             have.add(d)
-        elif d == "linux" and not os.path.islink(p) and os.path.isdir(p) and \
-                os.listdir(p) == ["linux.hash"]:
-            continue
         else:
             odd.append(d)
     if want != have or odd:
         problems.append(
             f"general/package/all-patches-nokernel/ must link ../all-patches/<pkg> for "
-            f"every package but linux (linux/ holds linux.hash only): missing "
+            f"every package but linux: missing "
             f"{sorted(want - have)}, extra {sorted((have - want) | set(odd))}")
 
     # 3. Same contract for packages. This is the check that catches a defconfig

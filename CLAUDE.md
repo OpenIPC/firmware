@@ -116,6 +116,12 @@ Wiki: [firmware-sensors](https://github.com/OpenIPC/wiki/blob/master/en/firmware
 3. **Register it with CI.** A new defconfig must be added to `ALL_BOARDS` in
    `.github/scripts/ci-matrix.py`, or to `UNBUILT_BOARDS` / `UNBUILT_FAMILIES` *with a reason*.
    `ci-matrix.py --self-test` is a merge gate and will fail the pull request otherwise.
+4. **A kernel with a device tree supports `dtoverlay=` from the first pull request.** Set
+   `CONFIG_OF_DTOVERLAY=y` in the board's kernel config. A new kernel branch gets the code first:
+   port `drivers/of/dtoverlay.c`, with its hooks in `drivers/of/fdt.c`, from the branch nearest in
+   version (`grainmedia-gm8126` for 7.x, `rockchip-rk35xx` for 6.1, `ambarella-s3l` for 3.10). If the
+   platform edits its tree early in boot, or reads memory nodes of its own there, an overlay must not
+   undo that. `check-dtoverlay.py` is a merge gate for this; a kernel without a device tree passes it.
 
 Anything that should apply to every board goes in `general/openipc.fragment`, which `make
 defconfig` concatenates with the board defconfig — not into a hundred separate files.
@@ -158,12 +164,14 @@ directory into its kernel, and the camera's owner picks theirs with `fw_setenv d
 (several: `a,b`, a whole tree only first) and a reboot. Neither can change `/memory` or
 `/reserved-memory`, and the bootloader's `/chosen` always wins. If a name is missing or does not
 apply, the kernel logs why and boots the family's tree unchanged.
-On Novatek and the Allwinner V83x the tree comes from the bootloader and has no symbols: an
-overlay there names its nodes by path (`&{/i2c@f0220000}`), not by label. On Novatek it cannot
-change `/hdal-memory/media` either.
+On Novatek, the Allwinner V83x and the Ambarella S3L the tree comes from the bootloader and has no
+symbols: an overlay there names its nodes by path (`&{/i2c@f0220000}`), not by label. On Novatek it
+cannot change `/hdal-memory/media` either, and on the S3L not `iavmem` or `fbmem`.
 On the RV1109/RV1126 only OpenIPC's U-Boot (the NAND images) passes the variable on. An eMMC camera
 keeps the vendor U-Boot, and `fw_setenv` there writes a file that U-Boot never reads, so an owner
 cannot pick an overlay on it.
+The S3L has no OpenIPC U-Boot at all, so `fw_setenv` picks nothing there. A builder profile whose
+kernel carries its own tree and command line names the overlay in its `CONFIG_CMDLINE`.
 
 Before you reach for anything else to describe a board:
 
@@ -184,7 +192,7 @@ Before you reach for anything else to describe a board:
   board that needs another one gets its own image: on Anyka, `CONFIG_AK_OPENIPC_DTB` in its builder
   profile. A whole tree also costs every camera of the family about 8 KB of kernel.
 - **`devmem` is still right in two cases**, with a comment that says which: the family's kernel
-  config has no `CONFIG_OF_DTOVERLAY=y` (most of the rest have no device tree at all: `hi3516cv100`,
+  config has no `CONFIG_OF_DTOVERLAY=y` (the rest have no device tree at all: `hi3516cv100` lite,
   `gm8136`, `xm530`, `gk710x`), or a vendor module resets the pad after boot. A pad
   used as a GPIO often needs neither, because the kernel switches it when the GPIO is taken: read
   the pad's register before and after `gpio set`.
