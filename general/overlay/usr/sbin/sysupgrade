@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.107
+scr_version=1.0.108
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -609,6 +609,14 @@ check_combined_fits() {
 	fi
 	nor_split_writable ||
 		die "The flash the image goes to is read-only to this kernel (a partition marked ro in the mtdparts it booted with). Nothing was written."
+	# The split layout is written across and inside partitions, which only
+	# mtdblock does here: a kernel that does not erase cannot do it.
+	local dev
+	for dev in $(nor_split_devs | cut -d' ' -f1); do
+		if nor_no_erase "$dev"; then
+			die "This kernel writes the flash without erasing it, so it cannot write the split layout. Nothing was written."
+		fi
+	done
 	blob=$(nor_split_blob_size)
 	# Whether there are settings to carry: the hand-off takes the overlay's
 	# mount away before the write (release_old_root), so the RAM phase cannot
@@ -1294,6 +1302,12 @@ nor_write_at() {
 		from=$((at > off ? at : off))
 		to=$((at + len < off + size ? at + len : off + size))
 		[ "$from" -lt "$to" ] || continue
+		# flashcp starts at the partition's first byte and nowhere else.
+		if nor_no_erase "$dev"; then
+			[ "$from" -eq "$off" ] &&
+				nor_flashcp "$f" $((src + from - at)) $((to - from)) "$dev" || exit 1
+			continue
+		fi
 		# Invoked by vigild (--vigil): a MiB (16 blocks) at a time, saying how
 		# far it got, for the screen it shows the run on. Any other run writes
 		# as it always has, in one dd.
@@ -1320,6 +1334,29 @@ nor_write_at() {
 	sync
 	[ "$(nor_read_at "$at" "$len" | md5sum | cut -d' ' -f1)" = \
 		"$(tail -c +$((src + 1)) "$f" | head -c "$len" | md5sum | cut -d' ' -f1)" ]
+}
+
+# Whether this kernel's mtdblock writes $1 without erasing it: MTD_NO_ERASE
+# (0x1000) in its sysfs flags. The S3L SPI NOR driver set it on NOR flash, so
+# new data was ANDed into the old and the camera rebooted into the result
+# (#3462). Such a partition is written with flashcp, which erases for itself.
+nor_no_erase() {
+	local flags
+	flags=$(cat "$MTD_SYS/$1/flags" 2>&3) || return 1
+	case "$flags" in 0x*|0X*|[0-9]*) ;; *) return 1 ;; esac
+	[ $((flags & 0x1000)) -ne 0 ]
+}
+
+# The $3 bytes of file $1 from offset $2, to the start of partition $4.
+nor_flashcp() {
+	local slice=/tmp/nor.slice rc=1
+	if tail -c +$(($2 + 1)) "$1" | head -c "$3" > "$slice" &&
+		[ "$(stat -c %s "$slice")" -eq "$3" ]; then
+		rc=0
+		set_progress flashcp -v "$slice" "$MTDCHR${4#mtd}" || rc=1
+	fi
+	rm -f "$slice"
+	return $rc
 }
 
 # nor_write_at up to NOR_WRITE_TRIES times (3) until the flash reads back as $1

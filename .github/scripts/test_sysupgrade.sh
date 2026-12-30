@@ -396,6 +396,9 @@ chmod +x "$SB/bin/md5sum"
 # STUB_FLASHCP_FAIL_DEV fails only the write to one device, which is what a
 # split-layout run needs: the kernel goes down first, so failing everything
 # cannot tell "the rootfs write failed" from "we never got that far".
+#
+# STUB_FLASHCP_WRITES also puts "flashcp -v FILE DEV" onto DEV, for a run that
+# reads the flash back.
 stub busybox '
 applet=$1; shift
 case "$applet" in
@@ -411,6 +414,9 @@ case "$applet" in
                             # come out?" would be asserted against an empty pipe.
                             printf "Erasing block 1/1 (100%%)\nWriting kb 8/8 (100%%)\n"
                             [ "1" = "$STUB_FLASHCP_FAIL" ] && exit 1
+                            if [ "1" = "$STUB_FLASHCP_WRITES" ] && [ "$applet" = flashcp ]; then
+                                dd if="$2" of="$3" conv=notrunc 2>/dev/null
+                            fi
                             if [ -n "$STUB_FLASHCP_FAIL_DEV" ]; then
                                 case " $* " in *" $STUB_FLASHCP_FAIL_DEV "*) exit 1 ;; esac
                             fi ;;
@@ -4501,6 +4507,32 @@ if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q "cannot turn into the split o
     ok "fixed slots only on the command line, not in the saved bootargs: kernel and rootfs into their slots"
 else
     bad "command-line-only fixed slots, rc=$RC out='$OUT'"
+fi
+
+# A kernel whose mtdblock does not erase before writing (MTD_NO_ERASE, the S3L
+# SPI NOR driver, #3462): the fixed slots are written with flashcp.
+no_erase() { local d; for d in "$SB"/sys/class/mtd/mtd[0-9]; do echo 0x1c00 > "$d/flags"; done; }
+xm_env 'mem=32M console=ttyAMA0,115200 panic=20 rootfstype=squashfs init=/init'
+set_cmdline "$XM_ARGS"
+no_erase
+RUN_ENV="$RUN_ENV STUB_FLASHCP_WRITES=1"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtdblock2 && flashed /dev/mtdblock3 &&
+    in_slots "$SB/tmp/firmware.bin.gk7205v200" && rebooted; then
+    ok "no-erase kernel: the fixed slots are written with flashcp"
+else
+    bad "no-erase fixed slots, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
+fi
+
+# The split layout needs writes inside partitions, which only mtdblock does.
+split_env split
+no_erase
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q "without erasing it" &&
+    nothing_wrote && [ "$(flash_at 2 0x50000 0x50000 8)" != "$FW_HEAD" ] && ! rebooted; then
+    ok "no-erase kernel on the split layout: refused, nothing written"
+else
+    bad "no-erase split layout, rc=$RC log='$(cat "$SB/tmp/flash.log")' out='$OUT'"
 fi
 
 NA_ARGS103='mem=512M earlycon console=ttyS0,115200 panic=20 root=/dev/mtdblock4 rootfstype=squashfs init=/init mtdparts=spi_nor.0:128k(loader),192k(boot),64k(env),2752k(kernel),4160k(rootfs),-(rootfs_data) nprofile_irq_duration=on'
