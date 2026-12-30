@@ -4,7 +4,8 @@
 # The chip has the XM8520D's media blocks, so these are the XM8520D's
 # variants. Like the vendor's, it loads no capture-side encoder and no VGA
 # I2C bus, and no regions: its loader names xm_rgn.ko, which its firmware
-# does not carry. Its watchdog is the kernel's sp805_wdt.
+# does not carry. Its watchdog is the kernel's sp805_wdt. open_dma is not in
+# the vendor's loader: vigil needs its /dev/dma to show B-frame streams.
 
 # MMZ is the RAM above the kernel's mem=. OpenIPC's U-Boot keeps the RAM size
 # in totalmem; the vendor loader's 256 MiB is assumed without it.
@@ -56,6 +57,7 @@ set_pll() {
 
 insert_ko() {
 	set_pll
+	modprobe open_dma || echo "load_xiongmai: open_dma did not load, no /dev/dma: vigil will refuse B-frame streams" >&2
 	modprobe open_i2c
 	modprobe open_mmz mmz_start="$MEM_START" mmz_size="$MEM_LEN" || report_error
 	modprobe open_sys
@@ -82,7 +84,7 @@ remove_ko() {
 	for m in open_xm_usb0 open_dwc2 open_at24c open_xm_ir open_rtc open_acodec \
 		open_i2s open_h265d open_vdec open_var open_vpss \
 		open_vpss_isp open_vi open_vo open_vb open_ddr open_log open_sys \
-		open_mmz open_i2c; do
+		open_mmz open_i2c open_dma; do
 		rmmod -w $m 2>/dev/null
 	done
 }
