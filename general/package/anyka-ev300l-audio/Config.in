@@ -1,0 +1,9 @@
+config BR2_PACKAGE_ANYKA_EV300L_AUDIO
+	bool "anyka-ev300l-audio"
+	depends on BR2_OPENIPC_SOC_MODEL = "ak3918ev300l"
+	depends on BR2_PACKAGE_ANYKA_OSDRV_AK3918AV100
+	depends on BR2_PACKAGE_MAJESTIC
+	help
+	  Mono microphone and speaker support for majestic on AK3918EV300L.
+	  Uses ak_pcm directly: the EV300L SDK lacks the audio libraries
+	  and the AV100 SDK's voice processor does not support this chip.
