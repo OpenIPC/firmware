@@ -133,8 +133,8 @@ endef
 
 # The Counting page reads what majestic's object detection counts, so it is of
 # use only on an image with a detection model: BR2_PACKAGE_MAJESTIC_WEBUI_COUNTING
-# follows xmnpu-models, xmdpu-models, sgsnpu-models, svpnpu-models and cpu-models' person
-# detector by default (the drum reader alone is no detection model). So do the
+# follows the detection model packages by default, and the FH885xV200, where the model is
+# the owner's to add (cpu-models' drum reader alone is no detection model). So do the
 # messages sent when someone is seen or crosses a line, and the daily count. The same
 # five paths are listed in the WebUI's sbin/updatewebui, which installs them only where the
 # image carries the page itself (/var/www/cgi-bin/counting.cgi). The Settings
