@@ -1,8 +1,8 @@
 # REVIEW.md
 
 Instructions for automated code review. `best_practices.md` and `pr_compliance_checklist.yaml` say
-what can merge. This file says what gets a review thread: `qodo-gate` holds a merge until every
-thread is resolved, so a finding that is already answered blocks the change while someone repeats the
+what can merge. This file says what not to report: many findings here are declined because the tree,
+the description or a companion pull request already answers them, and someone has to repeat that
 answer. The pull requests cited below are where that happened.
 
 ## Don't raise these
@@ -34,5 +34,5 @@ answer. The pull requests cited below are where that happened.
 
 ## Writing a finding
 
-Say which boards, what triggers it, and what the camera then does. Open one thread per cause, even
+Say which boards, what triggers it, and what the camera then does. Report each cause once, even
 when it shows up in several files.
