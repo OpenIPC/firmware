@@ -14,14 +14,30 @@ log_vendor() {
 	logger -s -p daemon.info -t ${vendor} "$1"
 }
 
-check_vb() {
-	if [ "$(fw_printenv -n totalmem)" = "64M" ] && [ "$(fw_printenv -n rmem)" = "40M" ]; then
-		log_vendor "Setting osmem, rmem & blkcnt..."
-		fw_setenv osmem 39M && fw_setenv rmem 25M@0x2700000 && cli -s .isp.blkCnt 1 && reboot
-	fi
+# Split 64 MB between Linux and the video buffers. 25M holds a 1080p sensor's
+# streams. The 2304x1296 of a JX-Q03 needs more: with 25M, or the 24M a current
+# bootloader gives, there is no room for the sub stream, and then no stream
+# starts at all (OpenIPC/majestic#526). Only values the bootloader or this
+# script wrote are changed, never one an owner chose.
+set_vb() {
+	log_vendor "Setting osmem, rmem & blkcnt..."
+	# -f: a plain reboot takes eth0 down, which powers the PHY off, and a board
+	# with no reset line to it then comes back without a network (#2839).
+	fw_setenv osmem $1 && fw_setenv rmem $2 && cli -s .isp.blkCnt 1 && sync && reboot -f
 }
 
-check_vb
+check_vb() {
+	[ "$(fw_printenv -n totalmem)" = "64M" ] || return
+	case "${SENSOR}:$(fw_printenv -n rmem)" in
+		jxq03:40M|jxq03:24M@0x2800000|jxq03:25M@0x2700000|\
+		jxq03p:40M|jxq03p:24M@0x2800000|jxq03p:25M@0x2700000)
+			set_vb 36M 28M@0x2400000
+			;;
+		*:40M)
+			set_vb 39M 25M@0x2700000
+			;;
+	esac
+}
 
 check_return() {
 	if [ $? -ne 0 ]; then
@@ -79,6 +95,7 @@ else
 	fi
 fi
 
+check_vb
 sync_sensor_param
 
 case ${SENSOR} in
