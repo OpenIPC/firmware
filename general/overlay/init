@@ -194,6 +194,7 @@ grep -q overlay /proc/filesystems || exit 1
 
 is_flash_root=true
 is_nfs_root=false
+is_block_root=false
 # Anchor these to the root= value. A bare "ram"/"mmcblk"/"nfs" matched the whole
 # command line, so any unrelated token carrying those letters -- e.g. the
 # "ramoops" crash-log parameters -- was mistaken for a ramdisk/SD/NFS root, the
@@ -204,6 +205,7 @@ is_nfs_root=false
 # its own writable root, as mmcblk roots already do.
 grep -qE 'root=[^ ]*(nfs|mmcblk|ram|PARTUUID)' /proc/cmdline && is_flash_root=false
 grep -qE 'root=[^ ]*nfs' /proc/cmdline && is_nfs_root=true
+grep -qE 'root=[^ ]*(mmcblk|PARTUUID)' /proc/cmdline && is_block_root=true
 
 if $is_flash_root; then
 	# A UBI root -- a UBIFS rootfs, or a squashfs through ubiblock -- keeps its
@@ -288,6 +290,61 @@ elif $is_nfs_root && grep -q ' ro ' /proc/cmdline; then
 	if ! mount -t tmpfs -o mode=0755,size=${TMPFS_SIZE} tmpfs /overlay; then
 		echo "Cannot mount tmpfs overlay."
 		exit 1
+	fi
+fi
+
+if $is_block_root; then
+	# Generic block-root overlay: an eMMC/SD image can carry an `overlay`
+	# partition (GPT PARTNAME=overlay, ext4) holding OpenIPC settings exactly
+	# as rootfs_data does on NAND. Without it the block root keeps the old
+	# directly-writable behaviour.
+	block_overlay=
+	block_sys=
+	if ! mountpoint -q /sys 2>/dev/null && mount -t sysfs sysfs /sys 2>/dev/null; then
+		block_sys=mounted
+	fi
+	for d in /sys/class/block/mmcblk*p* /sys/class/block/sd*p*; do
+		[ -f "$d/uevent" ] || continue
+		grep -qx 'PARTNAME=overlay' "$d/uevent" 2>/dev/null || continue
+		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+		[ -n "$name" ] && [ -b "/dev/$name" ] && { block_overlay="/dev/$name"; break; }
+	done
+	[ -n "$block_sys" ] && umount /sys 2>/dev/null
+	if [ -n "$block_overlay" ] && mountpoint -q /overlay; then
+		umount /overlay 2>/dev/null || block_overlay=
+	fi
+	if [ -n "$block_overlay" ]; then
+		if ! mount -t ext4 -o noatime "$block_overlay" /overlay 2>/dev/null; then
+			echo "init: cannot mount overlay partition $block_overlay; continuing without overlay" >&2
+			block_overlay=
+		else
+			# sysupgrade -n writes this marker; clear the upper layer before
+			# it is mounted so the running system is not disturbed mid-reset.
+			if [ -f /overlay/.factory-reset ]; then
+				echo "Clearing settings after factory reset..."
+				rm -rf /overlay/root /overlay/work 2>/dev/null
+				rm -f /overlay/.factory-reset
+			fi
+			[ -f /overlay/.openipc-overlay ] || : > /overlay/.openipc-overlay
+			mkdir -p /overlay/root /overlay/work || block_overlay=
+		fi
+	fi
+	if [ -n "$block_overlay" ] && ! grep -q overlayfs /proc/filesystems; then
+		# Remount the lower root read-only so all writes go through the overlay.
+		mount -o remount,ro / 2>/dev/null || true
+		if mount -t overlay overlay -o noatime,lowerdir=/,upperdir=/overlay/root,workdir=/overlay/work /mnt; then
+			pivot_root /mnt /mnt/rom
+			mount -o noatime,move /rom/proc /proc
+			mount -o noatime,move /rom/dev /dev
+			mount -o noatime,move /rom/overlay /overlay
+			mount -o remount,ro /rom 2>/dev/null || true
+		else
+			mount -o remount,rw / 2>/dev/null || true
+			umount /overlay 2>/dev/null || true
+		fi
+	else
+		# Legacy overlayfs or no overlay partition: direct block root.
+		[ -n "$block_overlay" ] && umount /overlay 2>/dev/null || true
 	fi
 fi
 

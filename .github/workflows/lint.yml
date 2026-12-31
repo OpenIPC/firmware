@@ -110,6 +110,30 @@ jobs:
       - name: Test push_build.py
         run: python3 .github/scripts/test_push_build.py
 
+  # The manifest on gh-pages is what on-device sysupgrade resolves its
+  # downloads from (--channel/--build/--list-builds). An asset the grammar
+  # stops indexing -- the eMMC packages shipped unindexed for months -- is
+  # invisible to every camera that asks for it: nothing fails, the manifest
+  # quietly lists less. The grammar and the platform/flash keys it produces
+  # are checked here; stdlib only, so no install step. Advisory like
+  # build-push above.
+  manifest-index:
+    name: manifest index agrees with the published assets
+    if: >-
+      github.repository == 'OpenIPC/firmware' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.repository.private)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test enrich_manifest.py
+        run: python3 .github/scripts/test_enrich_manifest.py
+      - name: Test eMMC layout tool
+        run: python3 general/scripts/test_emmc_layout.py
+      - name: Test UART-less emmc-migrate
+        run: bash .github/scripts/test_emmc_migrate.sh
+
   # Issue forms are read from the default branch and nowhere else, so a form
   # with a bad element type or a misplaced `accept:` cannot be caught by opening
   # a pull request -- GitHub drops the broken template from the chooser after

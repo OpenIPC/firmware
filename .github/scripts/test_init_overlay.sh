@@ -310,6 +310,22 @@ else
 	bad "nested DT subpartitions: unwrapped flash must not be called aliased"
 fi
 
+# ---------------------------------------------------------------------------
+# Part 5: block-root (eMMC/SD) overlay partition.
+if grep -q 'is_block_root=true' "$SRC" &&
+	grep -q 'PARTNAME=overlay' "$SRC" &&
+	grep -q '\.factory-reset' "$SRC" &&
+	grep -q 'upperdir=/overlay/root,workdir=/overlay/work' "$SRC"; then
+	ok "init mounts a generic GPT PARTNAME=overlay ext4 partition as the upper layer"
+else
+	bad "init no longer supports the generic block-root overlay partition in $SRC"
+fi
+if grep -q 'mount -o remount,ro /' "$SRC"; then
+	ok "init remounts the block lower root read-only before overlaying"
+else
+	bad "init does not remount the block lower root read-only in $SRC"
+fi
+
 echo
 [ "$fail" -eq 0 ] && echo "All init overlay checks passed." || echo "$fail check(s) failed."
 exit "$fail"

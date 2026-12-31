@@ -82,6 +82,10 @@ ZEROTIER_CONF=${ZEROTIER_CONF:-/etc/zerotier.conf}
 nor_split_layout=
 MTDBLOCK=${MTDBLOCK:-/dev/mtdblock}
 MTDCHR=${MTDCHR:-/dev/mtd}
+SYS_BLOCK=${SYS_BLOCK:-/sys/class/block}
+DEV_ROOT=${DEV_ROOT:-/dev}
+SLOT_MISC=${SLOT_MISC:-/usr/sbin/slot-misc}
+OVERLAY_DIR=${OVERLAY_DIR:-/overlay}
 # Where a handed-off flash phase writes its log, and the port that serves it.
 # The hand-off kills dropbear and majestic with everything else, so this is the
 # only way to watch a NAND flash without a serial cable -- see follow_start.
@@ -98,6 +102,8 @@ abort_wait=${abort_wait:-5}
 HISTORY_FILE=${HISTORY_FILE:-/etc/sysupgrade.history}
 # The line this run added to it, until the first write makes it true.
 history_line=
+# Set once the inactive eMMC slot has been written or modified.
+inactive_touched=
 # Route to firmware or builder manifest. A stock OpenIPC/firmware build
 # stamps BUILD_PLATFORM=${soc}_${variant} with variant in {lite,ultimate,
 # neo}. Anything else — a per-device override (${soc}_${variant}_${device},
@@ -184,8 +190,8 @@ trail() {
 
 die() {
 	echo_c 31 "$1 Aborting."
-	[ "1" != "$flash_touched" ] && nor_split_env_restore
-	[ "1" != "$flash_touched" ] && [ "1" != "$_ramfs_phase" ] && unrecord_transition
+	[ "1" != "$flash_touched" ] && [ "1" != "$inactive_touched" ] && nor_split_env_restore
+	[ "1" != "$flash_touched" ] && [ "1" != "$inactive_touched" ] && [ "1" != "$_ramfs_phase" ] && unrecord_transition
 	# Only reboot once flash has actually been touched. Past that point the
 	# partition is already erased and rebooting into whatever landed is the
 	# least-bad option; before it, nothing on the camera has changed, so a reboot
@@ -231,8 +237,13 @@ die() {
 		# A WebUI that lost this log when majestic was stopped for its memory
 		# never saw the line above; the camera's own log is where the page can
 		# still find it, and syslogd is back by now.
-		[ "1" = "$majestic_stopped" ] && [ "1" = "$web_update" ] &&
-			logger -p user.err -t sysupgrade "upgrade refused, nothing was written: $1"
+		if [ "1" = "$majestic_stopped" ] && [ "1" = "$web_update" ]; then
+			if [ "1" = "$inactive_touched" ]; then
+				logger -p user.err -t sysupgrade "upgrade failed after modifying the inactive slot: $1"
+			else
+				logger -p user.err -t sysupgrade "upgrade refused, nothing was written: $1"
+			fi
+		fi
 	fi
 	exit 1
 }
@@ -296,20 +307,58 @@ compare_versions() {
 # do_update_rootfs apply. Factored out because verify_rootfs and the size
 # pre-checks have to name the same files before those two run, and four copies
 # of the defaults would drift.
+# A generic eMMC package describes its images in emmc.manifest (KEY=value):
+#   BOOT_IMAGE=...  ROOTFS_IMAGE=...  SLOT_BACKEND=...
+# The Rockchip zboot.img/rootfs.ext2 names remain the fallback for packages
+# built before the manifest existed.
+emmc_manifest_field() {
+	[ -f "$stage_dir/emmc.manifest" ] || return 1
+	sed -n "s/^$1=//p" "$stage_dir/emmc.manifest" 2>/dev/null | head -1
+}
+
+emmc_manifest_image() {
+	local f
+	f=$(emmc_manifest_field "$1") || return 1
+	[ -n "$f" ] || return 1
+	case "$f" in
+		/*) echo "$f" ;;
+		*) echo "$stage_dir/$f" ;;
+	esac
+}
+
 rootfs_image() {
 	[ -n "$rootfs_file" ] && { echo "$rootfs_file"; return 0; }
+	if [ "1" = "$emmc_layout" ]; then
+		emmc_manifest_image ROOTFS_IMAGE && return 0
+		if [ -f "$stage_dir/rootfs.ext2.$image_soc" ]; then
+			echo "$stage_dir/rootfs.ext2.$image_soc"
+		else
+			echo "$stage_dir/rootfs.ext4.$image_soc"
+		fi
+		return 0
+	fi
 	[ "$ubi_layout" = "ubifs" ] && echo "$stage_dir/rootfs.ubifs.$image_soc" || echo "$stage_dir/rootfs.squashfs.$image_soc"
 }
 
 kernel_image() {
 	[ -n "$kernel_file" ] && { echo "$kernel_file"; return 0; }
+	if [ "1" = "$emmc_layout" ]; then
+		emmc_manifest_image BOOT_IMAGE && return 0
+		if [ -f "$stage_dir/zboot.img.$image_soc" ]; then
+			echo "$stage_dir/zboot.img.$image_soc"
+		else
+			echo "$stage_dir/boot.img.$image_soc"
+		fi
+		return 0
+	fi
 	[ "$ubi_layout" = "ubifs" ] && { echo "$stage_dir/fitImage.$image_soc"; return 0; }
 	echo "$stage_dir/uImage.$image_soc"
 }
 
 # Where the rootfs is written: the `rootfs` UBI volume on a UBI layout, the
-# partition of that name otherwise.
+# inactive eMMC system slot on an A/B layout, or the partition of that name.
 rootfs_device() {
+	[ "1" = "$emmc_layout" ] && { echo "$emmc_system_other"; return 0; }
 	[ -n "$ubi_layout" ] && { echo "$ubi_rootfs_dev"; return 0; }
 	get_device "rootfs"
 }
@@ -634,6 +683,28 @@ check_combined_fits() {
 # same version would fail with flash half-written; saying so now, while the
 # camera is intact, is the more useful answer than "nothing to update".
 preflight_image_sizes() {
+	if [ "1" = "$emmc_layout" ]; then
+		if [ "1" != "$update_kernel" ] && [ "1" != "$update_rootfs" ]; then
+			free_staged_archive
+			return 0
+		fi
+		local d
+		for d in "$emmc_boot_other" "$emmc_system_other"; do
+			if grep -qsE "^$(printf '%s' "$d" | sed 's/[.]/\\./g')[[:space:]]" /proc/mounts; then
+				die "$d is mounted; refusing to write the inactive eMMC slot. Nothing was written."
+			fi
+		done
+		[ -f "$(kernel_image)" ] ||
+			die "No boot image for this camera ($model): $(kernel_image) not found. Is the firmware built for $model?"
+		[ -f "$(rootfs_image)" ] ||
+			die "No rootfs image for this camera ($model): $(rootfs_image) not found. Is the firmware built for $model?"
+		emmc_check_boot_image "$(kernel_image)"
+		check_image_fits "$(kernel_image)" "$emmc_boot_other" boot
+		check_rootfs_fits "$(rootfs_image)"
+		check_rootfs_format "$(rootfs_image)"
+		free_staged_archive
+		return 0
+	fi
 	if [ "1" = "$image_combined" ]; then
 		check_combined_fits "$stage_dir/firmware.bin.$image_soc"
 		free_staged_archive
@@ -738,10 +809,15 @@ do_update_kernel() {
 # -t squashfs skips kernel fs autoprobing of what may be a garbage file; the error
 # text is returned rather than discarded, so the caller can print it.
 mount_rootfs() {
+	local fs=squashfs
+	# eMMC rootfs images are ext4 (superblock magic 0xef53 at 1024+56).
+	if [ "$(xxd -p -l 2 -s 1080 "$1" 2>/dev/null)" = "53ef" ]; then
+		fs=ext4
+	fi
 	if command -v timeout >/dev/null 2>&1; then
-		timeout -s KILL "$mount_wait" mount -t squashfs -o ro "$1" "$2" 2>&1
+		timeout -s KILL "$mount_wait" mount -t "$fs" -o ro "$1" "$2" 2>&1
 	else
-		mount -t squashfs -o ro "$1" "$2" 2>&1
+		mount -t "$fs" -o ro "$1" "$2" 2>&1
 	fi
 }
 
@@ -860,6 +936,13 @@ is_ubifs() {
 # into a ubiblock one, flashes cleanly and never mounts again. The kernel's
 # rootfstype is fixed by the bootloader environment, which no upgrade rewrites.
 check_rootfs_format() {
+	if [ "1" = "$emmc_layout" ]; then
+		# The eMMC rootfs is ext4; writing another filesystem into system_a/b
+		# would leave the slot unable to mount.
+		[ "$(xxd -p -l 2 -s 1080 "$1" 2>/dev/null)" = "53ef" ] ||
+			die "This camera boots an ext4 rootfs on eMMC, and $1 is not an ext4 image. Nothing was written."
+		return 0
+	fi
 	# No UBI layout: the rootfs is a squashfs, in a NOR slot or a gluebi
 	# volume. A UBIFS image (the -nand- package's) written there does not
 	# mount, and nothing further along would have said so.
@@ -3253,7 +3336,7 @@ pick_image_soc() {
 # may carry a hyphen of its own (nt98332-a64).
 image_socs_unpacked() {
 	awk '{ n = $0; while (sub(/^[.]\//, "", n)) ;
-		if (match(n, /^(uImage|fitImage|firmware[.]bin|rootfs[.]squashfs|rootfs[.]ubifs)[.][a-z0-9]+(-[a-z0-9]+)*$/)) {
+		if (match(n, /^(uImage|fitImage|firmware[.]bin|rootfs[.]squashfs|rootfs[.]ubifs|zboot[.]img|boot[.]img|rootfs[.]ext2|rootfs[.]ext4)[.][a-z0-9]+(-[a-z0-9]+)*$/)) {
 			sub(/^.*[.]/, "", n); print n } }' "$unpacked_list" 2>&3 | sort -u
 }
 
@@ -4873,7 +4956,12 @@ partition_size() {
 			[ -n "$ebs" ] && [ -n "$usable" ] && echo $((ebs * usable))
 			return 0 ;;
 		/dev/mtd[0-9]*) ;;
-		*) return 0 ;;
+		*)
+			local name=${1#"$DEV_ROOT/"} sz
+			sz=$(cat "$SYS_BLOCK/$name/size" 2>/dev/null) || return 0
+			case "$sz" in ''|*[!0-9]*) return 0 ;; esac
+			echo $((sz * 512))
+			return 0 ;;
 	esac
 	local hex=$(grep "^${1#/dev/}:" /proc/mtd 2>/dev/null | cut -d' ' -f2)
 	[ -n "$hex" ] && echo $((0x$hex))
@@ -5005,6 +5093,7 @@ get_system_info() {
 	resolve_model_alias
 	image_soc=$model
 	detect_ubi_layout
+	detect_emmc_layout
 	# A ubiblock camera running an image from before the hand-off has no
 	# ::restart: entry, and only the upgrade being run would ship one. Its
 	# rootfs was written through gluebi's mtd until now, which works with the
@@ -5030,11 +5119,14 @@ get_system_info() {
 			kernel_device=/rom/boot/uImage
 			overlay_kb=$(df -k /overlay 2>&3 | awk 'NR == 2 { print $3 }')
 		fi
+	elif [ "1" = "$emmc_layout" ]; then
+		kernel_device=$emmc_boot_other
 	else
 		kernel_device=$(get_device "kernel")
 		[ "$kernel_device" = "/dev/" ] && kernel_device=$(get_device "firmware")
 	fi
 	kernel_version=$(get_kernel_version "$kernel_device")
+	[ "1" = "$emmc_layout" ] && kernel_version="n/a (eMMC A/B)"
 	system_version=$(get_system_version "")
 	# Read here, with the rest: the flash phase has no /etc/os-release.
 	system_stamp=$(get_system_stamp "")
@@ -5055,6 +5147,7 @@ get_system_info() {
 	root_on_flash=1
 	grep -qE '(^|[[:space:]])root=(/dev/)?(nfs|mmcblk|ram)' /proc/cmdline 2>/dev/null \
 		&& root_on_flash=0
+	[ "1" = "$emmc_layout" ] && root_on_flash=0
 }
 
 # Which NAND layout this camera boots, when its rootfs is a UBI volume. Empty
@@ -5094,6 +5187,74 @@ detect_ubi_layout() {
 	return 0
 }
 
+# Generic eMMC A/B layout. Partition roles are GPT PARTNAME labels, not
+# partition numbers: boot_a/boot_b hold the boot images, system_a/system_b the
+# ext4 rootfs, and misc is the slot metadata partition for the platform's slot
+# backend (/usr/sbin/slot-misc). Any SoC whose bootloader provides two slots
+# with these labels uses this path; the active slot comes from the kernel
+# command line (androidboot.slot_suffix or openipc.slot_suffix), with a
+# root=PARTUUID match fallback.
+emmc_partition() {
+	local label=$1 d name found=
+	for d in "$SYS_BLOCK"/*; do
+		[ -f "$d/uevent" ] || continue
+		grep -qx "PARTNAME=$label" "$d/uevent" 2>/dev/null || continue
+		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+		[ -n "$name" ] || continue
+		[ -z "$found" ] || return 1
+		found="$DEV_ROOT/$name"
+	done
+	[ -n "$found" ] || return 1
+	echo "$found"
+}
+
+emmc_active_slot() {
+	local s root dev uuid
+	s=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' /proc/cmdline 2>/dev/null | head -1)
+	if [ -n "$s" ]; then
+		echo "$s"
+		return 0
+	fi
+	root=$(sed -n 's/.*root=PARTUUID=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null | head -1)
+	[ -n "$root" ] || return 1
+	command -v blkid >/dev/null 2>&1 || return 1
+	for s in a b; do
+		dev=$(emmc_partition "system_$s") || continue
+		uuid=$(blkid -s PARTUUID -o value "$dev" 2>/dev/null)
+		if [ -n "$uuid" ] && [ "$uuid" = "$root" ]; then
+			echo "$s"
+			return 0
+		fi
+	done
+	return 1
+}
+
+detect_emmc_layout() {
+	emmc_layout=
+	emmc_slot=$(emmc_active_slot) || return 0
+	[ -n "$emmc_slot" ] || return 0
+	emmc_boot_a=$(emmc_partition boot_a) || return 0
+	emmc_boot_b=$(emmc_partition boot_b) || return 0
+	emmc_system_a=$(emmc_partition system_a) || return 0
+	emmc_system_b=$(emmc_partition system_b) || return 0
+	emmc_misc=$(emmc_partition misc 2>/dev/null || true)
+	if [ "$emmc_slot" = a ]; then
+		emmc_other=b
+		emmc_boot_active=$emmc_boot_a
+		emmc_boot_other=$emmc_boot_b
+		emmc_system_active=$emmc_system_a
+		emmc_system_other=$emmc_system_b
+	else
+		emmc_other=a
+		emmc_boot_active=$emmc_boot_b
+		emmc_boot_other=$emmc_boot_a
+		emmc_system_active=$emmc_system_b
+		emmc_system_other=$emmc_system_a
+	fi
+	emmc_layout=1
+	return 0
+}
+
 # The retired split NAND layout: the kernel a uImage in a raw `kernel` MTD
 # partition beside the UBI device (hinand:1024k(boot),1024k(env),8192k(kernel),
 # -(ubi)), and a UBIFS root in it with no `kernel` volume. detect_ubi_layout
@@ -5123,6 +5284,7 @@ nand_layout_moved() {
 
 # The package flavour this camera installs from, as the manifest spells it.
 pkg_flash() {
+	[ "1" = "$emmc_layout" ] && { echo emmc; return 0; }
 	[ "$ubi_layout" = "ubifs" ] && echo nand || echo nor
 }
 
@@ -5793,6 +5955,9 @@ Manifest URL: \$MANIFEST_URL (default: $MANIFEST_URL)
 # running filesystem in place -- the majestic-webui#120 failure, reached from
 # the one path that looks harmless.
 rewrites_live_flash() {
+	# eMMC A/B writes the inactive slot and overlay reset only schedules a
+	# marker; neither rewrites or pivots the running rootfs.
+	[ "1" = "$emmc_layout" ] && return 1
 	[ "1" = "$root_on_flash" ] || return 1
 	[ "1" = "$update_rootfs" ] && return 0
 	[ "1" = "$image_combined" ] && return 0
@@ -5869,6 +6034,136 @@ reboot_system() {
 	fi
 }
 
+# The eMMC boot image format, from the package manifest when present and from
+# the image magic otherwise. Android boot (Rockchip zboot.img), FIT and legacy
+# uImage are understood so the eMMC path is not tied to one SoC family.
+emmc_boot_type() {
+	local img=$1 want
+	want=$(emmc_manifest_field BOOT_TYPE 2>/dev/null || true)
+	case "$want" in
+		android|fit|uimage) echo "$want"; return 0 ;;
+	esac
+	case "$(xxd -p -l 4 "$img" 2>/dev/null)" in
+		414e4452) echo android ;;
+		d00dfeed) echo fit ;;
+		27051956) echo uimage ;;
+		*) echo unknown ;;
+	esac
+}
+
+emmc_check_boot_image() {
+	local img=$1 type size magic page ksize rsize ssize hdr kpad rpad spad total off payload
+	[ -f "$img" ] || return 0
+	type=$(emmc_boot_type "$img")
+	case "$type" in
+		android)
+			magic=$(xxd -p -l 8 "$img" 2>/dev/null)
+			[ "$magic" = "414e44524f494421" ] ||
+				die "Invalid eMMC boot image $img: no ANDROID! header. Nothing was written."
+			size=$(stat -c %s "$img" 2>/dev/null)
+			page=$(od -An -tu4 -j36 -N4 "$img" 2>/dev/null | awk '{print $1; exit}')
+			ksize=$(od -An -tu4 -j8 -N4 "$img" 2>/dev/null | awk '{print $1; exit}')
+			rsize=$(od -An -tu4 -j16 -N4 "$img" 2>/dev/null | awk '{print $1; exit}')
+			ssize=$(od -An -tu4 -j24 -N4 "$img" 2>/dev/null | awk '{print $1; exit}')
+			hdr=$(od -An -tu4 -j40 -N4 "$img" 2>/dev/null | awk '{print $1; exit}')
+			case "$page" in
+				2048|4096|8192|16384|32768|65536) ;;
+				*) die "Invalid eMMC boot image $img: bad Android page_size '$page'. Nothing was written." ;;
+			esac
+			[ -n "$size" ] && [ "$hdr" = 0 ] && [ -n "$ksize" ] && [ "$ksize" -gt 0 ] &&
+				[ -n "$rsize" ] && [ -n "$ssize" ] ||
+				die "Invalid eMMC boot image $img: header version '$hdr', kernel size '$ksize', file size '$size'. Nothing was written."
+			kpad=$(( ((ksize + page - 1) / page) * page ))
+			rpad=$(( ((rsize + page - 1) / page) * page ))
+			spad=$(( ((ssize + page - 1) / page) * page ))
+			total=$((page + kpad + rpad + spad))
+			[ "$size" -ge "$total" ] ||
+				die "Invalid eMMC boot image $img: file size '$size' is shorter than the header-declared payloads ($total bytes). Nothing was written."
+			for off in "$page" \
+				"$([ "$rsize" -gt 0 ] && echo $((page + kpad)))" \
+				"$([ "$ssize" -gt 0 ] && echo $((page + kpad + rpad)))"; do
+				[ -n "$off" ] || continue
+				payload=$(dd if="$img" bs=1 skip="$off" count=64 2>/dev/null |
+					od -An -tu1 -v | awk '{ for (i = 1; i <= NF; i++)
+						if ($i != 0 && $i != 255) { print 1; exit } }')
+				[ -n "$payload" ] ||
+					die "Invalid eMMC boot image $img: a declared payload is empty or zero-filled. Nothing was written."
+			done
+			;;
+		fit)
+			[ "$(xxd -p -l 4 "$img" 2>/dev/null)" = "d00dfeed" ] ||
+				die "Invalid eMMC boot image $img: expected a FIT image. Nothing was written."
+			[ -s "$img" ] ||
+				die "Invalid eMMC boot image $img: empty FIT image. Nothing was written."
+			;;
+		uimage)
+			[ "$(xxd -p -l 4 "$img" 2>/dev/null)" = "27051956" ] ||
+				die "Invalid eMMC boot image $img: expected a uImage. Nothing was written."
+			check_arch "$(uimage_arch "$img")" "the kernel $img"
+			;;
+		*)
+			die "Unsupported eMMC boot image $img: unknown format (not Android boot, FIT or uImage). Nothing was written."
+			;;
+	esac
+	return 0
+}
+
+emmc_write_part() {
+	local src=$1 dst=$2 what=$3 size want have blocks
+	[ -f "$src" ] || die "File $src not found. Nothing was written."
+	size=$(stat -c %s "$src" 2>/dev/null) || die "Cannot size $src. Nothing was written."
+	if [ "$what" = "boot" ]; then
+		echo_c 33 "\nKernel"
+		echo "Update kernel from $src to the inactive eMMC slot $dst ($((size / 1024)) KB)"
+	else
+		echo_c 33 "\nRootFS"
+		echo "Update rootfs from $src to the inactive eMMC slot $dst ($((size / 1024)) KB)"
+	fi
+	inactive_touched=1
+	dd if="$src" of="$dst" bs=65536 2>&3 || die "Writing $src to $dst failed. The active slot was not changed."
+	sync
+	blocks=$(( (size + 65535) / 65536 ))
+	want=$(md5sum "$src" | cut -d' ' -f1)
+	have=$(dd if="$dst" bs=65536 count="$blocks" 2>/dev/null | head -c "$size" | md5sum | cut -d' ' -f1)
+	[ -n "$want" ] && [ "$want" = "$have" ] ||
+		die "Read-back mismatch writing $src to $dst. The active slot was not changed."
+	if [ "$what" = "boot" ]; then
+		echo_c 32 "Kernel updated (inactive eMMC slot $dst)"
+	else
+		echo_c 32 "RootFS updated to ${rootfs_version:-unknown} (inactive eMMC slot $dst)"
+	fi
+}
+
+emmc_overlay_check() {
+	[ -d "$OVERLAY_DIR" ] || return 1
+	awk -v dir="$OVERLAY_DIR" '$2 == dir { found = 1 } END { exit !found }' /proc/mounts 2>/dev/null
+}
+
+emmc_reset_overlay() {
+	emmc_overlay_check ||
+		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first. Nothing was written."
+	: > "$OVERLAY_DIR/.factory-reset" || die "Cannot write the factory-reset marker on $OVERLAY_DIR. Nothing was written."
+	sync
+	echo_c 32 "Factory reset scheduled: the overlay at $OVERLAY_DIR will be cleared on the next boot."
+}
+
+emmc_flash_and_reboot() {
+	if [ "1" = "$exit_update" ]; then
+		echo_c 32 "Same version, nothing to update"
+		[ "1" = "$clear_overlay" ] && emmc_reset_overlay
+		return 0
+	fi
+	[ -x "$SLOT_MISC" ] || die "Slot helper $SLOT_MISC is missing or not executable. Nothing was written."
+	emmc_overlay_check ||
+		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (scripts/emmc-layout.py). Nothing was written."
+	emmc_write_part "$(kernel_image)" "$emmc_boot_other" boot
+	emmc_write_part "$(rootfs_image)" "$emmc_system_other" rootfs
+	[ "1" = "$clear_overlay" ] && emmc_reset_overlay
+	mark_flash_touched
+	"$SLOT_MISC" other || die "Could not write the slot record. The inactive slot was written but not selected."
+	echo_c 32 "Inactive eMMC slot written; next boot uses slot ${emmc_other}."
+}
+
 # Do everything that writes flash, then reboot. A function because it is entered
 # from two places: normally after enter_ramfs has re-exec'd us inside the ramfs,
 # and directly when there is no ramfs to move into.
@@ -5885,6 +6180,18 @@ if [ "1" = "$_ramfs_phase" ] && [ "1" = "$wdog_userspace_owned" ]; then
 elif [ "1" = "$wdog_userspace_owned" ]; then
 	watchdog_guard &
 	wdog_keeper=$!
+fi
+if [ "1" = "$emmc_layout" ]; then
+	# Inactive A/B pair on eMMC; the active slot and the overlay/data
+	# partitions are never rewritten.
+	if [ "1" = "$update_kernel" ] || [ "1" = "$update_rootfs" ]; then
+		verify_rootfs "$rootfs_file"
+		emmc_flash_and_reboot
+	elif [ "1" = "$clear_overlay" ]; then
+		emmc_reset_overlay
+	fi
+	reboot_system
+	exit 0
 fi
 if [ "1" = "$image_combined" ]; then
 	# One image covers both kernel and rootfs; any of -k/-r/--url/--channel
@@ -6204,8 +6511,28 @@ fi
 # NOR package that does not exist. An SD-booted camera WITH flash is still
 # upgraded as before.
 if { [ "1" = "$update_kernel" ] || [ "1" = "$update_rootfs" ]; } &&
+	[ "1" != "$emmc_layout" ] &&
 	! grep -q '^mtd[0-9]' /proc/mtd 2>/dev/null; then
 	die "This camera has no flash for sysupgrade to write; it runs from an SD card or eMMC. Write the card image from openipc.$model-sd-*.tgz instead -- nothing was written."
+fi
+if [ "1" = "$emmc_layout" ]; then
+	# A/B switches whole boot+rootfs pairs. Require both halves for local
+	# images and reject single-part remote selections (WebUI -k/-r).
+	if { [ "1" = "$update_kernel" ] || [ "1" = "$update_rootfs" ]; } &&
+		{ [ "1" != "$update_kernel" ] || [ "1" != "$update_rootfs" ]; }; then
+		if [ "1" != "$remote_update" ]; then
+			if { [ -n "$kernel_file" ] && [ -z "$rootfs_file" ]; } ||
+				{ [ -z "$kernel_file" ] && [ -n "$rootfs_file" ]; }; then
+				die "On the eMMC A/B layout both --kernel= and --rootfs= are required (or use --archive/--channel). Nothing was written."
+			fi
+		fi
+		die "On the eMMC A/B layout kernel-only/rootfs-only updates are not supported: both halves are written as a pair. Select both or use --channel/--archive. Nothing was written."
+	fi
+	if [ "1" = "$update_kernel" ] || [ "1" = "$update_rootfs" ] ||
+		[ "1" = "$clear_overlay" ]; then
+		emmc_overlay_check ||
+			die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (scripts/emmc-layout.py). Nothing was written."
+	fi
 fi
 # The NAND layouts with a kernel volume of their own are retired on the SoCs
 # that moved to the kernel-in-rootfs one: current images for them carry the

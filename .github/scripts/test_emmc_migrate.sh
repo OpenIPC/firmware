@@ -1,0 +1,202 @@
+#!/bin/bash
+# Tests for the UART-less emmc-migrate tool: stage 1 rewrites only the GPT tail
+# (preserving userdata and all roles), stage 2 formats overlay/data, carries
+# settings into the overlay upper layer and writes/verifies the inactive A/B
+# slot before switching.
+set -euo pipefail
+
+SRC=${SRC:-general/overlay/usr/sbin/emmc-migrate}
+LAYOUT=general/scripts/emmc-layout.py
+[ -x "$SRC" ] || { echo "FAIL cannot find executable $SRC — run from repo root"; exit 1; }
+command -v python3 >/dev/null || { echo "FAIL python3 required for GPT fixture"; exit 1; }
+
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+fail=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; fail=$((fail + 1)); }
+
+mkdir -p "$T/sys" "$T/dev" "$T/bin" "$T/work" "$T/pkg" "$T/etc/network/interfaces.d" "$T/root/emmc-migrate" "$T/root"
+
+# Stock 11-partition RV1109-like GPT on a sparse 4096 MiB image.
+python3 - "$T/dev/mmcblk0" "$LAYOUT" <<'PY'
+import importlib.util, sys, uuid
+path, layout = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("el", layout)
+el = importlib.util.module_from_spec(spec); sys.modules["el"] = el; spec.loader.exec_module(el)
+size_mib = 4096
+with open(path, "wb") as f: f.truncate(size_mib * 1024 * 1024)
+entries = []
+for name, lba, mib in [
+    ("uboot_a", 0x4000, 4), ("uboot_b", 0x6000, 4), ("misc", 0x8000, 1),
+    ("boot_a", 0x8800, 16), ("boot_b", 0x10800, 16),
+    ("system_a", 0x18800, 736), ("system_b", 0x188800, 736),
+    ("param", 0x2f8800, 64),
+]:
+    sec = mib * 1024 * 1024 // 512
+    entries.append(el.Entry(el.LINUX_FS.bytes_le, uuid.uuid4().bytes_le, lba, lba + sec - 1, 0, name))
+cur = 0x2f8800 + 64 * 1024 * 1024 // 512
+for name, mib in (("var", 12), ("update", 1024), ("userdata", 1280)):
+    sec = mib * 1024 * 1024 // 512
+    entries.append(el.Entry(el.LINUX_FS.bytes_le, uuid.uuid4().bytes_le, cur, cur + sec - 1, 0, name))
+    cur += sec
+el.write_gpt(path, entries, uuid.uuid4().bytes_le, size_mib * 1024 * 1024 // 512)
+PY
+
+# Fake sysfs before migration.
+mk_sys() { # num partname
+    mkdir -p "$T/sys/mmcblk0p$1"
+    printf 'DEVNAME=mmcblk0p%s\nPARTNAME=%s\n' "$1" "$2" > "$T/sys/mmcblk0p$1/uevent"
+}
+mk_sys 3 misc; mk_sys 4 boot_a; mk_sys 5 boot_b; mk_sys 6 system_a; mk_sys 7 system_b
+mk_sys 8 param; mk_sys 9 var; mk_sys 10 update; mk_sys 11 userdata
+# Fake partition devices; stage1 only checks mount paths, stage2 writes them.
+for n in 3 4 5 6 7 8 9 10 11; do : > "$T/dev/mmcblk0p$n"; echo 2048 > "$T/sys/mmcblk0p$n/size"; done
+printf 'console=ttyFIQ0 root=PARTUUID=x androidboot.slot_suffix=_a\n' > "$T/cmdline"
+: > "$T/mounts"
+printf 'wlan settings\n' > "$T/etc/wlan.conf"
+printf 'custom eth0\n' > "$T/etc/network/interfaces.d/eth0"
+printf 'custom stop\n' > "$T/etc/rc.local.stop"
+printf 'key material\n' > "$T/root/dropbear_key"
+printf 'tool copy\n' > "$T/root/emmc-migrate/emmc-migrate"
+
+# Valid package fixture.
+dd if=/dev/zero of="$T/pkg/boot.img.rv1109" bs=1024 count=64 2>/dev/null
+printf '414e44524f494421' | xxd -r -p | dd of="$T/pkg/boot.img.rv1109" bs=1 conv=notrunc 2>/dev/null
+printf '00800000' | xxd -r -p | dd of="$T/pkg/boot.img.rv1109" bs=1 seek=8 conv=notrunc 2>/dev/null
+printf '00080000' | xxd -r -p | dd of="$T/pkg/boot.img.rv1109" bs=1 seek=36 conv=notrunc 2>/dev/null
+printf '0000a0e1' | xxd -r -p | dd of="$T/pkg/boot.img.rv1109" bs=1 seek=2048 conv=notrunc 2>/dev/null
+dd if=/dev/zero of="$T/pkg/rootfs.ext4.rv1109" bs=1024 count=128 2>/dev/null
+printf '\x53\xef' | dd of="$T/pkg/rootfs.ext4.rv1109" bs=1 seek=1080 conv=notrunc 2>/dev/null
+cat > "$T/pkg/emmc.manifest" <<'EOF'
+FORMAT=1
+BOOT_TYPE=android
+ROOTFS_TYPE=ext4
+BOOT_IMAGE=boot.img.rv1109
+ROOTFS_IMAGE=rootfs.ext4.rv1109
+EOF
+(cd "$T/pkg" && md5sum emmc.manifest boot.img.rv1109 rootfs.ext4.rv1109 > openipc.md5sum && tar cf - . | gzip > "$T/archive.tgz")
+
+env_common() {
+    env EMMC_DEV="$T/dev/mmcblk0" SYS_BLOCK="$T/sys" DEV_ROOT="$T/dev" \
+        CMDLINE_FILE="$T/cmdline" MOUNTS_FILE="$T/mounts" ETC_DIR="$T/etc" \
+        ROOT_DIR="$T/root" EMMC_MIGRATE_WORK="$T/work" TMPDIR="$T" \
+        PATH="$T/bin:$PATH" "$@"
+}
+
+# Dry run must not touch GPT.
+cp "$T/dev/mmcblk0" "$T/gpt.before"
+out=$(env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc /bin/true 2>&1) || true
+if printf '%s' "$out" | grep -q 'dry run' && cmp -s "$T/dev/mmcblk0" "$T/gpt.before"; then
+    ok "emmc-migrate: dry run leaves GPT untouched"
+else
+    bad "emmc-migrate dry run: out='$out'"
+fi
+
+# A mounted removed partition aborts before writing GPT.
+printf '%s/dev/mmcblk0p10 %s/update ext4 rw 0 0\n' "$T" "$T" > "$T/mounts"
+if ! env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc /bin/true --yes >/dev/null 2>&1; then
+    cmp -s "$T/dev/mmcblk0" "$T/gpt.before" &&
+        ok "emmc-migrate: mounted var/update partition refuses migration" ||
+        bad "emmc-migrate changed GPT despite refusal"
+else
+    bad "emmc-migrate accepted a mounted update partition"
+fi
+: > "$T/mounts"
+
+# Stage 1: rewrite GPT tail, preserve userdata and package on persistent work.
+env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc /bin/true --yes >/dev/null
+python3 - "$T/dev/mmcblk0" "$LAYOUT" <<'PY'
+import importlib.util, sys
+path, layout = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("el", layout)
+el = importlib.util.module_from_spec(spec); sys.modules["el"] = el; spec.loader.exec_module(el)
+g, _, total, _ = el.read_gpt(path)
+names = [e.name for e in g.entries]
+assert "overlay" in names and "data" in names and "userdata" in names
+assert "var" not in names and "update" not in names
+by = {e.name: e for e in g.entries}
+assert by["overlay"].sectors * 512 // 1048576 == 256
+assert by["data"].last_lba == by["userdata"].first_lba - 1
+assert by["system_a"].sectors * 512 // 1048576 == 736
+with open(path, "rb") as f:
+    f.seek((total - 1) * 512)
+    assert f.read(8) == b"EFI PART"
+PY
+[ -f "$T/work/fw.tgz" ] && [ -f "$T/work/pkg/emmc.manifest" ] &&
+    ok "emmc-migrate stage 1: GPT tail migrated, userdata kept, package persisted" ||
+    bad "emmc-migrate stage 1 did not persist package"
+
+# After reboot the kernel exposes the new labels in the same GPT slots as
+# stock var/update; simulate them (p9 overlay, p10 data, p11 userdata kept).
+rm -rf "$T/sys/mmcblk0p9" "$T/sys/mmcblk0p10" "$T/sys/mmcblk0p11"
+mk_sys 9 overlay; mk_sys 10 data; mk_sys 11 userdata
+for n in 9 10 11; do : > "$T/dev/mmcblk0p$n"; echo 2048 > "$T/sys/mmcblk0p$n/size"; done
+# p5/p6 are boot_b/system_b targets; make enough room for fixture images.
+echo 32768 > "$T/sys/mmcblk0p5/size"
+echo 1507328 > "$T/sys/mmcblk0p6/size"
+: > "$T/dev/mmcblk0p5"; : > "$T/dev/mmcblk0p6"
+
+# Stage 2 stubs.
+cat > "$T/bin/mkfs.ext4" <<'EOF'
+#!/bin/sh
+echo "mkfs.ext4 $*" >> "$STUB_LOG"
+exit 0
+EOF
+cat > "$T/bin/mount" <<'EOF'
+#!/bin/bash
+echo "mount $*" >> "$STUB_LOG"
+target="${@: -1}"
+rmdir "$target" 2>/dev/null || rm -rf "$target"
+ln -s "$STUB_OVERLAY_FS" "$target"
+exit 0
+EOF
+cat > "$T/bin/umount" <<'EOF'
+#!/bin/sh
+echo "umount $*" >> "$STUB_LOG"
+exit 0
+EOF
+cat > "$T/bin/sync" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$T/bin/reboot" <<'EOF'
+#!/bin/sh
+echo reboot >> "$STUB_LOG"
+exit 0
+EOF
+cat > "$T/bin/slot-misc" <<'EOF'
+#!/bin/sh
+echo "slot-misc $*" >> "$STUB_LOG"
+exit 0
+EOF
+chmod +x "$T/bin/"*
+STUB_LOG="$T/STUB_LOG"
+: > "$STUB_LOG"
+mkdir -p "$T/overlayfs"
+env_common STUB_LOG="$STUB_LOG" STUB_OVERLAY_FS="$T/overlayfs" \
+    sh "$SRC" --slot-misc "$T/bin/slot-misc" --yes >/dev/null
+if [ -f "$T/overlayfs/.openipc-overlay" ] &&
+    [ "$(cat "$T/overlayfs/root/etc/wlan.conf" 2>/dev/null)" = "wlan settings" ] &&
+    [ "$(cat "$T/overlayfs/root/etc/network/interfaces.d/eth0" 2>/dev/null)" = "custom eth0" ] &&
+    [ "$(cat "$T/overlayfs/root/etc/rc.local.stop" 2>/dev/null)" = "custom stop" ] &&
+    [ "$(cat "$T/overlayfs/root/root/dropbear_key" 2>/dev/null)" = "key material" ] &&
+    [ ! -e "$T/overlayfs/root/root/emmc-migrate" ] &&
+    grep -q 'mkfs.ext4 -F -L openipc-overlay' "$STUB_LOG" &&
+    grep -q 'mkfs.ext4 -F -L openipc-data' "$STUB_LOG"; then
+    ok "emmc-migrate stage 2: formats overlay/data and copies whitelisted settings into overlay upper"
+else
+    bad "emmc-migrate stage 2 overlay copy failed: log='$(cat "$STUB_LOG")' files='$(find "$T/overlayfs" -type f 2>/dev/null)'"
+fi
+if cmp -s "$T/dev/mmcblk0p5" "$T/pkg/boot.img.rv1109" &&
+    cmp -s "$T/dev/mmcblk0p7" "$T/pkg/rootfs.ext4.rv1109" &&
+    [ ! -s "$T/dev/mmcblk0p6" ] &&
+    grep -qx 'slot-misc other' "$STUB_LOG"; then
+    ok "emmc-migrate stage 2: writes/verifies inactive slot B, active A untouched, switches slot"
+else
+    bad "emmc-migrate stage 2 inactive-slot write/switch failed: p5=$(stat -c %s "$T/dev/mmcblk0p5") p6=$(stat -c %s "$T/dev/mmcblk0p6") p7=$(stat -c %s "$T/dev/mmcblk0p7") log='$(cat "$STUB_LOG")'"
+fi
+
+echo
+[ "$fail" -eq 0 ] && echo "All emmc-migrate checks passed." || echo "$fail check(s) failed."
+exit "$fail"

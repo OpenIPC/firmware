@@ -114,11 +114,12 @@ jobs:
             git init -q sel && cd sel && git remote add origin "$REPO" &&
             git fetch -q --filter=tree:0 origin "$BASE" "$HEAD" &&
             files=$(git diff --name-only --no-renames "$BASE...$HEAD"); then
-            # What test_sysupgrade.sh reads: the script, the stripper the
-            # second pass runs it through, busybox's CONFIG_TIMEOUT and
-            # S41bootmsg; plus the suite and this workflow.
+            # What test_sysupgrade.sh reads: the sysupgrade and slot-misc
+            # scripts, the eMMC slot hook, the stripper the second pass runs
+            # sysupgrade through, busybox's CONFIG_TIMEOUT and S41bootmsg;
+            # plus the suite and this workflow.
             if printf '%s\n' "$files" | grep -q -x -E \
-              'general/overlay/usr/sbin/sysupgrade|general/scripts/strip-shell-comments\.awk|general/package/busybox/busybox\.config|general/overlay/etc/init\.d/S41bootmsg|\.github/scripts/test_sysupgrade\.sh|\.github/workflows/shell-tests\.yml'; then
+              'general/overlay/usr/sbin/sysupgrade|general/overlay/usr/sbin/slot-misc|general/overlay/etc/init\.d/S99slotmark|general/scripts/strip-shell-comments\.awk|general/package/busybox/busybox\.config|general/overlay/etc/init\.d/S41bootmsg|\.github/scripts/test_sysupgrade\.sh|\.github/workflows/shell-tests\.yml'; then
               echo "sysupgrade suite: an input changed in $BASE...$HEAD"
             else
               run=false

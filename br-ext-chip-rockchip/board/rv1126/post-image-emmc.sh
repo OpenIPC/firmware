@@ -21,8 +21,9 @@ done
 # "rv1109"). Read them as post-image-arm64-uimage.sh reads its BR2_CONFIG keys.
 CONF="${BR2_CONFIG:-$BIN/../openipc_defconfig}"
 [ -f "$CONF" ] || CONF="$BIN/../openipc_defconfig"
-platform=$(sed -n 's/^BR2_OPENIPC_SOC_MODEL="\([^"]*\)"$/\1/p' "$CONF" 2>/dev/null |
-	head -n 1 | tr '[:lower:]' '[:upper:]')
+platform_lower=$(sed -n 's/^BR2_OPENIPC_SOC_MODEL="\([^"]*\)"$/\1/p' "$CONF" 2>/dev/null |
+	head -n 1)
+platform=$(printf '%s' "$platform_lower" | tr '[:lower:]' '[:upper:]')
 sensor=$(sed -n 's/^BR2_OPENIPC_SNS_MODEL="\([^"]*\)"$/\1/p' "$CONF" 2>/dev/null |
 	head -n 1 | tr '[:lower:]' '[:upper:]')
 [ -n "$platform" ] && [ -n "$sensor" ] || {
@@ -33,4 +34,16 @@ sensor=$(sed -n 's/^BR2_OPENIPC_SNS_MODEL="\([^"]*\)"$/\1/p' "$CONF" 2>/dev/null
 python3 "$HERE/mkfls.py" --boot "$BOOT" --system "$ROOTFS" \
 	--platform "$platform" --sensor "$sensor" --output "$BIN/flash.fls"
 
-echo "post-image-emmc: flash.fls is ready"
+# Generic eMMC package roles: sysupgrade resolves the images by role rather
+# than hardcoding Rockchip artifact names. The suffixed names are what
+# REPACK_EMMC copies into the package.
+cat > "$BIN/emmc.manifest" <<EOF
+FORMAT=1
+BOOT_TYPE=android
+ROOTFS_TYPE=ext4
+BOOT_IMAGE=zboot.img.$platform_lower
+ROOTFS_IMAGE=rootfs.ext2.$platform_lower
+SLOT_BACKEND=misc-avbab
+EOF
+
+echo "post-image-emmc: flash.fls and emmc.manifest are ready"

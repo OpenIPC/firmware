@@ -1,0 +1,47 @@
+#!/bin/sh
+# Mark the running A/B slot successful in the Rockchip misc record once the
+# userspace has proven healthy. Mirrors S99bootok's health check: majestic
+# must stay up for a sustained window, or the slot stays unsuccessful and
+# U-Boot's remaining tries can roll back to the other slot. Images without
+# majestic are considered healthy after the same window. Runs in the
+# background so boot is never held; only active on A/B boots that name a slot
+# suffix and only when the self-contained editor is installed.
+case "$1" in
+	start) ;;
+	*) exit 0 ;;
+esac
+CMDLINE_FILE=${CMDLINE_FILE:-/proc/cmdline}
+SLOT_MISC=${SLOT_MISC:-/usr/sbin/slot-misc}
+NEED=${SLOTMARK_NEED:-8}
+DELAY=${SLOTMARK_DELAY:-2}
+case "$(cat "$CMDLINE_FILE" 2>/dev/null)" in
+	*androidboot.slot_suffix=_a*|*androidboot.slot_suffix=_b*) ;;
+	*) exit 0 ;;
+esac
+[ -x "$SLOT_MISC" ] || exit 0
+log() {
+	logger -t slotmark "$1" 2>/dev/null || echo "slotmark: $1"
+}
+(
+	ok=0
+	tries=0
+	while [ "$tries" -lt 90 ]; do
+		if [ ! -x /usr/bin/majestic ] || pidof majestic >/dev/null 2>&1; then
+			ok=$((ok + 1))
+			if [ "$ok" -ge "$NEED" ]; then
+				if "$SLOT_MISC" now >/dev/null 2>&1; then
+					log "slot marked successful via slot-misc"
+				else
+					log "slot-misc now failed"
+				fi
+				exit 0
+			fi
+		else
+			ok=0
+		fi
+		[ "$DELAY" -gt 0 ] && sleep "$DELAY"
+		tries=$((tries + 1))
+	done
+	log "slot not marked successful: majestic did not stay up"
+) </dev/null >/dev/null 2>&1 &
+exit 0
