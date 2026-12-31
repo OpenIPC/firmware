@@ -5,7 +5,7 @@
 ################################################################################
 
 FULLHAN_OPENSDK_SITE = $(call github,openipc,openfullhan,$(FULLHAN_OPENSDK_VERSION))
-FULLHAN_OPENSDK_VERSION = f4fa1892537dd02bf675c7a39dc5e36918f541e2
+FULLHAN_OPENSDK_VERSION = 652768404c56ab80496691b2cbcc33934b514a8e
 
 FULLHAN_OPENSDK_LICENSE = GPL-3.0
 FULLHAN_OPENSDK_LICENSE_FILES = LICENSE
