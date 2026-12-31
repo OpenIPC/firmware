@@ -24,16 +24,23 @@ check_return() {
 
 SENSOR_EXT_PARAM=""
 
-lsmod | grep "sinfo" >/dev/null
-if [ $? -ne 0 ]; then
-	modprobe sinfo.ko
-	check_return "insmod sinfo"
-fi
+# On some boards the sensor answers only while a pin is high, and it is the
+# vendor's bootloader that sets it. Such a pin is kept as gpio_sensor.
+SENSOR_GPIO=$(fw_printenv -n gpio_sensor 2>/dev/null)
 
-if fw_printenv -n sensor >/dev/null; then
-	export SENSOR=$(fw_printenv -n sensor)
-	log_vendor "Get data from environment and set SENSOR as ${SENSOR}"
-else
+sensor_gpio_on() {
+	[ -d /sys/class/gpio/gpio$1 ] && return 1
+	echo $1 >/sys/class/gpio/export 2>/dev/null || return 1
+	echo high >/sys/class/gpio/gpio$1/direction
+	usleep 100000
+}
+
+sensor_gpio_off() {
+	echo in >/sys/class/gpio/gpio$1/direction
+	echo $1 >/sys/class/gpio/unexport
+}
+
+find_sensor() {
 	echo 1 >/proc/jz/sinfo/info
 	check_return "start sinfo"
 	SENSOR_INFO=$(cat /proc/jz/sinfo/info)
@@ -41,6 +48,28 @@ else
 	SENSOR=${SENSOR_INFO#*:}
 	# sinfo prints "sensor: <name>"
 	SENSOR=${SENSOR# }
+	[ "sensor not found" != "$SENSOR" ]
+}
+
+lsmod | grep "sinfo" >/dev/null
+if [ $? -ne 0 ]; then
+	modprobe sinfo.ko
+	check_return "insmod sinfo"
+fi
+
+[ -n "$SENSOR_GPIO" ] && sensor_gpio_on $SENSOR_GPIO
+
+if fw_printenv -n sensor >/dev/null; then
+	export SENSOR=$(fw_printenv -n sensor)
+	log_vendor "Get data from environment and set SENSOR as ${SENSOR}"
+else
+	if ! find_sensor && [ -z "$SENSOR_GPIO" ] && sensor_gpio_on 22; then
+		if find_sensor; then
+			fw_setenv gpio_sensor 22 && log_vendor "Sensor needs GPIO 22 high, write it to U-Boot ENV"
+		else
+			sensor_gpio_off 22
+		fi
+	fi
 	if [ "sensor not found" = "$SENSOR" ]; then
 		unset SENSOR
 		fw_setenv sensor
