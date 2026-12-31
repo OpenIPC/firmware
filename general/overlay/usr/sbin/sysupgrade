@@ -313,6 +313,8 @@ compare_versions() {
 # built before the manifest existed.
 emmc_manifest_field() {
 	[ -f "$stage_dir/emmc.manifest" ] || return 1
+	[ -f "$stage_dir/emmc.manifest.md5sum" ] || return 1
+	(cd "$stage_dir" && md5sum -c emmc.manifest.md5sum >/dev/null 2>&1) || return 1
 	sed -n "s/^$1=//p" "$stage_dir/emmc.manifest" 2>/dev/null | head -1
 }
 
@@ -344,11 +346,14 @@ kernel_image() {
 	[ -n "$kernel_file" ] && { echo "$kernel_file"; return 0; }
 	if [ "1" = "$emmc_layout" ]; then
 		emmc_manifest_image BOOT_IMAGE && return 0
-		if [ -f "$stage_dir/zboot.img.$image_soc" ]; then
-			echo "$stage_dir/zboot.img.$image_soc"
-		else
-			echo "$stage_dir/boot.img.$image_soc"
-		fi
+		local n
+		for n in zboot.img boot.img fitImage uImage; do
+			if [ -f "$stage_dir/$n.$image_soc" ]; then
+				echo "$stage_dir/$n.$image_soc"
+				return 0
+			fi
+		done
+		echo "$stage_dir/boot.img.$image_soc"
 		return 0
 	fi
 	[ "$ubi_layout" = "ubifs" ] && { echo "$stage_dir/fitImage.$image_soc"; return 0; }
@@ -5194,6 +5199,41 @@ detect_ubi_layout() {
 # with these labels uses this path; the active slot comes from the kernel
 # command line (androidboot.slot_suffix or openipc.slot_suffix), with a
 # root=PARTUUID match fallback.
+emmc_disk_of() {
+	local name=${1##*/}
+	case "$name" in
+		*p[0-9]*) echo "${name%p*}" ;;
+		sd*[0-9]|hd*[0-9]|vd*[0-9]) echo "${name%%[0-9]*}" ;;
+		*) echo "$name" ;;
+	esac
+}
+
+# The disk holding the running root, so a role label on another attached
+# block device cannot redirect writes. Empty when it cannot be proven; roles
+# are then accepted only when they all live on one disk.
+emmc_boot_disk() {
+	local root name d uuid val
+	root=$(sed -n 's/.*[[:space:]]root=\([^[:space:]]*\).*/\1/p' /proc/cmdline 2>/dev/null | head -1)
+	case "$root" in
+		/dev/*) emmc_disk_of "${root#/dev/}"; return 0 ;;
+		PARTUUID=*)
+			uuid=${root#PARTUUID=}
+			command -v blkid >/dev/null 2>&1 || return 1
+			for d in "$SYS_BLOCK"/*; do
+				[ -f "$d/uevent" ] || continue
+				[ -f "$d/partition" ] || grep -q '^PARTN=' "$d/uevent" || continue
+				name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+				[ -n "$name" ] || continue
+				val=$(blkid -s PARTUUID -o value "$DEV_ROOT/$name" 2>/dev/null)
+				if [ -n "$val" ] && [ "$val" = "$uuid" ]; then
+					emmc_disk_of "$name"
+					return 0
+				fi
+			done ;;
+	esac
+	return 1
+}
+
 emmc_partition() {
 	local label=$1 d name found=
 	for d in "$SYS_BLOCK"/*; do
@@ -5201,6 +5241,9 @@ emmc_partition() {
 		grep -qx "PARTNAME=$label" "$d/uevent" 2>/dev/null || continue
 		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
 		[ -n "$name" ] || continue
+		if [ -n "${emmc_disk:-}" ] && [ "$(emmc_disk_of "$name")" != "$emmc_disk" ]; then
+			continue
+		fi
 		[ -z "$found" ] || return 1
 		found="$DEV_ROOT/$name"
 	done
@@ -5230,13 +5273,20 @@ emmc_active_slot() {
 }
 
 detect_emmc_layout() {
+	local d0 p
 	emmc_layout=
+	emmc_disk=$(emmc_boot_disk 2>/dev/null || true)
 	emmc_slot=$(emmc_active_slot) || return 0
 	[ -n "$emmc_slot" ] || return 0
 	emmc_boot_a=$(emmc_partition boot_a) || return 0
 	emmc_boot_b=$(emmc_partition boot_b) || return 0
 	emmc_system_a=$(emmc_partition system_a) || return 0
 	emmc_system_b=$(emmc_partition system_b) || return 0
+	d0=$(emmc_disk_of "${emmc_boot_a##*/}")
+	for p in "$emmc_boot_a" "$emmc_boot_b" "$emmc_system_a" "$emmc_system_b"; do
+		[ "$(emmc_disk_of "${p##*/}")" = "$d0" ] || return 0
+	done
+	[ -n "$emmc_disk" ] || emmc_disk=$d0
 	emmc_misc=$(emmc_partition misc 2>/dev/null || true)
 	if [ "$emmc_slot" = a ]; then
 		emmc_other=b

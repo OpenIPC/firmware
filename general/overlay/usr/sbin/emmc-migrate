@@ -50,6 +50,15 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
+emmc_disk_of_name() {
+	local name=${1##*/}
+	case "$name" in
+		*p[0-9]*) echo "${name%p*}" ;;
+		sd*[0-9]|hd*[0-9]|vd*[0-9]) echo "${name%%[0-9]*}" ;;
+		*) echo "$name" ;;
+	esac
+}
+
 emmc_partition() {
 	local label=$1 d name found=
 	for d in "$SYS_BLOCK"/*; do
@@ -57,6 +66,9 @@ emmc_partition() {
 		grep -qx "PARTNAME=$label" "$d/uevent" 2>/dev/null || continue
 		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
 		[ -n "$name" ] || continue
+		if [ -n "${DISK_NAME:-}" ] && [ "$(emmc_disk_of_name "$name")" != "$DISK_NAME" ]; then
+			continue
+		fi
 		[ -z "$found" ] || return 1
 		found="$DEV_ROOT/$name"
 	done
@@ -80,13 +92,15 @@ active_slot() {
 }
 
 find_device() {
-	if [ -n "$DEV" ]; then return 0; fi
+	if [ -n "$DEV" ]; then
+		DISK_NAME=$(emmc_disk_of_name "${DEV##*/}")
+		return 0
+	fi
 	local slot part pname disk
 	slot=$(active_slot) || die "cannot determine the active A/B slot"
 	part=$(emmc_partition "system_$slot") || die "cannot find system_$slot partition"
 	pname=${part##*/}
-	disk=${pname%p*}
-	[ "$disk" = "$pname" ] && disk=${pname%%[0-9]*}
+	disk=$(emmc_disk_of_name "$pname")
 	DEV="$DEV_ROOT/$disk"
 	DISK_NAME=$disk
 }
@@ -184,6 +198,24 @@ gpt_backup_sectors() {
 	dd if="$DEV" bs=512 skip=$((total_sectors - 34)) count=34 2>/dev/null > "$WORK/gpt-old.tail"
 }
 
+gpt_validate_header() { # <hdr>
+	local hsize exp act
+	hsize=$(od -An -tu4 -j12 -N4 "$1" 2>/dev/null | awk '{print $1; exit}')
+	[ -n "$hsize" ] && [ "$hsize" -ge 92 ] && [ "$hsize" -le 512 ] || return 1
+	dd if="$1" bs=1 count="$hsize" of="$WORKDIR/hdr.crc" 2>/dev/null
+	dd if=/dev/zero of="$WORKDIR/hdr.crc" bs=1 seek=16 count=4 conv=notrunc 2>/dev/null
+	exp=$(dd if="$1" bs=1 skip=16 count=4 2>/dev/null | xxd -p -c4)
+	act=$(crc32_le "$WORKDIR/hdr.crc")
+	[ -n "$exp" ] && [ "$exp" = "$act" ]
+}
+
+gpt_validate_entries() { # <hdr> <entries>
+	local exp act
+	exp=$(dd if="$1" bs=1 skip=88 count=4 2>/dev/null | xxd -p -c4)
+	act=$(crc32_le "$2")
+	[ -n "$exp" ] && [ "$exp" = "$act" ]
+}
+
 # ---- package handling -----------------------------------------------------
 extract_and_validate_package() {
 	local pkg="$WORK/pkg"
@@ -196,8 +228,19 @@ extract_and_validate_package() {
 	rm -rf "$pkg"
 	mkdir -p "$pkg"
 	tar -xzf "$WORK/fw.tgz" -C "$pkg" || die "cannot unpack $WORK/fw.tgz"
-	[ -f "$pkg/openipc.md5sum" ] || die "package has no openipc.md5sum"
-	(cd "$pkg" && md5sum -c openipc.md5sum >/dev/null 2>&1) || die "package checksum mismatch"
+	local sums=0 sumfile
+	if [ -f "$pkg/openipc.md5sum" ]; then
+		(cd "$pkg" && md5sum -c openipc.md5sum >/dev/null 2>&1) || die "package checksum mismatch"
+		sums=1
+	else
+		for sumfile in "$pkg"/*.md5sum; do
+			[ -f "$sumfile" ] || continue
+			(cd "$pkg" && md5sum -c "${sumfile##*/}" >/dev/null 2>&1) ||
+				die "package checksum mismatch in ${sumfile##*/}"
+			sums=$((sums + 1))
+		done
+		[ "$sums" -gt 0 ] || die "package has no checksum files"
+	fi
 	local manifest="$pkg/emmc.manifest"
 	[ -f "$manifest" ] || die "package has no emmc.manifest; cannot determine image roles"
 	BOOT_IMAGE=$(sed -n 's/^BOOT_IMAGE=//p' "$manifest" | head -1)
@@ -257,6 +300,8 @@ stage1() {
 	dd if="$DEV" bs=512 skip=1 count=1 2>/dev/null > "$WORKDIR/hdr.old"
 	[ "$(dd if="$WORKDIR/hdr.old" bs=8 count=1 2>/dev/null)" = "EFI PART" ] ||
 		die "no GPT header on $DEV"
+	gpt_validate_header "$WORKDIR/hdr.old" ||
+		die "corrupt GPT header on $DEV (CRC mismatch); refusing to overwrite the backup"
 	local entries_lba num esize esectors
 	entries_lba=$(od -An -tu4 -j72 -N4 "$WORKDIR/hdr.old" | awk '{print $1; exit}')
 	num=$(od -An -tu4 -j80 -N4 "$WORKDIR/hdr.old" | awk '{print $1; exit}')
@@ -264,6 +309,8 @@ stage1() {
 	[ "$num" = 128 ] && [ "$esize" = 128 ] || die "unsupported GPT entry geometry ($num x $esize)"
 	esectors=$((num * esize / 512))
 	dd if="$DEV" bs=512 skip="$entries_lba" count="$esectors" 2>/dev/null > "$WORKDIR/entries.old"
+	gpt_validate_entries "$WORKDIR/hdr.old" "$WORKDIR/entries.old" ||
+		die "corrupt GPT entries on $DEV (CRC mismatch); refusing to overwrite the backup"
 	gpt_backup_sectors
 	gpt_entry_lines "$WORKDIR/entries.old" "$num" > "$WORKDIR/entries.txt"
 	[ -s "$WORKDIR/entries.txt" ] || die "empty GPT on $DEV"
@@ -434,12 +481,21 @@ stage2() {
 		return 0
 	fi
 
-	# Format new persistent partitions only after checks passed.
-	mkfs.ext4 -F -L openipc-overlay "$ovdev" >/dev/null 2>&1 || die "cannot format overlay partition $ovdev"
-	mkfs.ext4 -F -L openipc-data "$datadev" >/dev/null 2>&1 || die "cannot format data partition $datadev"
+	# Format only partitions that are not already an ext4 filesystem from an
+	# earlier interrupted stage 2, so a retry does not erase prepared data.
+	if [ "$(xxd -p -l 2 -s 1080 "$ovdev" 2>/dev/null)" != "53ef" ]; then
+		mkfs.ext4 -F -L openipc-overlay "$ovdev" >/dev/null 2>&1 || die "cannot format overlay partition $ovdev"
+	fi
+	if [ "$(xxd -p -l 2 -s 1080 "$datadev" 2>/dev/null)" != "53ef" ]; then
+		mkfs.ext4 -F -L openipc-data "$datadev" >/dev/null 2>&1 || die "cannot format data partition $datadev"
+	fi
 	mkdir -p "$MNTDIR"
 	mount -t ext4 "$ovdev" "$MNTDIR" || die "cannot mount overlay partition $ovdev"
-	copy_settings_to_overlay "$MNTDIR" || die "cannot copy user settings into overlay"
+	if [ -f "$MNTDIR/.openipc-overlay" ]; then
+		say "overlay already prepared by an earlier attempt; keeping its settings"
+	else
+		copy_settings_to_overlay "$MNTDIR" || die "cannot copy user settings into overlay"
+	fi
 	sync
 	umount "$MNTDIR" || die "cannot unmount overlay partition $ovdev"
 	rmdir "$MNTDIR" 2>/dev/null || true

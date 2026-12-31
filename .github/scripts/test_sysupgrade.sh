@@ -6062,8 +6062,9 @@ emmc_make_boot() {
     local f=$1
     dd if=/dev/zero of="$f" bs=1024 count=64 2>/dev/null
     printf '414e44524f494421' | xxd -r -p | dd of="$f" bs=1 conv=notrunc 2>/dev/null
-    printf '00800000' | xxd -r -p | dd of="$f" bs=1 seek=8 conv=notrunc 2>/dev/null
-    printf '00080000' | xxd -r -p | dd of="$f" bs=1 seek=36 conv=notrunc 2>/dev/null
+    # Android boot v0: kernel_size=32768 LE, page_size=2048 LE, non-empty payload.
+    printf '\x00\x80\x00\x00' | dd of="$f" bs=1 seek=8 conv=notrunc 2>/dev/null
+    printf '\x00\x08\x00\x00' | dd of="$f" bs=1 seek=36 conv=notrunc 2>/dev/null
     printf '0000a0e1' | xxd -r -p | dd of="$f" bs=1 seek=2048 conv=notrunc 2>/dev/null
 }
 emmc_make_rootfs() {
@@ -6084,7 +6085,9 @@ BOOT_IMAGE=boot.img.rv1109
 ROOTFS_IMAGE=rootfs.ext4.rv1109
 SLOT_BACKEND=rockchip-avbab
 EOF
-    make_archive "$SB/tmp/emmc.manifest" "$SB/tmp/boot.img.rv1109" "$SB/tmp/rootfs.ext4.rv1109"
+    (cd "$SB/tmp" && md5sum emmc.manifest > emmc.manifest.md5sum)
+    make_archive "$SB/tmp/emmc.manifest" "$SB/tmp/emmc.manifest.md5sum" \
+        "$SB/tmp/boot.img.rv1109" "$SB/tmp/rootfs.ext4.rv1109"
 }
 emmc_reset() {
     reset_env

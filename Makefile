@@ -528,11 +528,16 @@ define REPACK_EMMC
 	cd $(TARGET)/images && for f in $(1); do \
 		md5sum $$f.$(BR2_OPENIPC_SOC_MODEL) > $$f.$(BR2_OPENIPC_SOC_MODEL).md5sum || exit 1; done
 	# Checksums first, as in REPACK_FIRMWARE. emmc.manifest (when the post-image
-	# script wrote one) declares the image roles for generic eMMC sysupgrade.
+	# script wrote one) declares the image roles for generic eMMC sysupgrade
+	# and gets its own checksum so a leftover or corrupted manifest is ignored.
 	cd $(TARGET)/images && manifest=$$([ -f emmc.manifest ] && echo emmc.manifest); \
+		if [ -n "$$manifest" ]; then \
+			md5sum emmc.manifest > emmc.manifest.md5sum || exit 1; \
+		fi; \
 		tar -czf openipc.$(BR2_OPENIPC_SOC_MODEL)-emmc-$(BR2_OPENIPC_VARIANT).tgz \
 		$(foreach f,$(1),$(f).$(BR2_OPENIPC_SOC_MODEL).md5sum) \
-		$(foreach f,$(1),$(f).$(BR2_OPENIPC_SOC_MODEL)) $$manifest
+		$(foreach f,$(1),$(f).$(BR2_OPENIPC_SOC_MODEL)) $$manifest \
+		$$( [ -n "$$manifest" ] && echo emmc.manifest.md5sum)
 	rm -f $(TARGET)/images/*.md5sum
 endef
 

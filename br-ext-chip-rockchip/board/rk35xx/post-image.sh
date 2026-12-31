@@ -59,6 +59,14 @@ if [ "${size}" -gt $((32 * 1024 * 1024)) ]; then
 fi
 cp -f "${BINARIES_DIR}/fitImage" "${BINARIES_DIR}/fitImage.${SOC}"
 cp -f "${BINARIES_DIR}/rootfs.ext4" "${BINARIES_DIR}/rootfs.ext4.${SOC}"
+cat > "${BINARIES_DIR}/emmc.manifest" <<EOF
+FORMAT=1
+BOOT_TYPE=fit
+ROOTFS_TYPE=ext4
+BOOT_IMAGE=fitImage.${SOC}
+ROOTFS_IMAGE=rootfs.ext4.${SOC}
+SLOT_BACKEND=uboot-env
+EOF
 
 support/scripts/genimage.sh -c "${BOARD_DIR}/${SOC}-genimage.cfg"
 

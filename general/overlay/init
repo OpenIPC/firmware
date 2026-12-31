@@ -300,14 +300,38 @@ if $is_block_root; then
 	# directly-writable behaviour.
 	block_overlay=
 	block_sys=
+	int_disk=
 	if ! mountpoint -q /sys 2>/dev/null && mount -t sysfs sysfs /sys 2>/dev/null; then
 		block_sys=mounted
 	fi
-	for d in /sys/class/block/mmcblk*p* /sys/class/block/sd*p*; do
+	root_ids=$(awk '$5 == "/" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	if [ -n "$root_ids" ] && [ -L "/sys/dev/block/$root_ids" ]; then
+		root_part=$(basename "$(readlink -f "/sys/dev/block/$root_ids" 2>/dev/null)")
+		case "$root_part" in
+			*p[0-9]*) root_disk=${root_part%p*} ;;
+			sd*[0-9]|hd*[0-9]|vd*[0-9]) root_disk=${root_part%%[0-9]*} ;;
+			*) root_disk=$root_part ;;
+		esac
+	fi
+	for d in /sys/class/block/*; do
 		[ -f "$d/uevent" ] || continue
 		grep -qx 'PARTNAME=overlay' "$d/uevent" 2>/dev/null || continue
 		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
-		[ -n "$name" ] && [ -b "/dev/$name" ] && { block_overlay="/dev/$name"; break; }
+		[ -n "$name" ] && [ -b "/dev/$name" ] || continue
+		case "$name" in
+			*p[0-9]*) pdisk=${name%p*} ;;
+			sd*[0-9]|hd*[0-9]|vd*[0-9]) pdisk=${name%%[0-9]*} ;;
+			*) pdisk=$name ;;
+		esac
+		if [ -n "$root_disk" ] && [ "$pdisk" != "$root_disk" ]; then
+			continue
+		fi
+		if [ -z "$block_overlay" ]; then
+			block_overlay="/dev/$name"
+			int_disk=$pdisk
+		elif [ "$pdisk" != "$int_disk" ]; then
+			echo "init: multiple overlay partitions on different disks; ignoring the extra ones" >&2
+		fi
 	done
 	[ -n "$block_sys" ] && umount /sys 2>/dev/null
 	if [ -n "$block_overlay" ] && mountpoint -q /overlay; then
@@ -329,10 +353,21 @@ if $is_block_root; then
 			mkdir -p /overlay/root /overlay/work || block_overlay=
 		fi
 	fi
-	if [ -n "$block_overlay" ] && ! grep -q overlayfs /proc/filesystems; then
+	if [ -n "$block_overlay" ]; then
 		# Remount the lower root read-only so all writes go through the overlay.
 		mount -o remount,ro / 2>/dev/null || true
-		if mount -t overlay overlay -o noatime,lowerdir=/,upperdir=/overlay/root,workdir=/overlay/work /mnt; then
+		block_mounted=
+		if ! grep -q overlayfs /proc/filesystems; then
+			mount -t overlay overlay -o noatime,lowerdir=/,upperdir=/overlay/root,workdir=/overlay/work /mnt &&
+				block_mounted=1
+		else
+			# Older kernels register the filesystem as "overlayfs" and do not
+			# take workdir; upperdir=/overlay/root still matches the layout
+			# used by emmc-migrate/sysupgrade.
+			mount -t overlayfs overlayfs -o noatime,lowerdir=/,upperdir=/overlay/root /mnt &&
+				block_mounted=1
+		fi
+		if [ -n "$block_mounted" ]; then
 			pivot_root /mnt /mnt/rom
 			mount -o noatime,move /rom/proc /proc
 			mount -o noatime,move /rom/dev /dev
@@ -342,9 +377,6 @@ if $is_block_root; then
 			mount -o remount,rw / 2>/dev/null || true
 			umount /overlay 2>/dev/null || true
 		fi
-	else
-		# Legacy overlayfs or no overlay partition: direct block root.
-		[ -n "$block_overlay" ] && umount /overlay 2>/dev/null || true
 	fi
 fi
 

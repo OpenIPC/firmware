@@ -82,8 +82,9 @@ printf 'tool copy\n' > "$T/root/emmc-migrate/emmc-migrate"
 # Valid package fixture.
 dd if=/dev/zero of="$T/pkg/boot.img.rv1109" bs=1024 count=64 2>/dev/null
 printf '414e44524f494421' | xxd -r -p | dd of="$T/pkg/boot.img.rv1109" bs=1 conv=notrunc 2>/dev/null
-printf '00800000' | xxd -r -p | dd of="$T/pkg/boot.img.rv1109" bs=1 seek=8 conv=notrunc 2>/dev/null
-printf '00080000' | xxd -r -p | dd of="$T/pkg/boot.img.rv1109" bs=1 seek=36 conv=notrunc 2>/dev/null
+# Android boot v0: kernel_size=32768 LE, page_size=2048 LE, non-empty payload.
+printf '\x00\x80\x00\x00' | dd of="$T/pkg/boot.img.rv1109" bs=1 seek=8 conv=notrunc 2>/dev/null
+printf '\x00\x08\x00\x00' | dd of="$T/pkg/boot.img.rv1109" bs=1 seek=36 conv=notrunc 2>/dev/null
 printf '0000a0e1' | xxd -r -p | dd of="$T/pkg/boot.img.rv1109" bs=1 seek=2048 conv=notrunc 2>/dev/null
 dd if=/dev/zero of="$T/pkg/rootfs.ext4.rv1109" bs=1024 count=128 2>/dev/null
 printf '\x53\xef' | dd of="$T/pkg/rootfs.ext4.rv1109" bs=1 seek=1080 conv=notrunc 2>/dev/null
@@ -94,7 +95,10 @@ ROOTFS_TYPE=ext4
 BOOT_IMAGE=boot.img.rv1109
 ROOTFS_IMAGE=rootfs.ext4.rv1109
 EOF
-(cd "$T/pkg" && md5sum emmc.manifest boot.img.rv1109 rootfs.ext4.rv1109 > openipc.md5sum && tar cf - . | gzip > "$T/archive.tgz")
+(cd "$T/pkg" && md5sum emmc.manifest > emmc.manifest.md5sum &&
+    md5sum boot.img.rv1109 > boot.img.rv1109.md5sum &&
+    md5sum rootfs.ext4.rv1109 > rootfs.ext4.rv1109.md5sum &&
+    tar cf - . | gzip > "$T/archive.tgz")
 
 env_common() {
     env EMMC_DEV="$T/dev/mmcblk0" SYS_BLOCK="$T/sys" DEV_ROOT="$T/dev" \

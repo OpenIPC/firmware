@@ -29,7 +29,7 @@ lock_owned=
 
 cleanup() {
 	if [ -n "$work" ]; then rm -rf "$work"; fi
-	if [ -n "$lock_owned" ]; then rmdir "$lock_dir" 2>/dev/null || true; fi
+	if [ -n "$lock_owned" ]; then rm -rf "$lock_dir" 2>/dev/null || true; fi
 	return 0
 }
 trap cleanup EXIT INT TERM HUP
@@ -51,11 +51,42 @@ find_misc() {
 	return 1
 }
 
+slot_disk_of() {
+	local name=${1##*/}
+	case "$name" in
+		*p[0-9]*) echo "${name%p*}" ;;
+		sd*[0-9]|hd*[0-9]|vd*[0-9]) echo "${name%%[0-9]*}" ;;
+		*) echo "$name" ;;
+	esac
+}
+
 active_slot() {
-	local suffix
-	suffix=$(sed -n 's/.*androidboot\.slot_suffix=_\([ab]\).*/\1/p' "$cmdline_file" 2>/dev/null | head -1)
-	[ -n "$suffix" ] || return 1
-	printf '%s\n' "$suffix"
+	local suffix root s d name val ddisk mdisk
+	suffix=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$cmdline_file" 2>/dev/null | head -1)
+	if [ -n "$suffix" ]; then
+		printf '%s\n' "$suffix"
+		return 0
+	fi
+	root=$(sed -n 's/.*root=PARTUUID=\([^ ]*\).*/\1/p' "$cmdline_file" 2>/dev/null | head -1)
+	[ -n "$root" ] || return 1
+	command -v blkid >/dev/null 2>&1 || return 1
+	mdisk=$(slot_disk_of "$dev")
+	for s in a b; do
+		for d in "$sys_block"/*; do
+			[ -f "$d/uevent" ] || continue
+			grep -qx "PARTNAME=system_$s" "$d/uevent" 2>/dev/null || continue
+			name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+			[ -n "$name" ] || continue
+			ddisk=$(slot_disk_of "$name")
+			[ "$ddisk" = "$mdisk" ] || continue
+			val=$(blkid -s PARTUUID -o value "$dev_root/$name" 2>/dev/null)
+			if [ -n "$val" ] && [ "$val" = "$root" ]; then
+				printf '%s\n' "$s"
+				return 0
+			fi
+		done
+	done
+	return 1
 }
 
 dev=$(find_misc) || {
@@ -75,6 +106,15 @@ if [ "$cmd" != "show" ]; then
 	lock_dir="$tmpdir/slot-misc.lock"
 	i=0
 	while ! mkdir "$lock_dir" 2>/dev/null; do
+		owner=$(cat "$lock_dir/pid" 2>/dev/null || true)
+		if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+			# A killed writer left its directory behind; reclaim it only while
+			# it still names the same dead owner.
+			if [ "$(cat "$lock_dir/pid" 2>/dev/null || true)" = "$owner" ]; then
+				rm -rf "$lock_dir"
+				continue
+			fi
+		fi
 		i=$((i + 1))
 		if [ "$i" -ge 100 ]; then
 			echo "slot-misc: timed out waiting for $lock_dir" >&2
@@ -82,6 +122,7 @@ if [ "$cmd" != "show" ]; then
 		fi
 		sleep 0.1
 	done
+	printf '%s\n' "$$" > "$lock_dir/pid" 2>/dev/null || true
 	lock_owned=1
 	# An upgrade holding its lock is selecting the other slot already; never
 	# let a boot-time mark overwrite that selection after it is read.
