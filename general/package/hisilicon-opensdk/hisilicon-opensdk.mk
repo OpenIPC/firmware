@@ -5,7 +5,7 @@
 ################################################################################
 
 HISILICON_OPENSDK_SITE = $(call github,openipc,openhisilicon,$(HISILICON_OPENSDK_VERSION))
-HISILICON_OPENSDK_VERSION = 670d4cb14627bc2fe1b8f5cade0bb8646fe75557
+HISILICON_OPENSDK_VERSION = d278b5c58042e746cf2a7bccc99705f065d98663
 
 HISILICON_OPENSDK_LICENSE = GPL-3.0
 HISILICON_OPENSDK_LICENSE_FILES = LICENSE
@@ -345,6 +345,7 @@ HISILICON_OPENSDK_SENSORS_hi3519dv500 = \
 	smart_sc850sl/libsns_sc850sl \
 	sony_imx347_slave/libsns_imx347_slave \
 	sony_imx515/libsns_imx515 \
+	sony_imx585/libsns_imx585 \
 	sony_imx664/libsns_imx664
 
 # gk7205v500 builds the V4 drivers (sensor/hi3516ev200) against the XMedia
