@@ -111,17 +111,18 @@ same result. A seek never runs faster than its axis's `ptz.headPanSpeed` /
 insmod gpiostep.ko pan_gpios=3,2,1,0 tilt_gpios=41,42,37,38
 ```
 
-The chip is the FH8852V201's die, and runs its image. The pads are the ones of
-the F1602-D2 above with the axes the other way round, from the stock
-`presetmotor.ko` and checked on the camera: a positive pan turns the view
-right, a positive tilt up. At 2 ms, 40 steps of pan out and back passed the same
-points within half a step. Tilt has been moved, its accuracy not measured. By
-the stock settings the travel is 500 steps of pan and 175 of tilt; neither end
-stop was tried.
+The chip is the FH8852V201's die. The module and `S34motorpin` were run by hand
+on this camera, on the `fh8852v201_lite` image started from RAM; an image with
+both built in has not been booted on it. The pads are the ones of the F1602-D2
+above with the axes the other way round, from the stock `presetmotor.ko` and
+checked on the camera: a positive pan turns the view right, a positive tilt up.
+At 2 ms, 40 steps of pan out and back passed the same points within half a
+step. Tilt has been moved, its accuracy not measured. By the stock settings the
+travel is 500 steps of pan and 175 of tilt; neither end stop was tried.
 
 This kernel gives GPIO 38 to SPI1 as a chip select, and drives it high. The
-image's `S34motorpin` takes it back at boot when the `gpiostep` line in
-`/etc/modules` names it. By hand, before the `insmod`:
+image's `S34motorpin`, run before `S35modules`, takes it back when the
+`gpiostep` line in `/etc/modules` names it. By hand, before the `insmod`:
 
 ```
 echo fh_spi.1 > /sys/bus/platform/drivers/fh_spi/unbind
