@@ -1,0 +1,50 @@
+#!/bin/sh
+# udhcpc lease events to ntp-peers (ntp-dhcp package): the NTP servers of
+# DHCP option 42. default.script runs its drop-ins after its own case, so
+# after its one-shot ntpd -q has exited; another interface's one-shot may
+# still run. At boot no daemon is wanted yet; S49ntpd starts it with the
+# stored servers.
+case "$1" in
+bound | renew) ntp-peers dhcp ;;
+# Only this interface's servers are removed; a running daemon keeps them
+# until the next lease. No restart here: udhcpc sends deconfig right before
+# a new lease, and its one-shot would meet a restart started now.
+deconfig | leasefail | nak) ntp-peers clear; exit 0 ;;
+*) exit 0 ;;
+esac
+# S49ntpd finds its daemon by the name ntpd, which default.script's one-shot
+# ntpd -q has too: a start during one reports "already running" and starts
+# nothing. The restart therefore checks for the daemon and starts again once
+# the one-shots have ended (settle; they end within their timeout).
+#
+# While S49ntpd wants ntpd (started, not stopped): restart the daemon when
+# its servers differ from the stored ones, which also drops a lost lease's
+# servers, and start it when it is missing (lost to a one-shot, or gone).
+# Under one lock with S49ntpd's start and stop, in the background:
+# concurrent events of several interfaces run one after the other, and the
+# last one in finds nothing to do. Every wait ends when a stop comes.
+(
+	flock 9
+	export NTP_DHCP_LOCKED=1
+	ntp-peers wanted || exit 0
+	if ntp-peers running; then
+		ntp-peers changed || exit 0
+		# without the lock's descriptor: the new daemon must not hold it
+		/etc/init.d/S49ntpd restart 9>&-
+	else
+		ntp-peers settle
+		/etc/init.d/S49ntpd start 9>&-
+	fi
+	n=0
+	while ntp-peers wanted; do
+		ntp-peers appear && exit 0
+		if [ $n -ge 3 ]; then
+			logger -t ntp-dhcp "ntpd did not start; the next lease event tries again"
+			exit 0
+		fi
+		ntp-peers settle
+		/etc/init.d/S49ntpd start 9>&-
+		n=$((n + 1))
+	done
+) 9>"${NTP_DHCP_LOCK:-/run/ntp-dhcp.lock}" >/dev/null 2>&1 &
+exit 0
