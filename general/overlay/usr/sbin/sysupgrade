@@ -6155,7 +6155,7 @@ emmc_flash_and_reboot() {
 	fi
 	[ -x "$SLOT_MISC" ] || die "Slot helper $SLOT_MISC is missing or not executable. Nothing was written."
 	emmc_overlay_check ||
-		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (scripts/emmc-layout.py). Nothing was written."
+		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (emmc-migrate). Nothing was written."
 	emmc_write_part "$(kernel_image)" "$emmc_boot_other" boot
 	emmc_write_part "$(rootfs_image)" "$emmc_system_other" rootfs
 	[ "1" = "$clear_overlay" ] && emmc_reset_overlay
@@ -6531,7 +6531,7 @@ if [ "1" = "$emmc_layout" ]; then
 	if [ "1" = "$update_kernel" ] || [ "1" = "$update_rootfs" ] ||
 		[ "1" = "$clear_overlay" ]; then
 		emmc_overlay_check ||
-			die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (scripts/emmc-layout.py). Nothing was written."
+			die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (emmc-migrate). Nothing was written."
 	fi
 fi
 # The NAND layouts with a kernel volume of their own are retired on the SoCs

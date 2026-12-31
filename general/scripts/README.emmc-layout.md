@@ -32,41 +32,17 @@ ROOTFS_IMAGE=...
 SLOT_BACKEND=...
 ```
 
-## Provisioning / migration
-
-`general/scripts/emmc-layout.py` rewrites GPT on a host (block device or image
-file); it never runs from sysupgrade.
-
-Migrate an existing stock GPT by replacing only the vendor scratch partitions
-(`var` and `update` by default) with `overlay` + `data`; all other partitions,
-including `param`/`factory` and `userdata`, are preserved byte-for-byte:
-
-```
-general/scripts/emmc-layout.py migrate --device /dev/sdX --apply
-mkfs.ext4 -F -L openipc-overlay /dev/disk/by-partlabel/overlay
-mkfs.ext4 -F -L openipc-data    /dev/disk/by-partlabel/data
-```
-
-Use `--remove-labels` for other vendor scratch partition names. For a live
-OpenIPC camera over SSH, without UART, use `emmc-migrate` (staged over reboot,
-preserves the active slot and `userdata`, copies settings into overlay, then
-writes the new image to the inactive slot); see the wiki page.
-
-Create a complete standard layout on a blank device:
-
-```
-general/scripts/emmc-layout.py create --device /dev/sdX --size-mib 8192 --apply
-```
-
-Back up the GPT before running either command; repartitioning is destructive
-to the removed partitions.
-
 ## UART-less migration from a running OpenIPC camera (SSH only)
 
-`/usr/sbin/emmc-migrate` is designed for a camera with no UART and no physical
-access: every persistent step leaves the old active slot and its network
-settings bootable and reachable over SSH. It is staged across one reboot so
-no live partition-table rescan is needed:
+`/usr/sbin/emmc-migrate` is the migration/provisioning tool. It is written in
+POSIX shell (BusyBox + e2fsprogs, no Python) and designed for a camera with no
+UART and no physical access: every persistent step leaves the old active slot
+and its network settings bootable and reachable over SSH. It is staged across
+one reboot so no live partition-table rescan is needed. It replaces the vendor
+scratch partitions (`var` and `update` by default) with `overlay` + `data` while
+preserving all other partitions (including `param`/`factory` and `userdata`),
+then copies settings into overlay and writes the new image to the inactive
+slot.
 
 ```sh
 # On the camera, over SSH (old OpenIPC image with curl):

@@ -6,7 +6,6 @@
 set -euo pipefail
 
 SRC=${SRC:-general/overlay/usr/sbin/emmc-migrate}
-LAYOUT=general/scripts/emmc-layout.py
 [ -x "$SRC" ] || { echo "FAIL cannot find executable $SRC — run from repo root"; exit 1; }
 command -v python3 >/dev/null || { echo "FAIL python3 required for GPT fixture"; exit 1; }
 
@@ -19,13 +18,23 @@ bad() { echo "FAIL $*"; fail=$((fail + 1)); }
 mkdir -p "$T/sys" "$T/dev" "$T/bin" "$T/work" "$T/pkg" "$T/etc/network/interfaces.d" "$T/root/emmc-migrate" "$T/root"
 
 # Stock 11-partition RV1109-like GPT on a sparse 4096 MiB image.
-python3 - "$T/dev/mmcblk0" "$LAYOUT" <<'PY'
-import importlib.util, sys, uuid
-path, layout = sys.argv[1], sys.argv[2]
-spec = importlib.util.spec_from_file_location("el", layout)
-el = importlib.util.module_from_spec(spec); sys.modules["el"] = el; spec.loader.exec_module(el)
+python3 - "$T/dev/mmcblk0" <<'PY'
+import struct, sys, uuid, zlib
+path = sys.argv[1]
+SECTOR = 512
+MIB = 1024 * 1024
+LINUX_FS = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le
+def crc(b): return zlib.crc32(b) & 0xffffffff
+def entry(name, first, last):
+    nm = name.encode("utf-16-le")[:72].ljust(72, b"\0")
+    return LINUX_FS + uuid.uuid4().bytes_le + struct.pack("<QQQ", first, last, 0) + nm
+def header(cur, bak, first, last, guid, elba, ecrc):
+    h = bytearray(b"EFI PART" + struct.pack("<IIIIQQQQ16sQIII", 0x10000, 92, 0, 0,
+        cur, bak, first, last, guid, elba, 128, 128, ecrc))
+    struct.pack_into("<I", h, 16, crc(bytes(h)))
+    return bytes(h)
 size_mib = 4096
-with open(path, "wb") as f: f.truncate(size_mib * 1024 * 1024)
+with open(path, "wb") as f: f.truncate(size_mib * MIB)
 entries = []
 for name, lba, mib in [
     ("uboot_a", 0x4000, 4), ("uboot_b", 0x6000, 4), ("misc", 0x8000, 1),
@@ -33,14 +42,24 @@ for name, lba, mib in [
     ("system_a", 0x18800, 736), ("system_b", 0x188800, 736),
     ("param", 0x2f8800, 64),
 ]:
-    sec = mib * 1024 * 1024 // 512
-    entries.append(el.Entry(el.LINUX_FS.bytes_le, uuid.uuid4().bytes_le, lba, lba + sec - 1, 0, name))
-cur = 0x2f8800 + 64 * 1024 * 1024 // 512
+    sec = mib * MIB // SECTOR
+    entries.append(entry(name, lba, lba + sec - 1))
+cur = 0x2f8800 + 64 * MIB // SECTOR
 for name, mib in (("var", 12), ("update", 1024), ("userdata", 1280)):
-    sec = mib * 1024 * 1024 // 512
-    entries.append(el.Entry(el.LINUX_FS.bytes_le, uuid.uuid4().bytes_le, cur, cur + sec - 1, 0, name))
-    cur += sec
-el.write_gpt(path, entries, uuid.uuid4().bytes_le, size_mib * 1024 * 1024 // 512)
+    sec = mib * MIB // SECTOR
+    entries.append(entry(name, cur, cur + sec - 1)); cur += sec
+total = size_mib * MIB // SECTOR
+eb = bytearray(128 * 128)
+for i, e in enumerate(entries): eb[i*128:(i+1)*128] = e
+ecrc = crc(bytes(eb)); guid = uuid.uuid4().bytes_le
+with open(path, "r+b") as f:
+    mbr = bytearray(SECTOR); mbr[510:512] = b"\x55\xaa"
+    struct.pack_into("<B3sB3sII", mbr, 446, 0, b"\x00\x02\x00", 0xee, b"\xff\xff\xff", 1, total-1)
+    f.seek(0); f.write(mbr)
+    f.seek(SECTOR); f.write(header(1, total-1, 34, total-34, guid, 2, ecrc))
+    f.seek(2*SECTOR); f.write(eb)
+    f.seek((total-33)*SECTOR); f.write(eb)
+    f.seek((total-1)*SECTOR); f.write(header(total-1, 1, 34, total-34, guid, total-33, ecrc))
 PY
 
 # Fake sysfs before migration.
@@ -106,19 +125,27 @@ fi
 
 # Stage 1: rewrite GPT tail, preserve userdata and package on persistent work.
 env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc /bin/true --yes >/dev/null
-python3 - "$T/dev/mmcblk0" "$LAYOUT" <<'PY'
-import importlib.util, sys
-path, layout = sys.argv[1], sys.argv[2]
-spec = importlib.util.spec_from_file_location("el", layout)
-el = importlib.util.module_from_spec(spec); sys.modules["el"] = el; spec.loader.exec_module(el)
-g, _, total, _ = el.read_gpt(path)
-names = [e.name for e in g.entries]
+python3 - "$T/dev/mmcblk0" <<'PY'
+import os, struct, sys
+path = sys.argv[1]
+with open(path, "rb") as f:
+    f.seek(2 * 512); raw = f.read(128 * 128)
+entries = []
+for i in range(128):
+    b = raw[i*128:(i+1)*128]
+    if b[:16] == b"\0" * 16: continue
+    first, last = struct.unpack_from("<QQ", b, 32)
+    name = b[56:128].decode("utf-16-le").split("\0", 1)[0]
+    entries.append((i, name, first, last))
+names = [e[1] for e in entries]
 assert "overlay" in names and "data" in names and "userdata" in names
 assert "var" not in names and "update" not in names
-by = {e.name: e for e in g.entries}
-assert by["overlay"].sectors * 512 // 1048576 == 256
-assert by["data"].last_lba == by["userdata"].first_lba - 1
-assert by["system_a"].sectors * 512 // 1048576 == 736
+by = {e[1]: e for e in entries}
+assert (by["overlay"][3] - by["overlay"][2] + 1) * 512 // 1048576 == 256
+assert by["data"][3] == by["userdata"][2] - 1
+assert by["userdata"][0] == 10 and by["overlay"][0] == 8 and by["data"][0] == 9
+assert (by["system_a"][3] - by["system_a"][2] + 1) * 512 // 1048576 == 736
+total = os.path.getsize(path) // 512
 with open(path, "rb") as f:
     f.seek((total - 1) * 512)
     assert f.read(8) == b"EFI PART"

@@ -129,8 +129,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test enrich_manifest.py
         run: python3 .github/scripts/test_enrich_manifest.py
-      - name: Test eMMC layout tool
-        run: python3 general/scripts/test_emmc_layout.py
       - name: Test UART-less emmc-migrate
         run: bash .github/scripts/test_emmc_migrate.sh
 
