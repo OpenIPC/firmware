@@ -15,9 +15,12 @@ case "$1" in
 		[ -e $DRIVER/fh_spi.1 ] || exit 0
 		echo "Freeing GPIO 38 from SPI1..."
 		echo fh_spi.1 > $DRIVER/unbind || exit 1
-		echo 38 > $GPIO/export || exit 1
-		echo low > $GPIO/gpio38/direction
-		echo 38 > $GPIO/unexport
+		echo 38 > $GPIO/export && echo low > $GPIO/gpio38/direction
+		ret=$?
+		echo 38 > $GPIO/unexport || ret=1
+		# SPI1 is gone by now, so another start would not get this far.
+		[ $ret = 0 ] || echo "GPIO 38 is not reset, reboot to try again"
+		exit $ret
 		;;
 
 	stop)
