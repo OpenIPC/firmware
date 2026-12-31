@@ -52,6 +52,11 @@ insert_ko() {
 	load ak_i2c
 	load ak_efuse
 	load ak_rtc
+	# The SoC temperature sensor, which reads 0.0 until it is enabled
+	load ak_tsensor
+	for tsensor in /sys/bus/platform/devices/*.tsensor/tsensor_enable; do
+		[ -e "${tsensor}" ] && echo 1 > "${tsensor}"
+	done
 	load ak_leds
 	load ak_pcm
 	load ak_ion
