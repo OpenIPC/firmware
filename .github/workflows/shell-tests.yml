@@ -40,6 +40,7 @@ jobs:
       - run: bash .github/scripts/test_load_goke.sh
       - run: bash .github/scripts/test_load_goke_gk710x.sh
       - run: bash .github/scripts/test_load_novatek.sh
+      - run: bash .github/scripts/test_load_ingenic_t31.sh
       - run: bash .github/scripts/test_load_opennovatek.sh
       - name: Re-run the opennovatek load_novatek suite against the stripped forms that ship
         run: |

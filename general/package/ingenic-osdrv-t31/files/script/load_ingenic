@@ -14,14 +14,46 @@ log_vendor() {
 	logger -s -p daemon.info -t ${vendor} "$1"
 }
 
-check_vb() {
-	if [ "$(fw_printenv -n totalmem)" = "64M" ] && [ "$(fw_printenv -n rmem)" = "40M" ]; then
-		log_vendor "Setting osmem, rmem & blkcnt..."
-		fw_setenv osmem 39M && fw_setenv rmem 25M@0x2700000 && cli -s .isp.blkCnt 1 && reboot
+# Split 64 MB between Linux and the video buffers. 25M holds a 1080p sensor's
+# streams. The 2304x1296 of a JX-Q03 needs more: with 25M, or the 24M a current
+# bootloader gives, there is no room for the sub stream, and then no stream
+# starts at all (OpenIPC/majestic#526). Only the splits the bootloader or this
+# script wrote are changed, never one an owner chose.
+set_vb() {
+	log_vendor "Setting osmem and rmem..."
+	# Before the split: if this fails, the next boot tries again.
+	if [ -z "$(cli -g .isp.blkCnt)" ] && ! cli -s .isp.blkCnt 1; then
+		log_vendor "Cannot save blkCnt, the memory split stays"
+		return
 	fi
+	# Both in one write, so they cannot disagree.
+	vb=$(mktemp)
+	printf 'osmem %s\nrmem %s\n' "$1" "$2" >"$vb"
+	if ! fw_setenv -s "$vb"; then
+		rm -f "$vb"
+		log_vendor "Cannot write the environment, the memory split stays"
+		return
+	fi
+	rm -f "$vb"
+	# -f: a plain reboot takes eth0 down, which powers the PHY off, and a board
+	# with no reset line to it then comes back without a network (#2839).
+	sync
+	reboot -f
 }
 
-check_vb
+check_vb() {
+	[ "$(fw_printenv -n totalmem)" = "64M" ] || return
+	split="$(fw_printenv -n osmem)/$(fw_printenv -n rmem)"
+	case "${SENSOR}:${split}" in
+		jxq03:*/40M|jxq03:40M/24M@0x2800000|jxq03:39M/25M@0x2700000|\
+		jxq03p:*/40M|jxq03p:40M/24M@0x2800000|jxq03p:39M/25M@0x2700000)
+			set_vb 36M 28M@0x2400000
+			;;
+		*/40M)
+			set_vb 39M 25M@0x2700000
+			;;
+	esac
+}
 
 check_return() {
 	if [ $? -ne 0 ]; then
@@ -29,6 +61,15 @@ check_return() {
 		echo exit
 		exit
 	fi
+}
+
+# The split for any sensor does not wait for a probe that fails.
+check_probe() {
+	[ $? -eq 0 ] && return
+	check_vb
+	echo err: $1
+	echo exit
+	exit
 }
 
 SENSOR_EXT_PARAM=""
@@ -56,7 +97,7 @@ sync_sensor_param() {
 lsmod | grep "sinfo" >/dev/null
 if [ $? -ne 0 ]; then
 	modprobe sinfo
-	check_return "insmod sinfo"
+	check_probe "insmod sinfo"
 fi
 
 if fw_printenv -n sensor >/dev/null; then
@@ -64,9 +105,9 @@ if fw_printenv -n sensor >/dev/null; then
 	log_vendor "Get data from environment and set SENSOR as ${SENSOR}"
 else
 	echo 1 >/proc/jz/sinfo/info
-	check_return "start sinfo"
+	check_probe "start sinfo"
 	SENSOR_INFO=$(cat /proc/jz/sinfo/info)
-	check_return "get sensor type"
+	check_probe "get sensor type"
 	SENSOR=${SENSOR_INFO#*:}
 	# sinfo prints "sensor: <name>"
 	SENSOR=${SENSOR# }
@@ -79,6 +120,7 @@ else
 	fi
 fi
 
+check_vb
 sync_sensor_param
 
 case ${SENSOR} in
@@ -125,7 +167,7 @@ case ${SENSOR} in
 "jxq03"|"jxq03p")
 	AVPU_PARAM="clk_name=vpll avpu_clk=400000000"
 	ISP_PARAM="isp_clk=150000000"
-	# 64 MB boards (rmem 25M, check_vb): without memopt the ISP leaves the
+	# 64 MB boards (check_vb): without memopt the ISP leaves the
 	# 2304x1296 frame pool no room (#1755). Larger boards keep the default.
 	[ "$(fw_printenv -n totalmem)" = "64M" ] && ISP_PARAM="${ISP_PARAM} isp_memopt=1"
 	SENSOR_PARAM=""
