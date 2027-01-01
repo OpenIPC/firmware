@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.107
+scr_version=1.0.108
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -2682,8 +2682,14 @@ release_mmz_stage() {
 # the camera runs from. Not counted, a 12800 KB image was let in on an SSC373
 # with about 16 MB to give, and the 2 MB stage after it hung the camera (#3449).
 # What the flash phase needs on top of it, check_stage_ram asks for later.
+#
+# An archive in /tmp is there during the unpack and gone before the stage
+# (free_staged_archive), and $avail was read with it there. So the stage goes
+# into the memory the archive gives back, and only what it takes beyond that is
+# counted. Counted whole, a 20 MB XM510 was asked for 6490 KB with 6486 free,
+# and finished with 5 MB to spare on the boots that had a few KB more.
 check_unpack_ram() {
-	local need=$1 src=$2 avail want stage=0 why zone_kb
+	local need=$1 src=$2 avail want stage=0 freed why zone_kb
 	if ! { [ -n "$need" ] && [ "$need" -gt 0 ] 2>&3; }; then
 		# Remote size unknown (e.g. a transient HEAD timeout): still stage into
 		# the media zone if its capacity beats OS RAM, checking the zone before
@@ -2717,7 +2723,11 @@ the flash phase runs from"
 	[ -n "$ram_cma_kb" ] && why="
 On this kernel that tmpfs is ramfs, which cannot use the $ram_cma_kb KB free in the
 CMA (MMZ) area, so that is not counted."
-	stages_ramfs && stage=$(ramfs_stage_kb)
+	if stages_ramfs; then
+		stage=$(ramfs_stage_kb)
+		freed=$(staged_archive_kb)
+		stage=$((stage > freed ? stage - freed : 0))
+	fi
 	want=$((need + UNPACK_RESERVE_KB + stage))
 	# Where the media zone is a carve-out, it is the first choice and not a
 	# fallback. Passing this check is not the end of what the run needs: the
@@ -3040,6 +3050,18 @@ free_staged_archive() {
 	[ -n "$archive" ] || return 0
 	local resolved=$(readlink -f "$archive" 2>/dev/null)
 	case "$resolved" in /tmp/*) rm -f "$resolved" ;; esac
+}
+
+# The RAM free_staged_archive will give back, in KB: 0 when there is no archive,
+# or it is not on the tmpfs itself (a share mounted under /tmp).
+staged_archive_kb() {
+	local f sz=
+	f=$([ -n "$archive" ] && readlink -f "$archive" 2>/dev/null)
+	case "$f" in
+		/tmp/*) [ "$(stat -c %d "$f" 2>&3)" = "$(stat -c %d /tmp 2>&3)" ] &&
+			sz=$(stat -c %s "$f" 2>&3) ;;
+	esac
+	echo $((${sz:-0} / 1024))
 }
 
 # Take back what download_firmware unpacked, for a run that ends without
