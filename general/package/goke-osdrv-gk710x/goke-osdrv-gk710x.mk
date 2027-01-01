@@ -90,6 +90,7 @@ define GOKE_OSDRV_GK710X_INSTALL_MEDIA
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_SDK21)/sensor/ov9732_hw.bin
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_SDK21)/sensor/gc2033.bin $(GOKE_OSDRV_GK710X_SDK21)/sensor/gc2033_hw.bin
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_PKGDIR)/files/sensor/config/mis2003.bin $(GOKE_OSDRV_GK710X_PKGDIR)/files/sensor/config/mis2003_hw.bin
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_PKGDIR)/files/sensor/config/gc2053.bin $(GOKE_OSDRV_GK710X_PKGDIR)/files/sensor/config/gc2053_hw.bin
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(GOKE_OSDRV_GK710X_SDK21)/lib/*.so
 endef

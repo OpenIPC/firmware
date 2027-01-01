@@ -75,6 +75,26 @@ Both are driven by `sensor.ko` alone, as the OV9732 is: there is no
   `_hw.bin` has the `CPIG` header version `0x20170210` that this
   `sensor.ko` checks, and the ISP block size is the imageC v2.1.0 one.
 
+## GC2053
+
+Installed from `files/sensor/config`, where the pair has been since 2023.
+`sensor.ko` drives it alone; there is no `gc2053_ex.ko` in this set. The
+`_hw.bin` has the `CPIG` header version `0x20170210` that this `sensor.ko`
+checks.
+
+`gc2053_hw.bin` (sha256
+`f8b4ba2ad551bc7cd73a53c88c794ffd03dcd9f77406fb6d2b02637974dde31c`)
+differs from the copy added in 2023
+(`4e97eeb955e3bd7ade476f7cc636f53a6bf99524f659fb1f2c12f78806fd17b9`) in four
+words only, the frame time of its two 1080p modes. They were 30 and 25 fps,
+and libadi refuses both on GK7102C-A: `gadi_vi_set_params` fails with -17005
+and there is no video. Both are 15 fps now, as in `jxf37_hw.bin`:
+
+| Offset (32-bit little-endian) | 2023 copy | Here |
+|---|---|---|
+| `0x2538`, `0x2540` | 17066667 | 34133333 |
+| `0x2788`, `0x2790` | 20480000 | 34133333 |
+
 ## `kmod/hal.ko`
 
 sha256 `fc3326118dda2f6f6e6ef123d3f33894bfa0a7b8a6301e715b925798f1bf976e`.
