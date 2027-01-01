@@ -1,0 +1,22 @@
+#!/bin/sh
+# Load the drivers of what the device tree describes. They are modules, and
+# these devices were announced before there was anyone to hear it. USB and SDIO
+# cards are left alone: /etc/wireless and mdev.conf choose their drivers.
+
+case "$1" in
+	start)
+		echo "Loading drivers for the board..."
+		# -b: not the camera's modules, see /etc/modprobe.d/openingenic.conf
+		for alias in $(find /sys/devices -name modalias -exec cat {} + | grep '^of:' | sort -u); do
+			modprobe -b -q "$alias"
+		done
+		;;
+
+	stop)
+		;;
+
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac

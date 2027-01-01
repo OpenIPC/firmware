@@ -1,0 +1,9 @@
+config BR2_PACKAGE_INGENIC_MAINLINE
+	bool "ingenic-mainline"
+	depends on BR2_LINUX_KERNEL
+	depends on BR2_mips || BR2_mipsel
+	help
+	  What an image for an Ingenic camera needs on a kernel with a device
+	  tree (Linux 7.3) in place of the vendor's 3.10 or 4.4: the device tree
+	  inside the uImage, and the drivers of the board's hardware loaded at
+	  boot, as this kernel builds most of them as modules.
