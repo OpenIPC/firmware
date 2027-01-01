@@ -48,12 +48,12 @@ run() {
 }
 
 rest='console=ttyAMA0,115200 panic=20 root=/dev/mtdblock3 mtdparts=xm_sfc:256k(boot),64k(env),-(firmware)'
-done48="osmem 48M|bootargs mem=48M $rest|osmem_default 48M"
+done48="osmem_default 48M|bootargs mem=48M $rest|osmem 48M"
 
 run "the vendor's 63M" 128 "$done48" osmem=63M "bootargs=mem=63M $rest"
 run "63M with no osmem" 128 "$done48" "bootargs=mem=63M $rest"
 run "64M" 128 "$done48" osmem=64M "bootargs=mem=64M $rest"
-run "the \${osmem} placeholder: osmem alone" 128 "osmem 48M|osmem_default 48M" \
+run "the \${osmem} placeholder: osmem alone" 128 "osmem_default 48M|osmem 48M" \
 	osmem=63M "bootargs=mem=\${osmem} $rest"
 run "OpenIPC U-Boot's 48M: left alone" 128 "" osmem=48M "bootargs=mem=\${osmem} $rest"
 run "moved before, and the owner went back to 63M" 128 "" osmem=63M osmem_default=48M "bootargs=mem=63M $rest"
@@ -61,6 +61,9 @@ run "the owner's own 52M" 128 "" osmem=63M "bootargs=mem=52M $rest"
 run "two mem=" 128 "" "bootargs=mem=63M $rest mem=40M"
 run "no bootargs" 128 "" osmem=63M
 run "a 64 MB board" 64 "" osmem=34M "bootargs=mem=34M $rest"
+run "a 64 MB board at 63M" 64 "" osmem=63M "bootargs=mem=63M $rest"
+run "a tab before mem=" 128 "" osmem=63M "bootargs=$(printf 'quiet\tmem=63M') $rest"
+run "a line break in bootargs" 128 "" osmem=63M "bootargs=mem=63M $rest" "bootargs=second line"
 
 calls=$(grep -c '^	set_default_osmem$' "$script")
 [ "$calls" = 2 ] && echo "ok   called by -i and by -a" ||

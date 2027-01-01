@@ -162,11 +162,19 @@ record_sensor() {
 # (OpenIPC/majestic#467). Linux needs no more than the 48 MB OpenIPC's U-Boot
 # gives it here. Moved once, osmem_default says so: a split chosen later, or
 # any other than the vendor's, is the owner's. Applies at the next boot.
+#
+# The vendor bootloader has no totalmem, so 128 is the loader's assumption
+# there. It holds at these splits: a 64 MB board ships with mem=34M, and at 63M
+# it would have no media memory and no video.
 set_default_osmem() {
 	[ "$MEM_ALL" = 128 ] || return 0
 	[ -z "$(fw_printenv -n osmem_default 2>/dev/null)" ] || return 0
 	local bootargs mem= arg batch
 	bootargs=$(fw_printenv -n bootargs 2>/dev/null)
+	# A tab or a line break is not what the rewrite below expects
+	case "$bootargs" in
+	*[![:print:]]*) return 0 ;;
+	esac
 	for arg in $bootargs; do
 		case "$arg" in
 		mem=*)
@@ -191,11 +199,13 @@ set_default_osmem() {
 		;;
 	esac
 
+	# fw_setenv saves the records before one that does not fit. The marker goes
+	# first: without room for it nothing changes, and bootargs keeps its length.
 	batch=$(mktemp) || return 0
 	{
-		echo "osmem 48M"
-		[ -n "$bootargs" ] && echo "bootargs $bootargs"
 		echo "osmem_default 48M"
+		[ -n "$bootargs" ] && echo "bootargs $bootargs"
+		echo "osmem 48M"
 	} >"$batch"
 	fw_setenv --script "$batch" &&
 		logger -s -p daemon.info -t xiongmai "Linux memory set to 48M of 128M; applies at the next boot"
