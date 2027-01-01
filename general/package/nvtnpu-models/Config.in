@@ -18,6 +18,8 @@ config BR2_PACKAGE_NVTNPU_MODELS
 	  and dog (majestic reports them as human, vehicle and animal), and
 	  the licence-plate models majestic reads plates with (lpr.enabled):
 	  three engine networks, the STN's head and their decoder.
+	  On the NT9856x also YuNet, the face detector majestic runs on
+	  the people it finds (faceDetect.enabled).
 	  Also has novatek-osdrv-nt9856x install and load kdrv_ai.ko, the
 	  only part of the vendor's AI stack the model needs. Majestic uses
 	  it only on a board with more than 64 MB of DRAM. AGPL-3.0.
