@@ -4244,7 +4244,7 @@ make_split_fw() {
         *)     printf '\x00' >> "$1" ;;
     esac
     dd if=/dev/zero bs=1 count=2 >> "$1" 2>/dev/null                  # 30..31
-    printf 'Linux-4.9.37-%s' "$2" >> "$1"                              # 32.. name
+    printf 'Linux-%s-%s' "${SPLIT_KVER:-4.9.37}" "$2" >> "$1"                              # 32.. name
     truncate -s $(($3 * 65536)) "$1"
     make_squashfs "$SB/tmp/split.sqfs" "$4"
     cat "$SB/tmp/split.sqfs" >> "$1"; rm -f "$SB/tmp/split.sqfs"
@@ -4339,6 +4339,29 @@ if printf '%s' "$OUT" | grep -q "Settings staged at $(printf 0x%x "$OVL")"; then
 else
     bad "split layout: expected the settings at $(printf 0x%x "$OVL"), out='$OUT'"
 fi
+
+# Back to a 3.x kernel from one whose overlay has root and work: the settings
+# go to the top, where that kernel's overlayfs looks. To a newer kernel they
+# stay under root.
+for kver in 3.10.14 3.18.20 4.9.37; do
+    SPLIT_KVER=$kver
+    split_env split
+    mkdir -p "$SB/overlay/root/etc" "$SB/overlay/work"
+    mv "$SB/overlay/etc/marker" "$SB/overlay/root/etc/marker"; rmdir "$SB/overlay/etc"
+    gone=; mknod "$SB/overlay/root/etc/gone" c 0 0 2>/dev/null && gone=1
+    run -z --archive="$SB/tmp/fw.tgz"
+    files=$(blob_files 2 "$OVL" 0x50000)
+    case $kver in
+        3.10.*) want=./etc/marker; echo "$files" | grep -q 'root\|work\|gone' && want=none ;;
+        *) want=./root/etc/marker; [ -z "$gone" ] || echo "$files" | grep -qx ./root/etc/gone || want=none ;;
+    esac
+    if [ "$RC" -eq 0 ] && echo "$files" | grep -qxF "$want"; then
+        ok "split layout: settings for a $kver kernel are where its overlayfs looks"
+    else
+        bad "split layout: settings for a $kver kernel, rc=$RC files='$files' out='$OUT'"
+    fi
+done
+unset SPLIT_KVER
 
 # -n: a blob of length 0, which /init takes as "erase, restore nothing".
 # A profile camera on the split layout: firmware.bin's device profile is in

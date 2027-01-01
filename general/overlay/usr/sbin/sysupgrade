@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.108
+scr_version=1.0.109
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -1113,6 +1113,16 @@ nor_split_soc() {
 	echo "$n" | sed 's/.*-//'
 }
 
+# Whether the kernel of uImage $1 has the overlayfs the vendors put into 3.x,
+# before mainline had one (3.18). It keeps its upper layer in the overlay
+# itself, where mainline has root and work in it.
+nor_split_old_overlayfs() {
+	case "$(od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ')" in
+		Linux-3.[0-9].* | Linux-3.1[0-7].*) return 0 ;;
+	esac
+	return 1
+}
+
 # The SoC a rootfs under $1 was built for. Its /etc/hostname, "openipc-<soc>",
 # and its own BUILD_PLATFORM (<soc>_<variant>[_<device>]) say:
 # - the two agree: that SoC, whole -- a hyphenated one (nt98332-a64) too;
@@ -1776,13 +1786,23 @@ do_update_firmware_split() {
 		overlay_mounted_here=1
 	fi
 	if [ "1" != "$clear_overlay" ] && [ -n "$mp" ]; then
+		# Going back to a 3.x kernel, put the settings where it looks: an
+		# image whose /init cannot move them would come up without its
+		# password. A file deleted here is a 0:0 device, which means that
+		# only to mainline, so such a file comes back.
+		local mp_from=$mp
+		: > "$tgz.skip"
+		if [ -d "$mp/root" ] && [ -d "$mp/work" ] && nor_split_old_overlayfs "$x"; then
+			mp_from=$mp/root
+			(cd "$mp_from" && find . -type c) > "$tgz.skip"
+		fi
 		# tar's status carried past the pipe: a read error half-way used to
 		# leave a short archive that gzip closed cleanly and /init restored
 		# in part, saying nothing.
-		{ tar -C "$mp" -cf - . 2>&3; echo $? > "$tgz.rc"; } | gzip > "$tgz" &&
+		{ tar -C "$mp_from" -X "$tgz.skip" -cf - . 2>&3; echo $? > "$tgz.rc"; } | gzip > "$tgz" &&
 			[ "$(cat "$tgz.rc" 2>&3)" = 0 ] ||
 			die "Could not copy the settings into RAM. Nothing was written; -n upgrades without them."
-		rm -f "$tgz.rc"
+		rm -f "$tgz.rc" "$tgz.skip"
 		# Read-only, but still a filesystem on the flash about to be
 		# rewritten: let go of it before the write, or do not write.
 		if [ "1" = "$overlay_mounted_here" ]; then
