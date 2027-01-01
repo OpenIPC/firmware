@@ -340,6 +340,7 @@ WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 # listed rather than inferred so that a family silently falling out of the
 # matrix fails --self-test instead of quietly skipping CI.
 UNBUILT_FAMILIES = {
+    ("br-ext-chip-realtek", "rts3903"),
     ("br-ext-chip-ti", "dm36x"),
 }
 
