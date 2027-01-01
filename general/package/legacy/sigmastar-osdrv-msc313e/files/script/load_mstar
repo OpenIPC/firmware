@@ -94,3 +94,10 @@ echo "EMAC_BUFF" >/sys/class/mstar/msys/fixed_dmem
 
 echo 1 >/sys/class/mstar/msys/fixed_dmem
 echo 0 >/sys/class/mstar/msys/dmem_realloc
+
+# The SPI bus of a lens driver chip (MSC316DM). Its driver takes four pads that
+# are GPIOs on other boards, so only a board that has the chip loads it.
+if [ "$(yaml-cli -g .ptz.actuator 2>/dev/null)" = "ms41908" ]; then
+	modprobe spi-infinity
+	modprobe spidev
+fi
