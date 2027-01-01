@@ -369,6 +369,9 @@ stub chroot     'echo "chroot $*" >> "$FLASH_LOG"
 [ -n "$STUB_MEM_STAGED" ] && set -- $STUB_MEM_STAGED &&
     printf "MemAvailable: %d kB\nCmaFree: %d kB\n" "$1" "${2:-0}" > "$STUB_MEMINFO"
 exit ${STUB_CHROOT_RC:-0}'
+stub modprobe   'echo "modprobe $*" >> "$FLASH_LOG"
+[ "$1" = loop ] && [ -n "$STUB_LOOP_MODULE" ] && echo "  7 loop" >> "$PROC_DEVICES"
+exit 0'
 stub losetup    'case "$1" in -f) echo /dev/loop0;; -d) echo "losetup -d $2" >> "$FLASH_LOG";; esac; exit 0'
 
 # download_firmware runs `md5sum -s -c`. -s (silent) is a busybox extension; GNU
@@ -739,6 +742,7 @@ run() {
         FLASH_RAM_FLOOR_KB="${FLASH_RAM_FLOOR_KB:-2048}" \
         UBI_SYS="$SB/sys/class/ubi" INITTAB="$SB/etc/inittab" handoff_wait=0 \
         FOLLOW_LOG="${FOLLOW_LOG:-}" STUB_UBI_SLOW="${STUB_UBI_SLOW:-}" \
+        PROC_DEVICES="$SB/proc/devices" \
         ${RUN_ENV:-} \
         sh "${SCRIPT:-$SB/sysupgrade}" "$@" 2>&1)
     RC=$?
@@ -762,6 +766,7 @@ reset_env() {
     unset STUB_UPGRADE STUB_IMG_PLATFORM STUB_IMG_BUILD_ID STUB_DL_FILE
     unset STUB_IMG_MODULES STUB_IMG_ZEROTIER STUB_ARCH STUB_IMG_ARCH
     rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route" "$SB/etc/zerotier.conf"
+    printf 'Block devices:\n  7 loop\n' > "$SB/proc/devices"
     set_platform ssc338q_lite
     unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC STUB_SELF_SCRIPT
     rm -f "$SB/tmp/self-fetches"
@@ -5794,11 +5799,37 @@ banner_case
 STUB_MOUNT=fail
 run -z --kernel="$K" --rootfs="$R"
 if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
-    printf '%s' "$OUT" | grep -qF "TO: unknown (not readable: this kernel cannot mount the image)" &&
+    printf '%s' "$OUT" | grep -q "TO: unknown (not readable: .*Invalid argument" &&
     tail -1 "$HIST" | grep -q " nightly-20260601-aaaaaaa unknown cli$"; then
     ok "unmountable image: target reported unknown, flash proceeds"
 else
     bad "unmountable image: rc=$RC out='$OUT' history='$(cat "$HIST" 2>/dev/null)'"
+fi
+if ! grep -q "modprobe loop" "$SB/tmp/flash.log"; then
+    ok "loop built in: no modprobe"
+else
+    bad "modprobe loop ran with loop built in"
+fi
+
+banner_case
+STUB_MOUNT=fail
+echo "Block devices:" > "$SB/proc/devices"
+run -z --kernel="$K" --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
+    printf '%s' "$OUT" | grep -qF "TO: unknown (not readable: this kernel has no loop devices)"; then
+    ok "no loop devices: named as the reason, flash proceeds"
+else
+    bad "no loop devices: rc=$RC out='$OUT'"
+fi
+
+banner_case
+echo "Block devices:" > "$SB/proc/devices"
+RUN_ENV="STUB_LOOP_MODULE=1" run -z --kernel="$K" --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && grep -q "modprobe loop" "$SB/tmp/flash.log" &&
+    grep -q ' loop$' "$SB/proc/devices" && ! printf '%s' "$OUT" | grep -q "not readable"; then
+    ok "loop as a module: loaded before the image is read"
+else
+    bad "loop as a module: rc=$RC out='$OUT'"
 fi
 
 # A foreign image is refused at the mount that reads it, before the pivot --
