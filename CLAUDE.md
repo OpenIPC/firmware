@@ -168,7 +168,7 @@ One run differs from the next by up to 100 KB.
 | `LOG_BUF_SHIFT=14` | since 5.10 the log needs several times its size. Look at `dmesg` first: a T23 boot already fills 62 KB | +560 KB (7.4) |
 | `SLUB_TINY`, `BASE_SMALL`, `SLAB_MERGE_DEFAULT` | small allocator tables | +960 KB (7.4) |
 | `PREEMPT_VOLUNTARY` instead of `PREEMPT` | less code; check the video for lost frames | +400 KB (7.4) |
-| `DEBUG_FS`, `COMPACTION`, `MIGRATION`, `PROC_PAGE_MONITOR`, `MEMBARRIER` off | not used | +260 KB (7.4) |
+| `COMPACTION`, `MIGRATION`, `PROC_PAGE_MONITOR`, `MEMBARRIER` off | not used | +260 KB (7.4) |
 | `TRIM_UNUSED_KSYMS` with a whitelist of what our modules import | the largest single gain. A module outside the list does not load | +800 KB, -250 KB flash (7.4) |
 
 - `INPUT=y` switches keyboard and mouse drivers on by default, so name each one as off and read the
