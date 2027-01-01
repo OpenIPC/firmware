@@ -152,6 +152,36 @@ Note that `general/scripts/rootfs_script.sh` will apply
 `general/scripts/excludes/<model>_<variant>.list` if it exists, but this repository ships no such
 directory. Those per-device prune lists live in OpenIPC/builder, alongside the device they trim.
 
+### Keep a kernel small in flash and RAM
+
+Check this list when a board gets a new kernel or a new kernel config. A distribution or vendor
+config brings drivers no camera image uses, and they cost RAM at every boot, not only flash. Gains
+were measured in QEMU with 64 MB of RAM: (3.10) on T31/T23, (4.4) on T41, (7.4) on mainline for MIPS.
+One run differs from the next by up to 100 KB.
+
+| Setting | Why | Free RAM |
+|---|---|---|
+| `BLK_DEV_LOOP_MIN_COUNT=0` | 8 idle loop disks at boot; `losetup -f` still makes one when `sysupgrade` asks | +690 KB (7.4) |
+| `BLK_DEV_RAM_COUNT=1` | 16 idle RAM disks. Keep one: qemu-bench boots a rootfs from `/dev/ram0` | with the line above +216 KB (3.10), +1300 KB (4.4) |
+| `LEGACY_PTYS` off | 16 old terminal pairs; `ssh` uses `UNIX98_PTYS`, which stays | small |
+| `INPUT_KEYBOARD`, `INPUT_MOUSE`, `INPUT_EVDEV`, `SERIO`, `HID`, `VT` off | nothing reads `/dev/input`, there is no screen | +136 KB, -32 KB flash (4.4) |
+| `LOG_BUF_SHIFT=14` | since 5.10 the log needs several times its size. Look at `dmesg` first: a T23 boot already fills 62 KB | +560 KB (7.4) |
+| `SLUB_TINY`, `BASE_SMALL`, `SLAB_MERGE_DEFAULT` | small allocator tables | +960 KB (7.4) |
+| `PREEMPT_VOLUNTARY` instead of `PREEMPT` | less code; check the video for lost frames | +400 KB (7.4) |
+| `DEBUG_FS`, `COMPACTION`, `MIGRATION`, `PROC_PAGE_MONITOR`, `MEMBARRIER` off | not used | +260 KB (7.4) |
+| `TRIM_UNUSED_KSYMS` with a whitelist of what our modules import | the largest single gain. A module outside the list does not load | +800 KB, -250 KB flash (7.4) |
+
+- `INPUT=y` switches keyboard and mouse drivers on by default, so name each one as off and read the
+  final `.config`, not the board file.
+- On T31 and T23 (3.10) `INPUT` itself has to stay: the vendor's USB driver calls it.
+- **Keep** NFS, crash dumps, swap and zram, `KALLSYMS`, IPv6, and a log that holds a whole boot.
+- Do not patch code out of the kernel for size. 81 unused system calls and more gave 92 KB of RAM and
+  34 KB of flash, and the patch has to be carried to each version.
+- Measure: `MemFree` after the same uptime and after `echo 3 > /proc/sys/vm/drop_caches`, before and
+  after, and the size of `uImage`. Then boot the whole image, not only the kernel.
+- On the split layout the rootfs starts in the erase block right after the kernel. Never write only a
+  kernel of another size there: the camera no longer finds its rootfs. Flash the whole image.
+
 ### Add a device tree overlay
 
 A board that differs from its family's device tree by a controller's mode or a pin (SD on
