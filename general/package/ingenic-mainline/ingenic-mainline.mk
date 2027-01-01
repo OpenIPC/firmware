@@ -24,6 +24,16 @@ define INGENIC_MAINLINE_BLACKLIST
 		> $(TARGET_DIR)/etc/modprobe.d/openingenic.conf
 endef
 
+# Exports nothing uses go, with the code behind them: 0.2 MB of flash and 0.6 MB
+# of RAM. The list has what the modules from outside the kernel tree use, of
+# every chip and every Wi-Fi driver. A module that needs another symbol does not
+# load until the list has it. Buildroot turns the option off for every package
+# with a kernel module, so this comes after the packages' own changes.
+define INGENIC_MAINLINE_TRIM_KSYMS
+	$(call KCONFIG_ENABLE_OPT,CONFIG_TRIM_UNUSED_KSYMS)
+	$(call KCONFIG_SET_OPT,CONFIG_UNUSED_KSYMS_WHITELIST,"$(EXTERNAL_VENDOR)/board/k73/ksyms.list")
+endef
+
 # No U-Boot of these cameras hands the kernel a device tree, so it goes right
 # after the kernel, where CONFIG_MIPS_RAW_APPENDED_DTB looks for it, and both
 # are compressed together. The name and the addresses are those of the uImage
@@ -41,6 +51,7 @@ endef
 ifeq ($(BR2_PACKAGE_INGENIC_MAINLINE),y)
 INGENIC_MAINLINE_DEPENDENCIES = linux
 LINUX_DEPENDENCIES += host-lzma host-uboot-tools
+LINUX_KCONFIG_FIXUP_CMDS += $(sep)$(INGENIC_MAINLINE_TRIM_KSYMS)
 LINUX_POST_INSTALL_IMAGES_HOOKS += INGENIC_MAINLINE_UIMAGE
 INGENIC_MAINLINE_TARGET_FINALIZE_HOOKS += INGENIC_MAINLINE_BLACKLIST
 endif
