@@ -185,6 +185,64 @@ overlay_is_ours() {
 		-e 'fake-hwclock.data' "$1"
 }
 
+# The overlayfs of the 3.x vendor kernels keeps its upper layer in /overlay
+# itself; the one in mainline keeps it in /overlay/root, beside /overlay/work.
+# The first boot after an upgrade from one to the other finds the settings where
+# its kernel does not look, and the camera would come up without its password and
+# its configuration. Move them. Every step is a rename inside one filesystem,
+# and a boot that was cut short goes on from where it stopped.
+move_entries() {
+	local e
+	for e in "$1"/* "$1"/.[!.]*; do
+		[ -e "$e" ] || [ -L "$e" ] || continue
+		case ${e##*/} in
+			"$OVERLAY_MARK" | .upper.new | .upper.old) continue ;;
+		esac
+		mv "$e" "$2/" || return 1
+	done
+}
+
+overlay_to_subdirs() {
+	local e found=false
+	[ -d /overlay/.upper.new ] && found=true
+	if [ ! -d /overlay/work ]; then
+		for e in /overlay/*; do
+			[ -e "$e" ] && found=true
+		done
+	fi
+	$found || return 0
+	echo "Moving settings to where this kernel's overlayfs keeps them..."
+	mkdir -p /overlay/.upper.new
+	if [ ! -d /overlay/work ]; then
+		move_entries /overlay /overlay/.upper.new || return 1
+		# A deleted file is a symlink in one and a device in the other.
+		find /overlay/.upper.new -type l | while read -r e; do
+			[ "$(readlink "$e")" = "(overlay-whiteout)" ] || continue
+			rm "$e" && mknod "$e" c 0 0
+		done
+		mkdir -p /overlay/work
+	fi
+	mv /overlay/.upper.new /overlay/root
+	sync
+}
+
+overlay_from_subdirs() {
+	local e
+	if [ ! -d /overlay/.upper.old ]; then
+		[ -d /overlay/root ] && [ -d /overlay/work/work ] || return 0
+		mv /overlay/root /overlay/.upper.old || return 1
+	fi
+	echo "Moving settings to where this kernel's overlayfs keeps them..."
+	rm -rf /overlay/work
+	# A deleted file comes back: this overlayfs marks it with an extended
+	# attribute, which nothing here can set.
+	find /overlay/.upper.old -type c | while read -r e; do
+		[ "$(stat -c %t%T "$e")" = 00 ] && rm "$e"
+	done
+	move_entries /overlay/.upper.old /overlay && rmdir /overlay/.upper.old
+	sync
+}
+
 mount -t proc proc /proc || exit 1
 # The kernel mounts devtmpfs on /dev only for a root it mounts itself. From an
 # initramfs, /dev holds just the console node until something mounts it --
@@ -293,6 +351,7 @@ fi
 
 if $is_flash_root || $is_nfs_root; then
 	if grep -q overlayfs /proc/filesystems; then
+		overlay_from_subdirs
 		if ! mount -t overlayfs overlayfs -o lowerdir=/,upperdir=/overlay,ro /mnt; then
 			umount /overlay
 			exit 1
@@ -300,6 +359,7 @@ if $is_flash_root || $is_nfs_root; then
 	else
 		overlay_rootdir=/overlay/root
 		overlay_workdir=/overlay/work
+		overlay_to_subdirs
 		mkdir -p $overlay_rootdir $overlay_workdir
 		if ! mount -t overlay overlay -o lowerdir=/,upperdir=$overlay_rootdir,workdir=$overlay_workdir /mnt; then
 			umount /overlay

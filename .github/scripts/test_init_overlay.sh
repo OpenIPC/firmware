@@ -310,6 +310,51 @@ else
 	bad "nested DT subpartitions: unwrapped flash must not be called aliased"
 fi
 
+# ---------------------------------------------------------------------------
+# Part 6: settings where the other kind of overlayfs keeps them. The 3.x
+# vendor kernels use /overlay itself, mainline /overlay/root and /overlay/work.
+# The functions run for real in the sandbox, from every state a power cut can
+# leave.
+sed -n '/^move_entries() {/,/^}/p; /^overlay_to_subdirs() {/,/^}/p; /^overlay_from_subdirs() {/,/^}/p' "$SRC" |
+	sed -e "s|/overlay\\([/; ]\\)|$SB/lay\\1|g" -e 's|mknod "$e" c 0 0|echo whiteout > "$e"|' > "$SB/lay.sh"
+# shellcheck disable=SC1091
+. "$SB/lay.sh"
+fresh_lay() { rm -rf "$SB/lay"; mkdir -p "$SB/lay"; : > "$SB/lay/$OVERLAY_MARK"; }
+old_lay() {
+	fresh_lay; mkdir -p "$SB/lay/etc" "$SB/lay/root"
+	echo pw > "$SB/lay/etc/shadow"; echo hist > "$SB/lay/root/.ash_history"
+	ln -s "(overlay-whiteout)" "$SB/lay/etc/gone"
+}
+is_new() {
+	[ "$(cat "$SB/lay/root/etc/shadow" 2>&1)" = pw ] && [ -f "$SB/lay/root/root/.ash_history" ] &&
+		[ -d "$SB/lay/work" ] && [ -f "$SB/lay/$OVERLAY_MARK" ] && [ ! -e "$SB/lay/etc" ] && [ ! -e "$SB/lay/.upper.new" ]
+}
+is_old() {
+	[ "$(cat "$SB/lay/etc/shadow" 2>&1)" = pw ] && [ -f "$SB/lay/root/.ash_history" ] &&
+		[ ! -e "$SB/lay/work" ] && [ -f "$SB/lay/$OVERLAY_MARK" ] && [ ! -e "$SB/lay/.upper.old" ]
+}
+check() { if "$1"; then ok "$2"; else bad "$2"; find "$SB/lay"; fi; }
+old_lay; overlay_to_subdirs > /dev/null
+check is_new "a 3.x overlay moves to where mainline keeps it, root's home included"
+if [ ! -L "$SB/lay/root/etc/gone" ] && [ -e "$SB/lay/root/etc/gone" ]; then
+	ok "a file deleted on 3.x stays deleted"
+else
+	bad "the mark of a file deleted on 3.x was not converted"
+fi
+overlay_to_subdirs > /dev/null; check is_new "a mainline overlay is left alone by mainline"
+old_lay; mkdir "$SB/lay/.upper.new"; mv "$SB/lay/etc" "$SB/lay/.upper.new/"; overlay_to_subdirs > /dev/null
+check is_new "a move cut short halfway is finished"
+old_lay; overlay_to_subdirs > /dev/null; mv "$SB/lay/root" "$SB/lay/.upper.new"; overlay_to_subdirs > /dev/null
+check is_new "a move cut short before its last rename is finished"
+old_lay; overlay_from_subdirs > /dev/null; check is_old "a 3.x overlay is left alone by 3.x"
+old_lay; overlay_to_subdirs > /dev/null; mkdir "$SB/lay/work/work"; overlay_from_subdirs > /dev/null
+check is_old "a mainline overlay moves back for a 3.x kernel"
+old_lay; overlay_to_subdirs > /dev/null; mkdir "$SB/lay/work/work"
+mv "$SB/lay/root" "$SB/lay/.upper.old"; mv "$SB/lay/.upper.old/etc" "$SB/lay/"; overlay_from_subdirs > /dev/null
+check is_old "a move back cut short halfway is finished"
+fresh_lay; overlay_to_subdirs > /dev/null
+if [ "$(ls -A "$SB/lay")" = "$OVERLAY_MARK" ]; then ok "an empty overlay is left alone"; else bad "an empty overlay was changed"; fi
+
 echo
 [ "$fail" -eq 0 ] && echo "All init overlay checks passed." || echo "$fail check(s) failed."
 exit "$fail"
