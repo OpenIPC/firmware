@@ -156,6 +156,52 @@ record_sensor() {
 	[ -z "$written" ] || /etc/init.d/S31hostname refresh
 }
 
+# The vendor bootloader of the 128 MB boards gives Linux 63 MB. Two 1080p
+# lenses with their combined picture then leave about 1 MB of the MMZ, and
+# object detection and plate reading, which take 13 MB more, stay off
+# (OpenIPC/majestic#467). Linux needs no more than the 48 MB OpenIPC's U-Boot
+# gives it here. Moved once, osmem_default says so: a split chosen later, or
+# any other than the vendor's, is the owner's. Applies at the next boot.
+set_default_osmem() {
+	[ "$MEM_ALL" = 128 ] || return 0
+	[ -z "$(fw_printenv -n osmem_default 2>/dev/null)" ] || return 0
+	local bootargs mem= arg batch
+	bootargs=$(fw_printenv -n bootargs 2>/dev/null)
+	for arg in $bootargs; do
+		case "$arg" in
+		mem=*)
+			# a second one is a bootargs written by hand
+			[ -z "$mem" ] || return 0
+			mem=$arg
+			;;
+		esac
+	done
+	case "$mem" in
+	mem=63M | mem=64M)
+		bootargs=$(echo " $bootargs" | sed "s/ $mem/ mem=48M/; s/^ //")
+		;;
+	'mem=${osmem}')
+		case "$(fw_printenv -n osmem 2>/dev/null)" in
+		63M | 64M) bootargs= ;;
+		*) return 0 ;;
+		esac
+		;;
+	*)
+		return 0
+		;;
+	esac
+
+	batch=$(mktemp) || return 0
+	{
+		echo "osmem 48M"
+		[ -n "$bootargs" ] && echo "bootargs $bootargs"
+		echo "osmem_default 48M"
+	} >"$batch"
+	fw_setenv --script "$batch" &&
+		logger -s -p daemon.info -t xiongmai "Linux memory set to 48M of 128M; applies at the next boot"
+	rm -f "$batch"
+}
+
 load_usage() {
 	echo "Usage: $0 [-option]"
 	echo "options:"
@@ -169,6 +215,7 @@ cd $MODULE || exit 1
 if [ "$1" = "-i" ]; then
 	insert_ko
 	record_sensor
+	set_default_osmem
 fi
 
 if [ "$1" = "-r" ]; then
@@ -184,4 +231,5 @@ if [ $# -eq 0 ] || [ "$1" = "-a" ]; then
 	remove_ko
 	insert_ko
 	record_sensor
+	set_default_osmem
 fi
