@@ -30,6 +30,7 @@ NVTNPU_MODELS_SOURCE = yolov8n.nvtm
 # The face detector (OpenCV's YuNet), for majestic's faceDetect: of a later
 # release than the plates' models, and a file of its own in it.
 NVTNPU_MODELS_FACE = yunet-160x160.nvtm
+NVTNPU_MODELS_FACE_LICENSE = yunet-LICENSE.txt
 NVTNPU_MODELS_FACE_SITE = https://github.com/OpenIPC/nvtnpu-models/releases/download/v5
 # What each class channel is to majestic, and the model's labels and input;
 # majestic reads it beside the model.
@@ -38,11 +39,13 @@ NVTNPU_MODELS_FACE_SITE = https://github.com/OpenIPC/nvtnpu-models/releases/down
 # VIGIL_PLATES asks
 ifeq ($(BR2_PACKAGE_NOVATEK_OSDRV_NT9856X),y)
 NVTNPU_MODELS_EXTRA_DOWNLOADS = yolov8n.json $(NVTNPU_MODELS_LPR) \
-	$(NVTNPU_MODELS_FACE_SITE)/$(NVTNPU_MODELS_FACE)
+	$(addprefix $(NVTNPU_MODELS_FACE_SITE)/,$(NVTNPU_MODELS_FACE) $(NVTNPU_MODELS_FACE_LICENSE))
+NVTNPU_MODELS_LICENSE = AGPL-3.0, MIT (yunet-160x160)
+NVTNPU_MODELS_LICENSE_FILES = $(NVTNPU_MODELS_FACE_LICENSE)
 else ifeq ($(BR2_PACKAGE_NVTNPU_MODELS_VIGIL_PLATES),y)
 NVTNPU_MODELS_EXTRA_DOWNLOADS = $(NVTNPU_MODELS_LPR)
 endif
-NVTNPU_MODELS_LICENSE = AGPL-3.0, MIT (yunet-160x160)
+NVTNPU_MODELS_LICENSE ?= AGPL-3.0
 
 define NVTNPU_MODELS_EXTRACT_CMDS
 	cp $(addprefix $(NVTNPU_MODELS_DL_DIR)/,$(NVTNPU_MODELS_SOURCE) $(notdir $(NVTNPU_MODELS_EXTRA_DOWNLOADS))) $(@D)/
@@ -56,7 +59,7 @@ define NVTNPU_MODELS_INSTALL_MAJESTIC
 	rm -f $(TARGET_DIR)/usr/share/majestic/npu/lpr_* $(TARGET_DIR)/usr/share/majestic/npu/lpr-*
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/share/majestic/npu \
 		$(@D)/yolov8n.nvtm $(@D)/yolov8n.json \
-		$(@D)/$(NVTNPU_MODELS_FACE) \
+		$(@D)/$(NVTNPU_MODELS_FACE) $(@D)/$(NVTNPU_MODELS_FACE_LICENSE) \
 		$(addprefix $(@D)/,$(NVTNPU_MODELS_LPR))
 endef
 endif
