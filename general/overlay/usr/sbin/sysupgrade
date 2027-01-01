@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.110
+scr_version=1.0.111
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -119,8 +119,9 @@ case "$_plat" in
 esac
 MANIFEST_URL=${MANIFEST_URL:-https://openipc.github.io/${_manifest_repo}/manifest.flat}
 # One per run, and gone with it: the WebUI's update notice runs --list-builds on
-# page loads, with no lock, so it can overlap an upgrade, and 1.7 MB left in /tmp
-# after a listing is RAM the next flash does not have.
+# page loads, with no lock, so it can overlap an upgrade, and what is left in
+# /tmp after a listing is RAM the next flash does not have. It holds this
+# camera's part of the manifest, not the whole (manifest_to).
 MANIFEST_CACHE=/tmp/manifest.$$.flat
 trap 'rm -f "$MANIFEST_CACHE"' EXIT
 # What this run unpacked into /tmp, one name per line as tar -v lists it, so a
@@ -2033,15 +2034,15 @@ manifest_compress_opt() {
 # Fetch a URL with TLS certificate verification, retrying once via
 # clock_from_http on a date failure (rc=60). Shared by probe_url (streamed
 # downloads where curl's exit status is lost in the tar pipe) and
-# fetch_manifest (single compressed fetch directly into $MANIFEST_CACHE).
+# fetch_manifest, whose $fetch_via keeps part of the answer instead of all of it.
 # Usage: fetch_url <url> <out> <message on a non-TLS failure> [extra curl options]
 fetch_url() {
 	local rc u=$1 o=$2 msg=$3
 	shift 3
-	curl --connect-timeout 30 -m 60 -s "$@" $(tls_opts "$u") "$u" -o "$o"
+	${fetch_via:-fetch_to} "$u" "$o" "$@"
 	rc=$?
 	if [ "$rc" -eq 60 ] && clock_from_http; then
-		curl --connect-timeout 30 -m 60 -s "$@" $(tls_opts "$u") "$u" -o "$o"
+		${fetch_via:-fetch_to} "$u" "$o" "$@"
 		rc=$?
 	fi
 	case "$rc" in
@@ -2054,6 +2055,32 @@ For a private server with a self-signed certificate, add --insecure." ;;
 	esac
 }
 
+# <url> <out> [extra curl options], with curl's exit status.
+fetch_to() {
+	local u=$1 o=$2
+	shift 2
+	curl --connect-timeout 30 -m 60 -s "$@" $(tls_opts "$u") "$u" -o "$o"
+}
+
+# The same for the manifest, of which only this camera's part reaches $2: the
+# @channel and @alias records and the builds of the SoCs in $manifest_socs. The
+# whole is 2.4 MB and grows with every build, /tmp is RAM, and the WebUI lists on
+# page loads: staged whole, it had majestic OOM-killed on a 64 MB ak3918av100
+# with a Live view open (OpenIPC/majestic#525). The part is tens of KB.
+# curl's status comes out on fd 4, past the pipe, so that a transfer that did
+# not finish is still an error and not a short list.
+manifest_to() {
+	local u=$1 o=$2 rc
+	shift 2
+	rc=$({
+		{
+			curl --connect-timeout 30 -m 60 -s "$@" $(tls_opts "$u") "$u"
+			echo $? >&4
+		} | grep -F -e @channel -e @alias $(printf -- '-e %s_ ' $manifest_socs) >"$o"
+	} 4>&1)
+	return "${rc:-1}"
+}
+
 # One byte, not the file: a mirror that answers the GET directly (no redirect
 # to stop at) used to send the whole image here, under fetch_url's 60 s cap --
 # a slow link failed "Check your network!" before the real download began.
@@ -2061,7 +2088,13 @@ probe_url() {
 	fetch_url "$1" /dev/null "Check your network!" -r 0-0
 }
 
+# The SoCs whose builds can be this camera's: $model, the name it goes by now if
+# it is a retired one, and the chip its own image was built for
+# (manifest_platform).
 fetch_manifest() {
+	local fetch_via=manifest_to p
+	p=$(get_system_platform)
+	manifest_socs="$model $(retired_soc "$model") ${p%%_*}"
 	fetch_url "$MANIFEST_URL" "$MANIFEST_CACHE" "Cannot fetch manifest $MANIFEST_URL" -f -L $(manifest_compress_opt)
 	manifest_fetched=1
 }
@@ -2084,6 +2117,15 @@ resolve_url() {
 		END { if (!found && split_url != "") print split_url }' "$MANIFEST_CACHE"
 }
 
+# The name a retired SoC id goes by now, for the few known without a manifest.
+retired_soc() {
+	case "$1" in
+		xm550)      echo xm530 ;;
+		gk7205v210) echo gk7205v200 ;;
+		nt98332-a64) echo nt98332 ;;
+	esac
+}
+
 # Rewrite $model from a retired/shared SoC id to the canonical model an
 # OpenIPC image is actually published under, so the download name, manifest
 # key, extracted artifact names and SoC check all reference an image that
@@ -2096,14 +2138,16 @@ resolve_model_alias() {
 	local m=""
 	[ -s "$MANIFEST_CACHE" ] && m=$(grep -F '@alias' "$MANIFEST_CACHE" 2>/dev/null |
 		awk -v c="$model" '$1=="@alias" && $2==c { print $3; exit }')
-	[ -z "$m" ] && case "$model" in
-		xm550)      m=xm530 ;;
-		gk7205v210) m=gk7205v200 ;;
-		nt98332-a64) m=nt98332 ;;
-	esac
+	[ -z "$m" ] && m=$(retired_soc "$model")
 	[ -n "$m" ] && [ "$m" != "$model" ] && {
 		echo_c 36 "SoC alias: $model -> $m (shared platform)"
 		model="$m"
+		# The @alias records come after the builds they apply to, so a SoC
+		# only they name was not among those kept: fetch again with it.
+		[ -s "$MANIFEST_CACHE" ] && case " $manifest_socs " in
+			*" $m "*) ;;
+			*) fetch_manifest ;;
+		esac
 	}
 	return 0
 }
