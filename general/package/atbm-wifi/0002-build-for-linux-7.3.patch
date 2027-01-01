@@ -1,0 +1,675 @@
+From 0a161dc6f55ec2d002da0def498f56072b7b4aaa Mon Sep 17 00:00:00 2001
+From: Dmitry Ermakov <7954832+dimerr@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:11:39 +0000
+Subject: [PATCH] Build for Linux 7.3
+
+The calls and types that changed in cfg80211 and mac80211 since 6.3 are in
+compat-7.3.h and cfg_7_3.h. An older kernel gets the same code as before.
+---
+ hal_apollo/Makefile            |   3 +-
+ hal_apollo/dev_ioctl.c         |   3 +-
+ hal_apollo/mac80211/aes_ccm.c  |   2 +-
+ hal_apollo/mac80211/aes_cmac.c |   2 +-
+ hal_apollo/mac80211/ble.c      |   6 +-
+ hal_apollo/mac80211/bridge.c   |   2 +
+ hal_apollo/mac80211/cfg.c      |  21 ++--
+ hal_apollo/mac80211/cfg_7_3.h  | 205 +++++++++++++++++++++++++++++++++
+ hal_apollo/mac80211/mlme.c     |  12 +-
+ hal_apollo/main.c              |   2 +-
+ hal_apollo/util.c              |   6 +-
+ include/asm/unaligned.h        |   7 ++
+ include/linux/compat-2.6.h     |   1 +
+ include/linux/compat-7.3.h     | 136 ++++++++++++++++++++++
+ include/net/atbm_mac80211.h    |   8 +-
+ 15 files changed, 386 insertions(+), 30 deletions(-)
+ create mode 100644 hal_apollo/mac80211/cfg_7_3.h
+ create mode 100644 include/asm/unaligned.h
+ create mode 100644 include/linux/compat-7.3.h
+
+diff --git a/hal_apollo/Makefile b/hal_apollo/Makefile
+index e08e8b8..7a13987 100755
+--- a/hal_apollo/Makefile
++++ b/hal_apollo/Makefile
+@@ -33,7 +33,8 @@ endif
+ 
+ 
+ 
+-k-dir:=$(if $(filter /%,$(src)),$(src),$(srctree)/$(src))
++# Since Linux 6.13 the source of an external module is relative to its own directory
++k-dir:=$(if $(filter /%,$(src)),$(src),$(if $(KBUILD_EXTMOD),$(abspath $(src)),$(srctree)/$(src)))
+ NOSTDINC_FLAGS := -I$(k-dir)/../include/ \
+         -include $(k-dir)/../include/linux/compat-2.6.h \
+         -DCOMPAT_STATIC
+diff --git a/hal_apollo/dev_ioctl.c b/hal_apollo/dev_ioctl.c
+index ce21a81..4853099 100644
+--- a/hal_apollo/dev_ioctl.c
++++ b/hal_apollo/dev_ioctl.c
+@@ -363,8 +363,7 @@ static int atbm_dev_set_private_mgmt_frame(struct net_device *dev, struct altm_w
+ 
+ 	}
+ 
+-
+-
++	return 0;
+ }
+ 
+ #endif
+diff --git a/hal_apollo/mac80211/aes_ccm.c b/hal_apollo/mac80211/aes_ccm.c
+index 95a59a9..38799d7 100644
+--- a/hal_apollo/mac80211/aes_ccm.c
++++ b/hal_apollo/mac80211/aes_ccm.c
+@@ -149,5 +149,5 @@ void ieee80211_aes_key_free(struct crypto_cipher *tfm)
+ 	crypto_free_cipher(tfm);
+ }
+ #if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 10, 60))
+-MODULE_IMPORT_NS(CRYPTO_INTERNAL);
++MODULE_IMPORT_NS(ATBM_CRYPTO_INTERNAL);
+ #endif
+diff --git a/hal_apollo/mac80211/aes_cmac.c b/hal_apollo/mac80211/aes_cmac.c
+index 67563da..fe9a386 100644
+--- a/hal_apollo/mac80211/aes_cmac.c
++++ b/hal_apollo/mac80211/aes_cmac.c
+@@ -131,5 +131,5 @@ void ieee80211_aes_cmac_key_free(struct crypto_cipher *tfm)
+ 	crypto_free_cipher(tfm);
+ }
+ #if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 10, 0))
+-MODULE_IMPORT_NS(CRYPTO_INTERNAL);
++MODULE_IMPORT_NS(ATBM_CRYPTO_INTERNAL);
+ #endif
+\ No newline at end of file
+diff --git a/hal_apollo/mac80211/ble.c b/hal_apollo/mac80211/ble.c
+index 5aea39d..edad64b 100644
+--- a/hal_apollo/mac80211/ble.c
++++ b/hal_apollo/mac80211/ble.c
+@@ -1232,7 +1232,7 @@ err:
+ 	return -1;
+ }
+ 
+-static int atbm_ble_platform_remove(struct platform_device *pdev)
++static ATBM_REMOVE_T atbm_ble_platform_remove(struct platform_device *pdev)
+ {
+ 	struct ieee80211_ble_cdev *ble_cdev = dev_get_drvdata(&pdev->dev);
+ 
+@@ -1255,7 +1255,7 @@ static int atbm_ble_platform_remove(struct platform_device *pdev)
+ 	dev_set_drvdata(&pdev->dev,NULL);
+ 	atbm_printk_always("ble_platform_remove(%p)\n",ble_cdev);
+ 	atbm_kfree(ble_cdev);
+-	return 0;
++	return ATBM_REMOVE_OK;
+ }
+ 
+ static struct platform_driver atbm_ble_platform_driver = {
+@@ -1473,7 +1473,7 @@ int  ieee80211_ble_platform_init(void)
+ 		goto error_region;
+ 	}
+ 	
+-	ble_class = class_create(THIS_MODULE, "atbm_ioctl_class");
++	ble_class = atbm_class_create("atbm_ioctl_class");
+ 
+ 	if(ble_class == NULL){
+ 		ret = -1;
+diff --git a/hal_apollo/mac80211/bridge.c b/hal_apollo/mac80211/bridge.c
+index 97c630c..0594381 100644
+--- a/hal_apollo/mac80211/bridge.c
++++ b/hal_apollo/mac80211/bridge.c
+@@ -34,7 +34,9 @@
+ 
+ #include <linux/if_arp.h>
+ #include <net/ip.h>
++#if (LINUX_VERSION_CODE < KERNEL_VERSION(5,15,0))
+ #include <net/ipx.h>
++#endif
+ #include <linux/atalk.h>
+ #include <linux/udp.h>
+ #include <linux/if_pppox.h>
+diff --git a/hal_apollo/mac80211/cfg.c b/hal_apollo/mac80211/cfg.c
+index b73953c..1932448 100644
+--- a/hal_apollo/mac80211/cfg.c
++++ b/hal_apollo/mac80211/cfg.c
+@@ -1282,11 +1282,11 @@ static void sta_apply_parameters(struct ieee80211_local *local,
+ 	if (params->listen_interval >= 0)
+ 		sta->listen_interval = params->listen_interval;
+ 
+-	if (params->supported_rates) {
++	if (atbm_link_sta(params)->supported_rates) {
+ 		rates = 0;
+ 
+-		for (i = 0; i < params->supported_rates_len; i++) {
+-			int rate = (params->supported_rates[i] & 0x7f) * 5;
++		for (i = 0; i < atbm_link_sta(params)->supported_rates_len; i++) {
++			int rate = (atbm_link_sta(params)->supported_rates[i] & 0x7f) * 5;
+ 			for (j = 0; j < sband->n_bitrates; j++) {
+ 				if (sband->bitrates[j].bitrate == rate)
+ 					rates |= BIT(j);
+@@ -1295,9 +1295,9 @@ static void sta_apply_parameters(struct ieee80211_local *local,
+ 		sta->sta.supp_rates[chan_state->oper_channel->band] = rates;
+ 	}
+ 
+-	if (params->ht_capa){
++	if (atbm_link_sta(params)->ht_capa){
+ 		ieee80211_ht_cap_ie_to_sta_ht_cap(sband,
+-						  params->ht_capa,
++						  atbm_link_sta(params)->ht_capa,
+ 						  &sta->sta.ht_cap);
+ 		ieee80211_ht_cap_to_sta_channel_type(sta);
+ 	}
+@@ -3048,9 +3048,9 @@ static int ieee80211_start_roc_work(struct ieee80211_local *local,
+ 	 */
+ 	if (!txskb) {
+ 		roc->cookie = ieee80211_mgmt_tx_cookie(local);
+-		*cookie = roc->cookie;
++		atbm_set_cookie(cookie, roc->cookie);
+ 	} else {
+-		*cookie = (unsigned long)txskb;
++		atbm_set_cookie(cookie, (unsigned long)txskb);
+ 	}
+ 	
+ 	work_on = ieee80211_work_busy(local);
+@@ -3241,9 +3241,9 @@ static int ieee80211_start_roc_work(struct ieee80211_local *local,
+ 			roc->cookie = 1;
+ 			local->roc_cookie_counter++;
+ 		}
+-		*cookie = roc->cookie;
++		atbm_set_cookie(cookie, roc->cookie);
+ 	} else {
+-		*cookie = (unsigned long)txskb;
++		atbm_set_cookie(cookie, (unsigned long)txskb);
+ 	}
+ 	#endif
+ 	if(pended == true)
+@@ -3601,7 +3601,7 @@ static int ieee80211_mgmt_tx(struct wiphy *wiphy,
+ 	ieee80211_parase_p2p_action_frame(sdata,skb,true);
+ #endif
+ 	if (!is_offchan) {
+-		*cookie = (unsigned long) skb;
++		atbm_set_cookie(cookie, (unsigned long) skb);
+ 		ieee80211_tx_skb(sdata, skb);
+ 		return 0;
+ 	}
+@@ -4100,6 +4100,7 @@ static int ieee80211_start_radar_detection(struct wiphy *wiphy,
+ #endif
+ #endif 
+ #endif
++#include "cfg_7_3.h"
+ struct cfg80211_ops mac80211_config_ops = {
+ 	.add_virtual_intf = ieee80211_add_iface,
+ 	.del_virtual_intf = ieee80211_del_iface,
+diff --git a/hal_apollo/mac80211/cfg_7_3.h b/hal_apollo/mac80211/cfg_7_3.h
+new file mode 100644
+index 0000000..05119e3
+--- /dev/null
++++ b/hal_apollo/mac80211/cfg_7_3.h
+@@ -0,0 +1,205 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * cfg80211 operations of Linux 7.3 on top of the ones in cfg.c, which includes
++ * this file once, before its table. Most of them take the wireless device and a
++ * link number now, and this hardware has one link.
++ */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
++
++#define ATBM_COOKIES	32
++
++static struct {
++	u64 user;
++	u64 own;
++} atbm_cookies[ATBM_COOKIES];
++static unsigned int atbm_cookie_next;
++static DEFINE_SPINLOCK(atbm_cookie_lock);
++
++void atbm_set_cookie(const u64 *user, u64 own)
++{
++	unsigned long flags;
++	int i;
++
++	spin_lock_irqsave(&atbm_cookie_lock, flags);
++	/* an skb's address comes back, and only its last request counts */
++	for (i = 0; i < ATBM_COOKIES; i++)
++		if (atbm_cookies[i].own == own)
++			atbm_cookies[i].own = atbm_cookies[i].user = 0;
++	i = atbm_cookie_next++ % ATBM_COOKIES;
++	atbm_cookies[i].user = *user;
++	atbm_cookies[i].own = own;
++	spin_unlock_irqrestore(&atbm_cookie_lock, flags);
++}
++
++u64 atbm_cookie_to_user(u64 own)
++{
++	unsigned long flags;
++	u64 ret = own;
++	int i;
++
++	spin_lock_irqsave(&atbm_cookie_lock, flags);
++	for (i = 0; i < ATBM_COOKIES; i++)
++		if (atbm_cookies[i].own == own)
++			ret = atbm_cookies[i].user;
++	spin_unlock_irqrestore(&atbm_cookie_lock, flags);
++	return ret;
++}
++
++u64 atbm_cookie_to_own(u64 user)
++{
++	unsigned long flags;
++	u64 ret = user;
++	int i;
++
++	spin_lock_irqsave(&atbm_cookie_lock, flags);
++	for (i = 0; i < ATBM_COOKIES; i++)
++		if (atbm_cookies[i].user == user)
++			ret = atbm_cookies[i].own;
++	spin_unlock_irqrestore(&atbm_cookie_lock, flags);
++	return ret;
++}
++
++static int atbm73_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
++			  int link_id, u8 idx, bool pairwise, const u8 *mac,
++			  struct key_params *params)
++{
++	return ieee80211_add_key(wiphy, wdev->netdev, idx, pairwise, mac, params);
++}
++
++static int atbm73_del_key(struct wiphy *wiphy, struct wireless_dev *wdev,
++			  int link_id, u8 idx, bool pairwise, const u8 *mac)
++{
++	return ieee80211_del_key(wiphy, wdev->netdev, idx, pairwise, mac);
++}
++
++static int atbm73_get_key(struct wiphy *wiphy, struct wireless_dev *wdev,
++			  int link_id, u8 idx, bool pairwise, const u8 *mac,
++			  void *cookie,
++			  void (*callback)(void *cookie, struct key_params *))
++{
++	return ieee80211_get_key(wiphy, wdev->netdev, idx, pairwise, mac, cookie,
++				 callback);
++}
++
++static int atbm73_default_key(struct wiphy *wiphy, struct net_device *dev,
++			      int link_id, u8 idx, bool uni, bool multi)
++{
++	return ieee80211_config_default_key(wiphy, dev, idx, uni, multi);
++}
++
++static int atbm73_default_mgmt_key(struct wiphy *wiphy,
++				   struct wireless_dev *wdev, int link_id,
++				   u8 idx)
++{
++	return ieee80211_config_default_mgmt_key(wiphy, wdev->netdev, idx);
++}
++
++static int atbm73_change_beacon(struct wiphy *wiphy, struct net_device *dev,
++				struct cfg80211_ap_update *params)
++{
++	return ieee80211_change_beacon(wiphy, dev, &params->beacon);
++}
++
++static int atbm73_stop_ap(struct wiphy *wiphy, struct net_device *dev,
++			  unsigned int link_id)
++{
++	return ieee80211_del_beacon(wiphy, dev, link_id);
++}
++
++static int atbm73_add_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++			      const u8 *mac, struct station_parameters *params)
++{
++	return ieee80211_add_station(wiphy, wdev->netdev, mac, params);
++}
++
++static int atbm73_del_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++			      struct station_del_parameters *params)
++{
++	return ieee80211_del_station(wiphy, wdev->netdev, params);
++}
++
++static int atbm73_change_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++				 const u8 *mac,
++				 struct station_parameters *params)
++{
++	return ieee80211_change_station(wiphy, wdev->netdev, mac, params);
++}
++
++static int atbm73_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++			      const u8 *mac, struct station_info *sinfo)
++{
++	return ieee80211_get_station(wiphy, wdev->netdev, mac, sinfo);
++}
++
++static int atbm73_dump_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++			       int idx, u8 *mac, struct station_info *sinfo)
++{
++	return ieee80211_dump_station(wiphy, wdev->netdev, idx, mac, sinfo);
++}
++
++static int atbm73_set_monitor_channel(struct wiphy *wiphy,
++				      struct net_device *dev,
++				      struct cfg80211_chan_def *chandef)
++{
++	return ieee80211_set_monitor_channel(wiphy, chandef);
++}
++
++static int atbm73_set_wiphy_params(struct wiphy *wiphy, int radio_idx,
++				   u32 changed)
++{
++	return ieee80211_set_wiphy_params(wiphy, changed);
++}
++
++#define ieee80211_add_key			atbm73_add_key
++#define ieee80211_del_key			atbm73_del_key
++#define ieee80211_get_key			atbm73_get_key
++#define ieee80211_config_default_key		atbm73_default_key
++#define ieee80211_config_default_mgmt_key	atbm73_default_mgmt_key
++#define ieee80211_change_beacon			atbm73_change_beacon
++#define ieee80211_del_beacon			atbm73_stop_ap
++#define ieee80211_add_station			atbm73_add_station
++#define ieee80211_del_station			atbm73_del_station
++#define ieee80211_change_station		atbm73_change_station
++#define ieee80211_get_station			atbm73_get_station
++#define ieee80211_dump_station			atbm73_dump_station
++#define ieee80211_set_monitor_channel		atbm73_set_monitor_channel
++#define ieee80211_set_wiphy_params		atbm73_set_wiphy_params
++
++#ifdef CONFIG_ATBM_SUPPORT_P2P
++static int atbm73_remain_on_channel(struct wiphy *wiphy,
++				    struct wireless_dev *wdev,
++				    struct ieee80211_channel *chan,
++				    unsigned int duration, u64 cookie,
++				    const u8 *rx_addr)
++{
++	return ieee80211_remain_on_channel(wiphy, wdev, chan, duration, &cookie);
++}
++
++static int atbm73_cancel_remain_on_channel(struct wiphy *wiphy,
++					   struct wireless_dev *wdev,
++					   u64 cookie)
++{
++	return ieee80211_cancel_remain_on_channel(wiphy, wdev,
++						  atbm_cookie_to_own(cookie));
++}
++
++static int atbm73_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
++			  struct cfg80211_mgmt_tx_params *params, u64 cookie)
++{
++	return ieee80211_mgmt_tx(wiphy, wdev, params, &cookie);
++}
++
++static int atbm73_mgmt_tx_cancel_wait(struct wiphy *wiphy,
++				      struct wireless_dev *wdev, u64 cookie)
++{
++	return ieee80211_mgmt_tx_cancel_wait(wiphy, wdev,
++					     atbm_cookie_to_own(cookie));
++}
++
++#define ieee80211_remain_on_channel		atbm73_remain_on_channel
++#define ieee80211_cancel_remain_on_channel	atbm73_cancel_remain_on_channel
++#define ieee80211_mgmt_tx			atbm73_mgmt_tx
++#define ieee80211_mgmt_tx_cancel_wait		atbm73_mgmt_tx_cancel_wait
++#endif
++
++#endif /* 7.3 */
+diff --git a/hal_apollo/mac80211/mlme.c b/hal_apollo/mac80211/mlme.c
+index 68c3832..8d6b743 100644
+--- a/hal_apollo/mac80211/mlme.c
++++ b/hal_apollo/mac80211/mlme.c
+@@ -4032,6 +4032,10 @@ static void ieee80211_mgd_assoc_rx_resp(struct ieee80211_work* wk,struct atbm_ie
+ 	atbm_wdev_lock(wdev);
+ 	cfg80211_rx_assoc_resp(wk->sdata->dev,wk->assoc.bss,(u8*)mgmt,len);
+ 	atbm_wdev_unlock(wdev);
++#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(7,3,0))
++	atbm_wdev_lock(wdev);
++	atbm_rx_assoc_resp(wk->sdata->dev,wk->assoc.bss,(u8*)mgmt,len);
++	atbm_wdev_unlock(wdev);
+ #elif (LINUX_VERSION_CODE > KERNEL_VERSION(5,0,0))
+ 	atbm_wdev_lock(wdev);
+ 	cfg80211_rx_assoc_resp(wk->sdata->dev,wk->assoc.bss,(u8*)mgmt,len, -1, NULL, 0);
+@@ -4849,20 +4853,20 @@ int ieee80211_mgd_disassoc(struct ieee80211_sub_if_data *sdata,
+ 	 * to cfg80211 while that's in a locked section already
+ 	 * trying to tell us that the user wants to disconnect.
+ 	 */
+-	if (ifmgd->associated != req->bss) {
++	if (!atbm_disassoc_is_bss(req, ifmgd->associated)) {
+ 		mutex_unlock(&ifmgd->mtx);
+ 		return -ENOLINK;
+ 	}
+ 
+ 	atbm_printk_mgmt( "%s: disassociating from %pM by local choice (reason=%d)\n",
+-	       sdata->name, req->bss->bssid, req->reason_code);
++	       sdata->name, atbm_disassoc_bssid(req), req->reason_code);
+ 
+-	memcpy(bssid, req->bss->bssid, ETH_ALEN);
++	memcpy(bssid, atbm_disassoc_bssid(req), ETH_ALEN);
+ 	ieee80211_set_disassoc(sdata, false, true);
+ 
+ 	mutex_unlock(&ifmgd->mtx);
+ 
+-	ieee80211_send_deauth_disassoc(sdata, req->bss->bssid,
++	ieee80211_send_deauth_disassoc(sdata, atbm_disassoc_bssid(req),
+ 			IEEE80211_STYPE_DISASSOC, req->reason_code,
+ 			cookie, !req->local_state_change);
+ 	sta_info_flush(sdata->local, sdata);
+diff --git a/hal_apollo/main.c b/hal_apollo/main.c
+index d35e36c..544c00a 100755
+--- a/hal_apollo/main.c
++++ b/hal_apollo/main.c
+@@ -64,7 +64,7 @@
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0))
+ 
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver); 
++MODULE_IMPORT_NS(ATBM_VFS_INTERNAL); 
+ #endif
+ 
+ MODULE_AUTHOR("wifi_software <wifi_software@altobeam.com>");
+diff --git a/hal_apollo/util.c b/hal_apollo/util.c
+index 5e02a33..c58c36f 100644
+--- a/hal_apollo/util.c
++++ b/hal_apollo/util.c
+@@ -213,15 +213,15 @@ void atbm_xmit_linearize(struct atbm_common	*hw_priv,
+ 			
+ 			skb_frag_t *frag = &skb_shinfo(skb)->frags[sg];
+ #if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 4, 0))
+-			memcpy(xmit,page_address(frag->bv_page) + frag->bv_offset,frag->bv_len);
++			memcpy(xmit,skb_frag_address(frag),skb_frag_size(frag));
+ #elif (LINUX_VERSION_CODE < KERNEL_VERSION(3, 2, 0))		
+ 			memcpy(xmit,page_address(frag->page) + frag->page_offset,frag->size);
+ #else
+ 			memcpy(xmit,page_address(frag->page.p) + frag->page_offset,frag->size);
+ #endif
+ #if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 4, 0))
+-			xmit += frag->bv_len;
+-			sg_len += frag->bv_len;
++			xmit += skb_frag_size(frag);
++			sg_len += skb_frag_size(frag);
+ #else
+ 			xmit += frag->size;
+ 			sg_len += frag->size;
+diff --git a/include/asm/unaligned.h b/include/asm/unaligned.h
+new file mode 100644
+index 0000000..6cf7beb
+--- /dev/null
++++ b/include/asm/unaligned.h
+@@ -0,0 +1,7 @@
++/* asm/unaligned.h moved to linux/unaligned.h in Linux 6.12 */
++#include <linux/version.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
++#include <linux/unaligned.h>
++#else
++#include_next <asm/unaligned.h>
++#endif
+diff --git a/include/linux/compat-2.6.h b/include/linux/compat-2.6.h
+index 2c4b2e4..ce97579 100644
+--- a/include/linux/compat-2.6.h
++++ b/include/linux/compat-2.6.h
+@@ -46,4 +46,5 @@
+ #include <linux/compat-3.5.h>
+ #include <linux/compat-3.8.h>
+ #include <linux/compat-3.10.h>
++#include <linux/compat-7.3.h>
+ #endif /* LINUX_26_COMPAT_H */
+diff --git a/include/linux/compat-7.3.h b/include/linux/compat-7.3.h
+new file mode 100644
+index 0000000..bbce77f
+--- /dev/null
++++ b/include/linux/compat-7.3.h
+@@ -0,0 +1,136 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef LINUX_7_3_COMPAT_H
++#define LINUX_7_3_COMPAT_H
++
++/*
++ * What changed for this driver between Linux 6.3 and 7.3. An older kernel gets
++ * the names it had before, so its code does not change.
++ */
++
++#include <linux/version.h>
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
++#define ATBM_CRYPTO_INTERNAL	"CRYPTO_INTERNAL"
++#define ATBM_VFS_INTERNAL	"VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver"
++#else
++#define ATBM_CRYPTO_INTERNAL	CRYPTO_INTERNAL
++#define ATBM_VFS_INTERNAL	VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver
++#endif
++
++/* The wiphy lock took over from the lock of each wireless device. */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0)
++#define ATBM_WDEV_MTX(wdev)	(&(wdev)->wiphy->mtx)
++#else
++#define ATBM_WDEV_MTX(wdev)	(&(wdev)->mtx)
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
++
++#define atbm_set_cookie(cookie, val)	(*(cookie) = (val))
++#define atbm_class_create(name)		class_create(THIS_MODULE, name)
++#define ATBM_REMOVE_T			int
++#define ATBM_REMOVE_OK			0
++#define atbm_link_sta(params)		(params)
++#define atbm_disassoc_bssid(req)	((req)->bss->bssid)
++#define atbm_disassoc_is_bss(req, cbss)	((cbss) == (req)->bss)
++
++#else
++
++#include <linux/string.h>
++#include <linux/random.h>
++#include <linux/fs.h>
++#include <linux/fs_struct.h>
++#include <linux/timer.h>
++#include <linux/netdevice.h>
++#include <linux/etherdevice.h>
++#include <linux/ieee80211.h>
++#include <net/cfg80211.h>
++
++#define del_timer(t)			timer_delete(t)
++#define del_timer_sync(t)		timer_delete_sync(t)
++#define from_timer(var, t, field)	timer_container_of(var, t, field)
++#define strlcpy(d, s, n)		strscpy(d, s, n)
++#define prandom_u32()			get_random_u32()
++#define netif_rx_ni(skb)		netif_rx(skb)
++
++/* Up to the action code: category and code have a byte each after the header. */
++#undef IEEE80211_MIN_ACTION_SIZE
++#define IEEE80211_MIN_ACTION_SIZE	(offsetof(struct ieee80211_mgmt, u.action) + 1)
++
++#define atbm_class_create(name)		class_create(name)
++/* remove of a platform driver returns nothing now */
++#define ATBM_REMOVE_T			void
++#define ATBM_REMOVE_OK
++
++#define atbm_link_sta(params)		(&(params)->link_sta_params)
++#define atbm_disassoc_bssid(req)	((req)->ap_addr)
++
++static inline bool atbm_disassoc_is_bss(struct cfg80211_disassoc_request *req,
++					struct cfg80211_bss *cbss)
++{
++	return cbss && ether_addr_equal(cbss->bssid, req->ap_addr);
++}
++
++#define cfg80211_new_sta(dev, addr, sinfo, gfp) \
++	cfg80211_new_sta((dev)->ieee80211_ptr, addr, sinfo, gfp)
++#define cfg80211_del_sta(dev, addr, gfp) \
++	cfg80211_del_sta((dev)->ieee80211_ptr, addr, gfp)
++#define cfg80211_rx_spurious_frame(dev, addr, gfp) \
++	cfg80211_rx_spurious_frame(dev, addr, -1, gfp)
++#define ieee80211_amsdu_to_8023s(skb, list, addr, iftype, room, da, sa) \
++	ieee80211_amsdu_to_8023s(skb, list, addr, iftype, room, da, sa, 0)
++
++static inline void cfg80211_assoc_timeout(struct net_device *dev,
++					  struct cfg80211_bss *bss)
++{
++	struct cfg80211_assoc_failure data = {
++		.bss[0] = bss,
++		.timeout = true,
++	};
++
++	cfg80211_assoc_failure(dev, &data);
++}
++
++static inline void atbm_rx_assoc_resp(struct net_device *dev,
++				      struct cfg80211_bss *bss,
++				      const u8 *buf, size_t len)
++{
++	struct cfg80211_rx_assoc_resp_data data = {
++		.buf = buf,
++		.len = len,
++		.uapsd_queues = -1,
++		.links[0].bss = bss,
++	};
++
++	cfg80211_rx_assoc_resp(dev, &data);
++}
++
++/*
++ * cfg80211 now chooses the cookie of a transmit or an off-channel request. The
++ * driver still numbers them itself, and this keeps the pairs.
++ */
++void atbm_set_cookie(const u64 *user, u64 own);
++u64 atbm_cookie_to_user(u64 own);
++u64 atbm_cookie_to_own(u64 user);
++
++#define cfg80211_mgmt_tx_status(wdev, cookie, buf, len, ack, gfp) \
++	cfg80211_mgmt_tx_status(wdev, atbm_cookie_to_user(cookie), buf, len, ack, gfp)
++#define cfg80211_ready_on_channel(wdev, cookie, chan, duration, gfp) \
++	cfg80211_ready_on_channel(wdev, atbm_cookie_to_user(cookie), chan, duration, gfp)
++#define cfg80211_remain_on_channel_expired(wdev, cookie, chan, gfp) \
++	cfg80211_remain_on_channel_expired(wdev, atbm_cookie_to_user(cookie), chan, gfp)
++
++/* A kernel thread, as USB and SDIO probes run in, sees an empty root now. */
++static inline struct file *atbm_filp_open(const char *path, int flags, umode_t mode)
++{
++	struct file *fp = ERR_PTR(-ENOENT);
++
++	scoped_with_init_fs()
++		fp = filp_open(path, flags, mode);
++
++	return fp;
++}
++#define filp_open(path, flags, mode)	atbm_filp_open(path, flags, mode)
++
++#endif /* 7.3 */
++#endif /* LINUX_7_3_COMPAT_H */
+diff --git a/include/net/atbm_mac80211.h b/include/net/atbm_mac80211.h
+index 6af4f3f..ff00392 100644
+--- a/include/net/atbm_mac80211.h
++++ b/include/net/atbm_mac80211.h
+@@ -4845,15 +4845,15 @@ ieee80211_vif_type_p2p(struct ieee80211_vif *vif)
+ static inline void atbm_wdev_lock(struct wireless_dev *wdev)
+ 	__acquires(wdev)
+ {
+-	mutex_lock(&wdev->mtx);
+-	__acquire(wdev->mtx);
++	mutex_lock(ATBM_WDEV_MTX(wdev));
++	__acquire(ATBM_WDEV_MTX(wdev));
+ }
+ 
+ static inline void atbm_wdev_unlock(struct wireless_dev *wdev)
+ 	__releases(wdev)
+ {
+-	__release(wdev->mtx);
+-	mutex_unlock(&wdev->mtx);
++	__release(ATBM_WDEV_MTX(wdev));
++	mutex_unlock(ATBM_WDEV_MTX(wdev));
+ }
+ #ifdef CONFIG_ATBM_MAC80211_NO_USE
+ void ieee80211_enable_rssi_reports(struct ieee80211_vif *vif,
+-- 
+2.53.0
+

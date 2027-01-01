@@ -1,0 +1,470 @@
+From 956cc4320ae56bb52c8ce887154027b12419142f Mon Sep 17 00:00:00 2001
+From: Dmitry Ermakov <7954832+dimerr@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:06:45 +0000
+Subject: [PATCH] Build for Linux 7.3
+
+The calls and types that changed in cfg80211 and mac80211 since 6.7 are in
+aic_compat_7_3.h and rwnx_cfg_7_3.h. An older kernel gets the same code as
+before.
+---
+ aic8800_fdrv/Makefile            |   5 +-
+ aic8800_fdrv/aic_compat_7_3.h    | 101 +++++++++++++++
+ aic8800_fdrv/rwnx_cfg_7_3.h      | 205 +++++++++++++++++++++++++++++++
+ aic8800_fdrv/rwnx_main.c         |   9 +-
+ aic8800_fdrv/rwnx_tdls.c         |  10 +-
+ aic8800_fdrv/rwnx_tx.c           |   2 +-
+ aic_load_fw/Makefile             |   1 +
+ aic_load_fw/aic_bluetooth_main.c |   2 +-
+ 8 files changed, 322 insertions(+), 13 deletions(-)
+ create mode 100644 aic8800_fdrv/aic_compat_7_3.h
+ create mode 100644 aic8800_fdrv/rwnx_cfg_7_3.h
+
+diff --git a/aic8800_fdrv/Makefile b/aic8800_fdrv/Makefile
+index 167b3c2..30953aa 100755
+--- a/aic8800_fdrv/Makefile
++++ b/aic8800_fdrv/Makefile
+@@ -1,5 +1,6 @@
+-EXTRA_CFLAGS += $(USER_EXTRA_CFLAGS)
+-EXTRA_CFLAGS += -Wno-implicit-fallthrough
++ccflags-y += $(USER_EXTRA_CFLAGS)
++ccflags-y += -Wno-implicit-fallthrough
++ccflags-y += -include $(src)/aic_compat_7_3.h
+ #EXTRA_CFLAGS += -Wno-unused-variable
+ 
+ RWNX_VERS_NUM := 6.4.3.0
+diff --git a/aic8800_fdrv/aic_compat_7_3.h b/aic8800_fdrv/aic_compat_7_3.h
+new file mode 100644
+index 0000000..97008e7
+--- /dev/null
++++ b/aic8800_fdrv/aic_compat_7_3.h
+@@ -0,0 +1,101 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef AIC_COMPAT_7_3_H
++#define AIC_COMPAT_7_3_H
++
++/*
++ * What changed for this driver between Linux 6.7 and 7.3. The Makefiles include
++ * it before every file, and an older kernel gets the names it had before, so
++ * its code does not change.
++ */
++
++#include <linux/version.h>
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
++#define AIC_VFS_INTERNAL "VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver"
++#else
++#define AIC_VFS_INTERNAL VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
++
++#define rwnx_set_cookie(cookie, val)	(*(cookie) = (val))
++#define RWNX_OWN_COOKIE(name)		u64 name
++#define rwnx_tdls_resp(mgmt)		((mgmt)->u.action.u.tdls_discover_resp)
++#define rwnx_tdls_action_code(mgmt)	(rwnx_tdls_resp(mgmt).action_code)
++#define RWNX_TDLS_RESP_SIZE(mgmt)	(1 + sizeof(rwnx_tdls_resp(mgmt)))
++
++#else
++
++#include <linux/string.h>
++#include <linux/fs.h>
++#include <linux/fs_struct.h>
++#include <linux/timer.h>
++#include <linux/hardirq.h>
++#include <linux/device.h>
++#include <linux/ieee80211.h>
++#include <net/cfg80211.h>
++
++#define del_timer(t)			timer_delete(t)
++#define del_timer_sync(t)		timer_delete_sync(t)
++#define from_timer(var, t, field)	timer_container_of(var, t, field)
++#define in_irq()			in_hardirq()
++#define strncpy(d, s, n)		strscpy_pad(d, s, n)
++
++#define rwnx_tdls_resp(mgmt)		((mgmt)->u.action.tdls_discover_resp)
++#define rwnx_tdls_action_code(mgmt)	((mgmt)->u.action.action_code)
++#define RWNX_TDLS_RESP_SIZE(mgmt)	(2 + sizeof(rwnx_tdls_resp(mgmt)))
++
++#define wakeup_source_create(name)	wakeup_source_register(NULL, name)
++#define wakeup_source_add(ws)		do { } while (0)
++#define wakeup_source_remove(ws)	do { } while (0)
++#define wakeup_source_destroy(ws)	wakeup_source_unregister(ws)
++
++#define cfg80211_new_sta(dev, addr, sinfo, gfp) \
++	cfg80211_new_sta((dev)->ieee80211_ptr, addr, sinfo, gfp)
++#define cfg80211_del_sta(dev, addr, gfp) \
++	cfg80211_del_sta((dev)->ieee80211_ptr, addr, gfp)
++#define cfg80211_rx_spurious_frame(dev, addr, gfp) \
++	cfg80211_rx_spurious_frame(dev, addr, -1, gfp)
++#define cfg80211_rx_unexpected_4addr_frame(dev, addr, gfp) \
++	cfg80211_rx_unexpected_4addr_frame(dev, addr, -1, gfp)
++#define cfg80211_cac_event(dev, chandef, event, gfp) \
++	cfg80211_cac_event(dev, chandef, event, gfp, 0)
++/* the driver passes a mask of the punctured channels as well, always 0 */
++#define cfg80211_ch_switch_notify(dev, chandef, link, punct) \
++	cfg80211_ch_switch_notify(dev, chandef, link)
++#define cfg80211_ch_switch_started_notify(dev, chandef, link, count, quiet, punct) \
++	cfg80211_ch_switch_started_notify(dev, chandef, link, count, quiet)
++
++/*
++ * cfg80211 now chooses the cookie of a transmit, a probe or an off-channel
++ * request. The driver still numbers them itself, and this keeps the pairs.
++ */
++void rwnx_set_cookie(const u64 *user, u64 own);
++u64 rwnx_cookie_to_user(u64 own);
++u64 rwnx_cookie_to_own(u64 user);
++/* a request of the driver's own, which nobody hears of */
++#define RWNX_OWN_COOKIE(name)		u64 name = 0
++
++#define cfg80211_probe_status(dev, mac, cookie, acked, sig, valid, gfp) \
++	cfg80211_probe_status(dev, mac, rwnx_cookie_to_user(cookie), -1, acked, sig, valid, gfp)
++#define cfg80211_mgmt_tx_status(wdev, cookie, buf, len, ack, gfp) \
++	cfg80211_mgmt_tx_status(wdev, rwnx_cookie_to_user(cookie), buf, len, ack, gfp)
++#define cfg80211_ready_on_channel(wdev, cookie, chan, duration, gfp) \
++	cfg80211_ready_on_channel(wdev, rwnx_cookie_to_user(cookie), chan, duration, gfp)
++#define cfg80211_remain_on_channel_expired(wdev, cookie, chan, gfp) \
++	cfg80211_remain_on_channel_expired(wdev, rwnx_cookie_to_user(cookie), chan, gfp)
++
++/* A kernel thread, as USB and SDIO probes run in, sees an empty root now. */
++static inline struct file *rwnx_filp_open(const char *path, int flags, umode_t mode)
++{
++	struct file *fp = ERR_PTR(-ENOENT);
++
++	scoped_with_init_fs()
++		fp = filp_open(path, flags, mode);
++
++	return fp;
++}
++#define filp_open(path, flags, mode)	rwnx_filp_open(path, flags, mode)
++
++#endif /* 7.3 */
++#endif /* AIC_COMPAT_7_3_H */
+diff --git a/aic8800_fdrv/rwnx_cfg_7_3.h b/aic8800_fdrv/rwnx_cfg_7_3.h
+new file mode 100644
+index 0000000..27efc04
+--- /dev/null
++++ b/aic8800_fdrv/rwnx_cfg_7_3.h
+@@ -0,0 +1,205 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * cfg80211 operations of Linux 7.3 on top of the ones in rwnx_main.c, which
++ * includes this file once, before its table. Most of them take the wireless
++ * device now.
++ */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 3, 0)
++
++#define RWNX_COOKIES	32
++
++static struct {
++	u64 user;
++	u64 own;
++} rwnx_cookies[RWNX_COOKIES];
++static unsigned int rwnx_cookie_next;
++static DEFINE_SPINLOCK(rwnx_cookie_lock);
++
++void rwnx_set_cookie(const u64 *user, u64 own)
++{
++	unsigned long flags;
++	int i;
++
++	spin_lock_irqsave(&rwnx_cookie_lock, flags);
++	/* an skb's address or a counter comes back, and only its last request counts */
++	for (i = 0; i < RWNX_COOKIES; i++)
++		if (rwnx_cookies[i].own == own)
++			rwnx_cookies[i].own = rwnx_cookies[i].user = 0;
++	i = rwnx_cookie_next++ % RWNX_COOKIES;
++	rwnx_cookies[i].user = *user;
++	rwnx_cookies[i].own = own;
++	spin_unlock_irqrestore(&rwnx_cookie_lock, flags);
++}
++
++u64 rwnx_cookie_to_user(u64 own)
++{
++	unsigned long flags;
++	u64 ret = own;
++	int i;
++
++	spin_lock_irqsave(&rwnx_cookie_lock, flags);
++	for (i = 0; i < RWNX_COOKIES; i++)
++		if (rwnx_cookies[i].own == own)
++			ret = rwnx_cookies[i].user;
++	spin_unlock_irqrestore(&rwnx_cookie_lock, flags);
++	return ret;
++}
++
++u64 rwnx_cookie_to_own(u64 user)
++{
++	unsigned long flags;
++	u64 ret = user;
++	int i;
++
++	spin_lock_irqsave(&rwnx_cookie_lock, flags);
++	for (i = 0; i < RWNX_COOKIES; i++)
++		if (rwnx_cookies[i].user == user)
++			ret = rwnx_cookies[i].own;
++	spin_unlock_irqrestore(&rwnx_cookie_lock, flags);
++	return ret;
++}
++
++static int rwnx73_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
++			  int link_id, u8 idx, bool pairwise, const u8 *mac,
++			  struct key_params *params)
++{
++	return rwnx_cfg80211_add_key(wiphy, wdev->netdev, link_id, idx,
++				     pairwise, mac, params);
++}
++
++static int rwnx73_get_key(struct wiphy *wiphy, struct wireless_dev *wdev,
++			  int link_id, u8 idx, bool pairwise, const u8 *mac,
++			  void *cookie, void (*callback)(void *cookie,
++			  struct key_params *))
++{
++	return rwnx_cfg80211_get_key(wiphy, wdev->netdev, link_id, idx,
++				     pairwise, mac, cookie, callback);
++}
++
++static int rwnx73_del_key(struct wiphy *wiphy, struct wireless_dev *wdev,
++			  int link_id, u8 idx, bool pairwise, const u8 *mac)
++{
++	return rwnx_cfg80211_del_key(wiphy, wdev->netdev, link_id, idx,
++				     pairwise, mac);
++}
++
++static int rwnx73_set_default_mgmt_key(struct wiphy *wiphy,
++				       struct wireless_dev *wdev, int link_id,
++				       u8 idx)
++{
++	return rwnx_cfg80211_set_default_mgmt_key(wiphy, wdev->netdev, link_id,
++						  idx);
++}
++
++static int rwnx73_add_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++			      const u8 *mac, struct station_parameters *params)
++{
++	return rwnx_cfg80211_add_station(wiphy, wdev->netdev, mac, params);
++}
++
++static int rwnx73_del_station_compat(struct wiphy *wiphy,
++				     struct wireless_dev *wdev,
++				     struct station_del_parameters *params)
++{
++	return rwnx_cfg80211_del_station_compat(wiphy, wdev->netdev, params);
++}
++
++static int rwnx73_change_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++				 const u8 *mac,
++				 struct station_parameters *params)
++{
++	return rwnx_cfg80211_change_station(wiphy, wdev->netdev, mac, params);
++}
++
++static int rwnx73_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++			      const u8 *mac, struct station_info *sinfo)
++{
++	return rwnx_cfg80211_get_station(wiphy, wdev->netdev, mac, sinfo);
++}
++
++static int rwnx73_dump_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++			       int idx, u8 *mac, struct station_info *sinfo)
++{
++	return rwnx_cfg80211_dump_station(wiphy, wdev->netdev, idx, mac, sinfo);
++}
++
++static int rwnx73_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
++			  struct cfg80211_mgmt_tx_params *params, u64 cookie)
++{
++	return rwnx_cfg80211_mgmt_tx(wiphy, wdev, params, &cookie);
++}
++
++static int rwnx73_set_monitor_channel(struct wiphy *wiphy,
++				      struct net_device *dev,
++				      struct cfg80211_chan_def *chandef)
++{
++	return rwnx_cfg80211_set_monitor_channel(wiphy, chandef);
++}
++
++static int rwnx73_probe_client(struct wiphy *wiphy, struct net_device *dev,
++			       const u8 *peer, u64 cookie)
++{
++	return rwnx_cfg80211_probe_client(wiphy, dev, peer, &cookie);
++}
++
++static int rwnx73_set_wiphy_params(struct wiphy *wiphy, int radio_idx,
++				   u32 changed)
++{
++	return rwnx_cfg80211_set_wiphy_params(wiphy, changed);
++}
++
++static int rwnx73_set_tx_power(struct wiphy *wiphy, struct wireless_dev *wdev,
++			       int radio_idx,
++			       enum nl80211_tx_power_setting type, int mbm)
++{
++	return rwnx_cfg80211_set_tx_power(wiphy, wdev, type, mbm);
++}
++
++static int rwnx73_remain_on_channel(struct wiphy *wiphy,
++				    struct wireless_dev *wdev,
++				    struct ieee80211_channel *chan,
++				    unsigned int duration, u64 cookie,
++				    const u8 *rx_addr)
++{
++	return rwnx_cfg80211_remain_on_channel(wiphy, wdev, chan, duration,
++					       &cookie);
++}
++
++static int rwnx73_cancel_remain_on_channel(struct wiphy *wiphy,
++					   struct wireless_dev *wdev,
++					   u64 cookie)
++{
++	return rwnx_cfg80211_cancel_remain_on_channel(wiphy, wdev,
++						      rwnx_cookie_to_own(cookie));
++}
++
++static int rwnx73_start_radar_detection(struct wiphy *wiphy,
++					struct net_device *dev,
++					struct cfg80211_chan_def *chandef,
++					u32 cac_time_ms, int link_id)
++{
++	return rwnx_cfg80211_start_radar_detection(wiphy, dev, chandef,
++						   cac_time_ms);
++}
++
++#define rwnx_cfg80211_add_key				rwnx73_add_key
++#define rwnx_cfg80211_get_key				rwnx73_get_key
++#define rwnx_cfg80211_del_key				rwnx73_del_key
++#define rwnx_cfg80211_set_default_mgmt_key		rwnx73_set_default_mgmt_key
++#define rwnx_cfg80211_add_station			rwnx73_add_station
++#define rwnx_cfg80211_del_station_compat		rwnx73_del_station_compat
++#define rwnx_cfg80211_change_station			rwnx73_change_station
++#define rwnx_cfg80211_get_station			rwnx73_get_station
++#define rwnx_cfg80211_dump_station			rwnx73_dump_station
++#define rwnx_cfg80211_mgmt_tx				rwnx73_mgmt_tx
++#define rwnx_cfg80211_set_monitor_channel		rwnx73_set_monitor_channel
++#define rwnx_cfg80211_probe_client			rwnx73_probe_client
++#define rwnx_cfg80211_set_wiphy_params			rwnx73_set_wiphy_params
++#define rwnx_cfg80211_set_tx_power			rwnx73_set_tx_power
++#define rwnx_cfg80211_remain_on_channel			rwnx73_remain_on_channel
++#define rwnx_cfg80211_cancel_remain_on_channel		rwnx73_cancel_remain_on_channel
++#define rwnx_cfg80211_start_radar_detection		rwnx73_start_radar_detection
++/* the operation has a new name */
++#define probe_client					probe_peer
++
++#endif /* 7.3 */
+diff --git a/aic8800_fdrv/rwnx_main.c b/aic8800_fdrv/rwnx_main.c
+index 514ae0a..6689359 100755
+--- a/aic8800_fdrv/rwnx_main.c
++++ b/aic8800_fdrv/rwnx_main.c
+@@ -3949,7 +3949,7 @@ int rwnx_cfg80211_probe_client(struct wiphy *wiphy, struct net_device *dev,
+     memcpy(vif->sta_probe.sta_mac_addr, peer, 6);
+     queue_work(vif->sta_probe.apmprobesta_wq, &vif->sta_probe.apmprobestaWork);
+ 
+-    *cookie = vif->sta_probe.probe_id;
++    rwnx_set_cookie(cookie, vif->sta_probe.probe_id);
+ 
+     return 0;
+ }
+@@ -4218,7 +4218,7 @@ rwnx_cfg80211_remain_on_channel_(struct wiphy *wiphy,
+     if (error == 0) {
+ 
+         /* Set the cookie value */
+-        *cookie = (u64)(rwnx_hw->roc_cookie_cnt);
++        rwnx_set_cookie(cookie, (u64)(rwnx_hw->roc_cookie_cnt));
+         if(roc_cfm.status) {
+             // failed to roc
+             rwnx_hw->roc_elem = NULL;
+@@ -4526,7 +4526,7 @@ static int rwnx_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+             return -EINVAL;
+         }
+     } else {
+-        u64 cookie;
++        RWNX_OWN_COOKIE(cookie);
+         int error;
+ 
+ 		AICWFDBG(LOGINFO, "mgmt rx remain on chan\n");
+@@ -5697,6 +5697,7 @@ static int rwnx_cfg80211_leave_mesh(struct wiphy *wiphy, struct net_device *dev)
+     return 0;
+ }
+ 
++#include "rwnx_cfg_7_3.h"
+ static struct cfg80211_ops rwnx_cfg80211_ops = {
+     .add_virtual_intf = rwnx_cfg80211_add_iface,
+     .del_virtual_intf = rwnx_cfg80211_del_iface,
+@@ -8590,7 +8591,7 @@ static void __exit rwnx_mod_exit(void)
+ module_init(rwnx_mod_init);
+ module_exit(rwnx_mod_exit);
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++MODULE_IMPORT_NS(AIC_VFS_INTERNAL);
+ #endif
+ MODULE_FIRMWARE(RWNX_CONFIG_FW_NAME);
+ 
+diff --git a/aic8800_fdrv/rwnx_tdls.c b/aic8800_fdrv/rwnx_tdls.c
+index ce400ce..08bbd39 100755
+--- a/aic8800_fdrv/rwnx_tdls.c
++++ b/aic8800_fdrv/rwnx_tdls.c
+@@ -115,11 +115,11 @@ rwnx_prep_tdls_direct(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_vif,
+ 
+     switch (action_code) {
+     case WLAN_PUB_ACTION_TDLS_DISCOVER_RES:
+-        skb_put(skb, 1 + sizeof(mgmt->u.action.u.tdls_discover_resp));
++        skb_put(skb, RWNX_TDLS_RESP_SIZE(mgmt));
+         mgmt->u.action.category = WLAN_CATEGORY_PUBLIC;
+-        mgmt->u.action.u.tdls_discover_resp.action_code = WLAN_PUB_ACTION_TDLS_DISCOVER_RES;
+-        mgmt->u.action.u.tdls_discover_resp.dialog_token = dialog_token;
+-        mgmt->u.action.u.tdls_discover_resp.capability =
++        rwnx_tdls_action_code(mgmt) = WLAN_PUB_ACTION_TDLS_DISCOVER_RES;
++        rwnx_tdls_resp(mgmt).dialog_token = dialog_token;
++        rwnx_tdls_resp(mgmt).capability =
+             cpu_to_le16(rwnx_get_tdls_sta_capab(rwnx_vif, status_code));
+         break;
+     default:
+@@ -760,7 +760,7 @@ rwnx_tdls_send_mgmt_packet_data(struct rwnx_hw *rwnx_hw, struct rwnx_vif *rwnx_v
+                       initiator, extra_ies, extra_ies_len, oper_class, chandef);
+ 
+     if (action_code == WLAN_PUB_ACTION_TDLS_DISCOVER_RES) {
+-        u64 cookie;
++        RWNX_OWN_COOKIE(cookie);
+         #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
+         struct cfg80211_mgmt_tx_params params;
+ 
+diff --git a/aic8800_fdrv/rwnx_tx.c b/aic8800_fdrv/rwnx_tx.c
+index d7b9a40..9c56856 100755
+--- a/aic8800_fdrv/rwnx_tx.c
++++ b/aic8800_fdrv/rwnx_tx.c
+@@ -1702,7 +1702,7 @@ int rwnx_start_mgmt_xmit(struct rwnx_vif *vif, struct rwnx_sta *sta,
+         return -ENOMEM;
+     }
+ 
+-    *cookie = (unsigned long)skb;
++    rwnx_set_cookie(cookie, (unsigned long)skb);
+ 
+     /*
+      * Move skb->data pointer in order to reserve room for rwnx_txhdr
+diff --git a/aic_load_fw/Makefile b/aic_load_fw/Makefile
+index 482318c..f531c7e 100755
+--- a/aic_load_fw/Makefile
++++ b/aic_load_fw/Makefile
+@@ -28,6 +28,7 @@ MODULE_NAME = aic_load_fw
+ # export CONFIG_AIC_FW_PATH
+ 
+ ifeq ($(CONFIG_USB_SUPPORT), y)
++ccflags-y += -include $(src)/../aic8800_fdrv/aic_compat_7_3.h
+ ccflags-y += -DAICWF_USB_SUPPORT
+ endif
+ ccflags-$(CONFIG_RFTEST) += -DCONFIG_RFTEST
+diff --git a/aic_load_fw/aic_bluetooth_main.c b/aic_load_fw/aic_bluetooth_main.c
+index be05052..4dcf5d5 100755
+--- a/aic_load_fw/aic_bluetooth_main.c
++++ b/aic_load_fw/aic_bluetooth_main.c
+@@ -70,7 +70,7 @@ module_init(aic_bluetooth_mod_init);
+ module_exit(aic_bluetooth_mod_exit);
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
++MODULE_IMPORT_NS(AIC_VFS_INTERNAL);
+ #endif
+ 
+ MODULE_FIRMWARE(DRV_CONFIG_FW_NAME);
+-- 
+2.53.0
+
