@@ -25,10 +25,11 @@ start() {
 	fi
 	grep -q '^/dev/zram0 ' /proc/swaps && return 0
 
-	# Half of what Linux has, uncompressed. lzo-rle is built into the kernel;
-	# the RAM it takes is the compressed size, and only while pages are in it.
+	# Half of what Linux has, uncompressed; the RAM it takes is the compressed
+	# size, and only while pages are in it. lzo-rle only where the kernel lists
+	# it: 3.10 takes any name here and then refuses the size.
 	size=$(awk '/^MemTotal:/ { print int($2 / 2) }' /proc/meminfo)
-	echo lzo-rle > $dev/comp_algorithm 2>/dev/null
+	grep -qw lzo-rle $dev/comp_algorithm && echo lzo-rle > $dev/comp_algorithm
 	echo "${size}K" > $dev/disksize || return 1
 	mkswap /dev/zram0 > /dev/null && swapon -p 100 /dev/zram0 || return 1
 	# Swap rather than drop the page cache, which holds the code being run.
@@ -39,7 +40,8 @@ start() {
 stop() {
 	command -v swapoff > /dev/null || return 0
 	if grep -q '^/dev/zram0 ' /proc/swaps; then
-		swapoff /dev/zram0
+		# A device that is set up refuses a new size: empty it for the next start.
+		swapoff /dev/zram0 && echo 1 > $dev/reset
 	fi
 }
 
