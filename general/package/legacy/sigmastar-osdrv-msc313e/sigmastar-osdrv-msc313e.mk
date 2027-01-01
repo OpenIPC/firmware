@@ -75,10 +75,18 @@ define SIGMASTAR_OSDRV_MSC313E_INSTALL_TARGET_CMDS
 		$(addprefix $(TARGET_DIR)/lib/,libOMX_AVQE_A.so libOMX_IJPE.so); do \
 		python3 $(GLIBC_COMPAT_PKGDIR)/rename-import.py $$lib mmap mm32 || exit 1; \
 	done
-	# libcamera never closes the epoll descriptor it watches /dev/isp with, so
-	# each settings reload left one more open.
-	python3 $(SIGMASTAR_OSDRV_MSC313E_PKGDIR)/close-isp-epoll.py \
-		$(TARGET_DIR)/usr/lib/libcamera.so
+	# A crash during the start, a main stream that sometimes never starts, and a
+	# descriptor left open by each reload: all three are in the vendor's code.
+	# This checks the whole file, so it goes before the import is renamed below.
+	python3 $(SIGMASTAR_OSDRV_MSC313E_PKGDIR)/patch-vendor-code.py \
+		$(TARGET_DIR)/usr/lib/libcamera.so $(TARGET_DIR)/lib/libOMX_VSRC.so
+	# The vendor's threads name themselves through the handle pthread_create()
+	# stores, and musl may store it only after the thread has started.
+	for lib in $(addprefix $(TARGET_DIR)/usr/lib/,libISP.so libOMX_BELA.so) \
+		$(TARGET_DIR)/lib/libOMX_VSRC.so; do \
+		python3 $(GLIBC_COMPAT_PKGDIR)/rename-import.py $$lib \
+			pthread_create glibc_thcreate || exit 1; \
+	done
 	$(INSTALL) -m 644 -D $(SIGMASTAR_OSDRV_MSC313E_PKGDIR)/files/sigmastar.conf $(TARGET_DIR)/etc/sigmastar.conf
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib/sensors

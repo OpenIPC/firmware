@@ -21,6 +21,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -249,6 +250,55 @@ char **backtrace_symbols(void *const *buffer, int size)
 {
 	(void)buffer;
 	return calloc(size > 0 ? size : 1, sizeof(char *));
+}
+
+/*
+ * pthread_create() as glibc's callers know it: the new thread finds its own
+ * handle where the caller asked for it. glibc stores the handle before the
+ * thread starts, musl after, so a vendor thread that names itself through the
+ * stored handle could pass NULL to pthread_setname_np() and crash. Here the
+ * thread waits until musl has stored it; it must not store the handle itself,
+ * which may be a local variable of a caller that has returned by then. A vendor
+ * library gets this by rename-import.py; musl's own callers keep musl's.
+ */
+struct vendor_thread {
+	void *(*start)(void *);
+	void *arg;
+	sem_t stored;
+};
+
+static void *vendor_thread_run(void *p)
+{
+	struct vendor_thread *t = p;
+	void *(*const start)(void *) = t->start;
+	void *const arg = t->arg;
+
+	while (sem_wait(&t->stored) && errno == EINTR)
+		;
+	sem_destroy(&t->stored);
+	free(t);
+	return start(arg);
+}
+
+int glibc_thcreate(pthread_t *handle, const pthread_attr_t *attr,
+		   void *(*start)(void *), void *arg)
+{
+	struct vendor_thread *t = malloc(sizeof(*t));
+	int err;
+
+	if (!t)
+		return EAGAIN;
+	t->start = start;
+	t->arg = arg;
+	sem_init(&t->stored, 0, 0);
+	err = pthread_create(handle, attr, vendor_thread_run, t);
+	if (err) {
+		sem_destroy(&t->stored);
+		free(t);
+		return err;
+	}
+	sem_post(&t->stored);
+	return 0;
 }
 
 /*
