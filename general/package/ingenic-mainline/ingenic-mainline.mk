@@ -34,6 +34,12 @@ define INGENIC_MAINLINE_TRIM_KSYMS
 	$(call KCONFIG_SET_OPT,CONFIG_UNUSED_KSYMS_WHITELIST,"$(EXTERNAL_VENDOR)/board/k73/ksyms.list")
 endef
 
+# A module the kernel would refuse fails the build and not on a camera.
+define INGENIC_MAINLINE_CHECK_MODULES
+	$(INGENIC_MAINLINE_PKGDIR)/check-modules.sh "$(TARGET_CROSS)" \
+		$(LINUX_DIR)/Module.symvers $(TARGET_DIR)/lib/modules
+endef
+
 # No U-Boot of these cameras hands the kernel a device tree, so it goes right
 # after the kernel, where CONFIG_MIPS_RAW_APPENDED_DTB looks for it, and both
 # are compressed together. The name and the addresses are those of the uImage
@@ -53,7 +59,7 @@ INGENIC_MAINLINE_DEPENDENCIES = linux
 LINUX_DEPENDENCIES += host-lzma host-uboot-tools
 LINUX_KCONFIG_FIXUP_CMDS += $(sep)$(INGENIC_MAINLINE_TRIM_KSYMS)
 LINUX_POST_INSTALL_IMAGES_HOOKS += INGENIC_MAINLINE_UIMAGE
-INGENIC_MAINLINE_TARGET_FINALIZE_HOOKS += INGENIC_MAINLINE_BLACKLIST
+INGENIC_MAINLINE_TARGET_FINALIZE_HOOKS += INGENIC_MAINLINE_BLACKLIST INGENIC_MAINLINE_CHECK_MODULES
 endif
 
 $(eval $(generic-package))
