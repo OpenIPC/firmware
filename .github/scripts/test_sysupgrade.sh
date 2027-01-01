@@ -1876,6 +1876,50 @@ else
     bad "8487+512+$stage KB into $((8999 + stage)) KB should refuse, rc=$RC out='$OUT'"
 fi
 
+# An archive in /tmp is gone by the time the RAM root is staged, so the stage
+# goes into what it gives back: counted on top, a 20 MB XM510 was refused on the
+# boots that had 4 KB less free. Random, so that the archive is as large as
+# what it holds and larger than this host's busybox.
+head -c 6291456 /dev/urandom > "$SB/padding"
+archive_need() {
+    echo $(( $(od -An -tu4 -j $(($(stat -c %s "$1") - 4)) -N4 "$1") / 1024 + 512 ))
+}
+reset_env
+make_archive "$K" "$R" "$SB/padding"
+need=$(archive_need "$SB/tmp/fw.tgz")
+set_meminfo $((need + 1))
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3; then
+    ok "an archive in /tmp: the RAM root is staged in the memory it gives back"
+else
+    bad "$need KB into $((need + 1)) KB with the archive in /tmp should flash, rc=$RC out='$OUT'"
+fi
+
+reset_env
+make_archive "$K" "$R" "$SB/padding"
+set_meminfo "$need"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && nothing_wrote && printf '%s' "$OUT" | grep -q "Not enough memory to unpack"; then
+    ok "...and the unpack beside the archive still has to fit"
+else
+    bad "$need KB into $need KB should refuse, rc=$RC out='$OUT'"
+fi
+
+# One kept elsewhere gives nothing back.
+reset_env
+make_archive "$K" "$R" "$SB/padding"
+mkdir -p "$SB/keep"
+mv "$SB/tmp/fw.tgz" "$SB/keep/fw.tgz"
+set_meminfo $((need + 1))
+run -z --archive="$SB/keep/fw.tgz"
+if [ "$RC" -ne 0 ] && nothing_wrote &&
+    printf '%s' "$OUT" | grep -q "and $stage KB for the RAM root"; then
+    ok "...and an archive outside /tmp leaves the RAM root counted whole"
+else
+    bad "archive outside /tmp should count $stage KB of RAM root, rc=$RC out='$OUT'"
+fi
+rm -f "$SB/keep/fw.tgz" "$SB/padding"
+
 # Content-Length is a floor, not a bound. It is the unpacked size to within a
 # fraction of a percent for OpenIPC's own tarballs -- already-compressed
 # payloads -- but --url takes any archive, and a compressible one expands far
