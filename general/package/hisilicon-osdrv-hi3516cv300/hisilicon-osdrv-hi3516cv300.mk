@@ -55,6 +55,7 @@ define HISILICON_OSDRV_HI3516CV300_INSTALL_TARGET_CMDS
 	ln -sf libsns_imx291.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx291_i2c_lvds.so
 	ln -sf libsns_imx291.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx307_i2c_lvds.so
 	ln -sf libsns_imx291.so $(TARGET_DIR)/usr/lib/sensors/libsns_imx327_i2c_lvds.so
+	ln -sf libsns_sc2232_i2c_dc.so $(TARGET_DIR)/usr/lib/sensors/libsns_sc2235p_i2c_dc.so
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(HISILICON_OSDRV_HI3516CV300_PKGDIR)/files/lib/libdnvqe.so
