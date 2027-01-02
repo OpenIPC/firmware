@@ -215,6 +215,33 @@ chmod +x "$T/bin/"*
 STUB_LOG="$T/STUB_LOG"
 : > "$STUB_LOG"
 mkdir -p "$T/overlayfs"
+
+# Stage 2 refuses to format a mounted overlay/data partition.
+printf '%s/dev/mmcblk0p9 %s/overlay-mnt ext4 rw 0 0\n' "$T" "$T" > "$T/mounts"
+out=$(env_common STUB_LOG="$STUB_LOG" STUB_OVERLAY_FS="$T/overlayfs" \
+    sh "$SRC" --slot-misc "$T/bin/slot-misc" --yes 2>&1) || true
+if printf '%s' "$out" | grep -q 'is mounted; unmount it' &&
+    ! grep -q '^mkfs\.ext4' "$STUB_LOG" &&
+    [ ! -s "$T/dev/mmcblk0p5" ] && [ ! -s "$T/dev/mmcblk0p7" ]; then
+    ok "emmc-migrate stage 2: mounted overlay partition refuses to format"
+else
+    bad "emmc-migrate mounted overlay: out='$out' log='$(cat "$STUB_LOG")'"
+fi
+: > "$T/mounts"
+
+# Contradictory slot suffix and root partition names must refuse before stage 2.
+printf 'console=ttyFIQ0 root=/dev/mmcblk0p7 androidboot.slot_suffix=_a\n' > "$T/cmdline"
+out=$(env_common STUB_LOG="$STUB_LOG" STUB_OVERLAY_FS="$T/overlayfs" \
+    sh "$SRC" --slot-misc "$T/bin/slot-misc" --yes 2>&1) || true
+if printf '%s' "$out" | grep -q 'boot arguments disagree' &&
+    ! grep -q '^mkfs\.ext4' "$STUB_LOG" &&
+    [ ! -s "$T/dev/mmcblk0p5" ] && [ ! -s "$T/dev/mmcblk0p7" ]; then
+    ok "emmc-migrate: contradictory slot suffix/root partition is refused"
+else
+    bad "emmc-migrate contradiction: out='$out' log='$(cat "$STUB_LOG")'"
+fi
+printf 'console=ttyFIQ0 root=PARTUUID=x androidboot.slot_suffix=_a\n' > "$T/cmdline"
+
 env_common STUB_LOG="$STUB_LOG" STUB_OVERLAY_FS="$T/overlayfs" \
     sh "$SRC" --slot-misc "$T/bin/slot-misc" --yes >/dev/null
 if [ -f "$T/overlayfs/.openipc-overlay" ] &&
@@ -229,11 +256,13 @@ if [ -f "$T/overlayfs/.openipc-overlay" ] &&
 else
     bad "emmc-migrate stage 2 overlay copy failed: log='$(cat "$STUB_LOG")' files='$(find "$T/overlayfs" -type f 2>/dev/null)'"
 fi
+inv=$(grep -n '^slot-misc invalidate-other$' "$STUB_LOG" | cut -d: -f1)
+oth=$(grep -n '^slot-misc other$' "$STUB_LOG" | cut -d: -f1)
 if cmp -s "$T/dev/mmcblk0p5" "$T/pkg/boot.img.rv1109" &&
     cmp -s "$T/dev/mmcblk0p7" "$T/pkg/rootfs.ext4.rv1109" &&
     [ ! -s "$T/dev/mmcblk0p6" ] &&
-    grep -qx 'slot-misc other' "$STUB_LOG"; then
-    ok "emmc-migrate stage 2: writes/verifies inactive slot B, active A untouched, switches slot"
+    [ -n "$inv" ] && [ -n "$oth" ] && [ "$inv" -lt "$oth" ]; then
+    ok "emmc-migrate stage 2: invalidates slot record, writes/verifies inactive slot B, switches slot"
 else
     bad "emmc-migrate stage 2 inactive-slot write/switch failed: p5=$(stat -c %s "$T/dev/mmcblk0p5") p6=$(stat -c %s "$T/dev/mmcblk0p6") p7=$(stat -c %s "$T/dev/mmcblk0p7") log='$(cat "$STUB_LOG")'"
 fi

@@ -12,17 +12,44 @@ case "$1" in
 esac
 CMDLINE_FILE=${CMDLINE_FILE:-/proc/cmdline}
 SLOT_MISC=${SLOT_MISC:-/usr/sbin/slot-misc}
+SYS_BLOCK=${SYS_BLOCK:-/sys/class/block}
+DEV_ROOT=${DEV_ROOT:-/dev}
+MOUNTS_FILE=${MOUNTS_FILE:-/proc/mounts}
+OVERLAY_DIR=${OVERLAY_DIR:-/overlay}
 NEED=${SLOTMARK_NEED:-8}
 DELAY=${SLOTMARK_DELAY:-2}
 case "$(cat "$CMDLINE_FILE" 2>/dev/null)" in
 	*androidboot.slot_suffix=_a*|*androidboot.slot_suffix=_b*|\
 	*openipc.slot_suffix=_a*|*openipc.slot_suffix=_b*|\
-	*root=PARTUUID=*) ;;
+	*root=PARTUUID=*|*root=/dev/*) ;;
 	*) exit 0 ;;
 esac
 [ -x "$SLOT_MISC" ] || exit 0
 log() {
 	logger -t slotmark "$1" 2>/dev/null || echo "slotmark: $1"
+}
+# A block root with an overlay partition must have that partition mounted at
+# /overlay before the slot can be considered healthy: init falls back to
+# default settings and network when the mount fails, so marking the slot good
+# would defeat U-Boot's fallback to the old slot.
+overlay_ready() {
+	local d name ov= src real
+	for d in "$SYS_BLOCK"/*; do
+		[ -f "$d/uevent" ] || continue
+		grep -qx 'PARTNAME=overlay' "$d/uevent" 2>/dev/null || continue
+		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+		[ -n "$name" ] || continue
+		ov="$DEV_ROOT/$name"
+		break
+	done
+	[ -n "$ov" ] || return 0
+	src=$(awk -v dir="$OVERLAY_DIR" '$2 == dir { print $1; exit }' "$MOUNTS_FILE" 2>/dev/null)
+	[ -n "$src" ] || return 1
+	if [ "$src" != "$ov" ]; then
+		real=$(readlink -f "$src" 2>/dev/null || true)
+		[ -n "$real" ] && [ "$real" = "$(readlink -f "$ov" 2>/dev/null || true)" ] || return 1
+	fi
+	[ -f "$OVERLAY_DIR/.openipc-overlay" ]
 }
 (
 	ok=0
@@ -31,6 +58,10 @@ log() {
 		if [ ! -x /usr/bin/majestic ] || pidof majestic >/dev/null 2>&1; then
 			ok=$((ok + 1))
 			if [ "$ok" -ge "$NEED" ]; then
+				if ! overlay_ready; then
+					log "slot not marked successful: overlay partition is not mounted at $OVERLAY_DIR"
+					exit 0
+				fi
 				if "$SLOT_MISC" now >/dev/null 2>&1; then
 					log "slot marked successful via slot-misc"
 				else

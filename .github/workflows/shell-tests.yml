@@ -161,7 +161,10 @@ jobs:
         run: |
           awk -f general/scripts/strip-shell-comments.awk \
             general/overlay/usr/sbin/sysupgrade > /tmp/sysupgrade.stripped
-          SRC=/tmp/sysupgrade.stripped bash .github/scripts/test_sysupgrade.sh
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/usr/sbin/slot-misc > /tmp/slot-misc.stripped
+          SRC=/tmp/sysupgrade.stripped SLOT_SRC=/tmp/slot-misc.stripped \
+            bash .github/scripts/test_sysupgrade.sh
 
   crashlog-capture:
     name: crash log capture
@@ -297,7 +300,10 @@ jobs:
         run: |
           awk -f general/scripts/strip-shell-comments.awk \
             general/overlay/init > /tmp/init.stripped
-          SRC=/tmp/init.stripped bash .github/scripts/test_init_overlay.sh
+          awk -f general/scripts/strip-shell-comments.awk \
+            general/overlay/etc/init.d/S99slotmark > /tmp/S99slotmark.stripped
+          SRC=/tmp/init.stripped SLOTMARK_SRC=/tmp/S99slotmark.stripped \
+            bash .github/scripts/test_init_overlay.sh
 
   automount-card-check:
     name: a card that lost power is checked before it is mounted

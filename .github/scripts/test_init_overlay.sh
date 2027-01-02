@@ -22,6 +22,7 @@ set -u
 
 # Overridable so the suite can be pointed at the comment-stripped build output.
 SRC=${SRC:-general/overlay/init}
+SLOTMARK_SRC=${SLOTMARK_SRC:-general/overlay/etc/init.d/S99slotmark}
 fail=0
 ok()  { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fail=$((fail + 1)); }
@@ -324,6 +325,78 @@ if grep -q 'mount -o remount,ro /' "$SRC"; then
 	ok "init remounts the block lower root read-only before overlaying"
 else
 	bad "init does not remount the block lower root read-only in $SRC"
+fi
+
+# ---------------------------------------------------------------------------
+# Part 6: S99slotmark must not mark a slot successful when the eMMC overlay
+# partition exists but is not mounted at /overlay.
+[ -f "$SLOTMARK_SRC" ] || { echo "FAIL cannot find $SLOTMARK_SRC — run me from the repo root"; exit 1; }
+smdir=$SB/slotmark
+mkdir -p "$smdir/bin" "$smdir/sys/mmcblk0p9" "$smdir/dev" "$smdir/overlay"
+printf 'DEVNAME=mmcblk0p9\nPARTNAME=overlay\n' > "$smdir/sys/mmcblk0p9/uevent"
+: > "$smdir/dev/mmcblk0p9"
+printf 'console=ttyFIQ0 root=PARTUUID=x androidboot.slot_suffix=_a\n' > "$smdir/cmdline"
+cat > "$smdir/bin/logger" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SM_LOG"
+EOF
+cat > "$smdir/bin/slot-misc" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$SM_CALLS"
+exit 0
+EOF
+chmod +x "$smdir/bin/logger" "$smdir/bin/slot-misc"
+sm_wait() {
+	local i
+	for i in $(seq 1 100); do
+		[ -s "$1" ] && return 0
+		sleep 0.05
+	done
+	return 1
+}
+sm_run() {
+	local cl=${1:-$smdir/cmdline}
+	env PATH="$smdir/bin:$PATH" SM_LOG="$smdir/log" SM_CALLS="$smdir/calls" \
+		CMDLINE_FILE="$cl" SLOT_MISC="$smdir/bin/slot-misc" \
+		SYS_BLOCK="$smdir/sys" DEV_ROOT="$smdir/dev" \
+		MOUNTS_FILE="$smdir/mounts" OVERLAY_DIR="$smdir/overlay" \
+		SLOTMARK_NEED=1 SLOTMARK_DELAY=0 sh "$SLOTMARK_SRC" start
+}
+: > "$smdir/mounts"; : > "$smdir/log"; : > "$smdir/calls"
+: > "$smdir/overlay/.openipc-overlay"
+sm_run
+if sm_wait "$smdir/log" && grep -q 'overlay partition is not mounted' "$smdir/log" &&
+	! grep -q . "$smdir/calls"; then
+	ok "S99slotmark leaves a slot unmarked when the overlay partition is not mounted"
+else
+	bad "S99slotmark overlay failure: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
+fi
+printf 'tmpfs %s tmpfs rw 0 0\n' "$smdir/overlay" > "$smdir/mounts"
+: > "$smdir/log"; : > "$smdir/calls"
+sm_run
+if sm_wait "$smdir/log" && grep -q 'overlay partition is not mounted' "$smdir/log" &&
+	! grep -q . "$smdir/calls"; then
+	ok "S99slotmark rejects a tmpfs mounted at /overlay"
+else
+	bad "S99slotmark wrong overlay source: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
+fi
+printf '%s %s ext4 rw 0 0\n' "$smdir/dev/mmcblk0p9" "$smdir/overlay" > "$smdir/mounts"
+: > "$smdir/log"; : > "$smdir/calls"
+sm_run
+if sm_wait "$smdir/calls" && grep -qx 'now' "$smdir/calls" &&
+	grep -q 'slot marked successful' "$smdir/log"; then
+	ok "S99slotmark marks the slot once /overlay is the PARTNAME=overlay partition"
+else
+	bad "S99slotmark overlay success: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
+fi
+printf 'console=ttyFIQ0 root=/dev/mmcblk0p9\n' > "$smdir/cmdline.dev"
+: > "$smdir/log"; : > "$smdir/calls"
+sm_run "$smdir/cmdline.dev"
+if sm_wait "$smdir/calls" && grep -qx 'now' "$smdir/calls" &&
+	grep -q 'slot marked successful' "$smdir/log"; then
+	ok "S99slotmark also runs for a root=/dev/... boot without a slot suffix"
+else
+	bad "S99slotmark root=/dev boot: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
 fi
 
 echo

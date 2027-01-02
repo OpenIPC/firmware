@@ -5253,32 +5253,75 @@ emmc_partition() {
 	echo "$found"
 }
 
+emmc_root_slot() {
+	local root dev uuid s name ids idsroot
+	idsroot=$(awk '$5 == "/rom" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	[ -n "$idsroot" ] || idsroot=$(awk '$5 == "/" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	if [ -n "$idsroot" ]; then
+		for s in a b; do
+			dev=$(emmc_partition "system_$s") || continue
+			name=${dev##*/}
+			ids=$(cat "$SYS_BLOCK/$name/dev" 2>/dev/null)
+			if [ -n "$ids" ] && [ "$ids" = "$idsroot" ]; then
+				echo "$s"
+				return 0
+			fi
+		done
+	fi
+	root=$(sed -n 's/.*[[:space:]]root=\([^[:space:]]*\).*/\1/p' /proc/cmdline 2>/dev/null | head -1)
+	case "$root" in
+		/dev/*)
+			for s in a b; do
+				dev=$(emmc_partition "system_$s") || continue
+				if [ "${dev##*/}" = "${root#/dev/}" ]; then
+					echo "$s"
+					return 0
+				fi
+			done ;;
+		PARTUUID=*)
+			uuid=${root#PARTUUID=}
+			command -v blkid >/dev/null 2>&1 || return 1
+			for s in a b; do
+				dev=$(emmc_partition "system_$s") || continue
+				if [ "$(blkid -s PARTUUID -o value "$dev" 2>/dev/null)" = "$uuid" ]; then
+					echo "$s"
+					return 0
+				fi
+			done ;;
+	esac
+	return 1
+}
+
 emmc_active_slot() {
-	local s root dev uuid
+	local s rs
 	s=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' /proc/cmdline 2>/dev/null | head -1)
+	rs=$(emmc_root_slot 2>/dev/null || true)
+	if [ -n "$s" ] && [ -n "$rs" ] && [ "$s" != "$rs" ]; then
+		echo "conflict:$s:$rs"
+		return 1
+	fi
 	if [ -n "$s" ]; then
 		echo "$s"
 		return 0
 	fi
-	root=$(sed -n 's/.*root=PARTUUID=\([^ ]*\).*/\1/p' /proc/cmdline 2>/dev/null | head -1)
-	[ -n "$root" ] || return 1
-	command -v blkid >/dev/null 2>&1 || return 1
-	for s in a b; do
-		dev=$(emmc_partition "system_$s") || continue
-		uuid=$(blkid -s PARTUUID -o value "$dev" 2>/dev/null)
-		if [ -n "$uuid" ] && [ "$uuid" = "$root" ]; then
-			echo "$s"
-			return 0
-		fi
-	done
+	[ -n "$rs" ] && { echo "$rs"; return 0; }
 	return 1
 }
 
 detect_emmc_layout() {
-	local d0 p
+	local d0 p cs cr
 	emmc_layout=
 	emmc_disk=$(emmc_boot_disk 2>/dev/null || true)
-	emmc_slot=$(emmc_active_slot) || return 0
+	if ! emmc_slot=$(emmc_active_slot); then
+		case "$emmc_slot" in
+			conflict:*)
+				cs=${emmc_slot#conflict:}
+				cr=${cs#*:}
+				cs=${cs%%:*}
+				die "Boot arguments disagree about the active eMMC slot: slot_suffix _$cs but root partition is slot $cr. Nothing was written." ;;
+		esac
+		return 0
+	fi
 	[ -n "$emmc_slot" ] || return 0
 	emmc_boot_a=$(emmc_partition boot_a) || return 0
 	emmc_boot_b=$(emmc_partition boot_b) || return 0
@@ -6182,42 +6225,78 @@ emmc_write_part() {
 	have=$(dd if="$dst" bs=65536 count="$blocks" 2>/dev/null | head -c "$size" | md5sum | cut -d' ' -f1)
 	[ -n "$want" ] && [ "$want" = "$have" ] ||
 		die "Read-back mismatch writing $src to $dst. The active slot was not changed."
-	if [ "$what" = "boot" ]; then
-		echo_c 32 "Kernel updated (inactive eMMC slot $dst)"
-	else
-		echo_c 32 "RootFS updated to ${rootfs_version:-unknown} (inactive eMMC slot $dst)"
-	fi
 }
 
 emmc_overlay_check() {
+	local want src realw reals
 	[ -d "$OVERLAY_DIR" ] || return 1
-	awk -v dir="$OVERLAY_DIR" '$2 == dir { found = 1 } END { exit !found }' /proc/mounts 2>/dev/null
+	want=$(emmc_partition overlay) || return 1
+	[ -n "$want" ] || return 1
+	src=$(awk -v dir="$OVERLAY_DIR" '$2 == dir { print $1; exit }' /proc/mounts 2>/dev/null)
+	[ -n "$src" ] || return 1
+	[ "$src" = "$want" ] && return 0
+	realw=$(readlink -f "$want" 2>/dev/null || true)
+	reals=$(readlink -f "$src" 2>/dev/null || true)
+	[ -n "$realw" ] && [ "$reals" = "$realw" ]
 }
 
 emmc_reset_overlay() {
+	local context=${1:-}
+	local tail="The factory reset was not scheduled."
+	[ "$context" = "after-switch" ] &&
+		tail="The images were written and the slot switch was recorded, but the factory reset was not scheduled."
 	emmc_overlay_check ||
-		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first. Nothing was written."
-	: > "$OVERLAY_DIR/.factory-reset" || die "Cannot write the factory-reset marker on $OVERLAY_DIR. Nothing was written."
+		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first. $tail"
+	: > "$OVERLAY_DIR/.factory-reset" || die "Cannot write the factory-reset marker on $OVERLAY_DIR. $tail"
 	sync
 	echo_c 32 "Factory reset scheduled: the overlay at $OVERLAY_DIR will be cleared on the next boot."
 }
 
+emmc_boot_matches_active() {
+	local img size blocks want have
+	img=$(kernel_image) || return 1
+	[ -f "$img" ] || return 1
+	[ -n "$emmc_boot_active" ] || return 1
+	[ -b "$emmc_boot_active" ] || [ -f "$emmc_boot_active" ] || return 1
+	size=$(stat -c %s "$img" 2>/dev/null) || return 1
+	blocks=$(( (size + 65535) / 65536 ))
+	want=$(md5sum "$img" | cut -d' ' -f1)
+	have=$(dd if="$emmc_boot_active" bs=65536 count="$blocks" 2>/dev/null | head -c "$size" | md5sum | cut -d' ' -f1)
+	[ -n "$want" ] && [ "$want" = "$have" ]
+}
+
 emmc_flash_and_reboot() {
+	if [ "1" = "$exit_update" ] && ! emmc_boot_matches_active; then
+		# Same rootfs version does not prove the boot image is the same; keep
+		# updating the pair when the kernel differs.
+		exit_update=
+	fi
 	if [ "1" = "$exit_update" ]; then
+		echo_c 33 "\nKernel"
+		echo_c 32 "Same version, nothing to update"
+		echo_c 33 "\nRootFS"
 		echo_c 32 "Same version, nothing to update"
 		[ "1" = "$clear_overlay" ] && emmc_reset_overlay
 		return 0
 	fi
 	[ -x "$SLOT_MISC" ] || die "Slot helper $SLOT_MISC is missing or not executable. Nothing was written."
-	"$SLOT_MISC" show >/dev/null 2>&1 ||
+	slot_show=$("$SLOT_MISC" show 2>/dev/null) ||
 		die "Slot helper $SLOT_MISC cannot read the current slot record. Nothing was written."
+	printf '%s\n' "$slot_show" | grep -qE "^slot_${emmc_slot} .*successful=1" ||
+		die "Current eMMC slot ${emmc_slot} is not marked successful yet; wait for the boot health check before upgrading. Nothing was written."
 	emmc_overlay_check ||
 		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (emmc-migrate). Nothing was written."
+	"$SLOT_MISC" invalidate-other ||
+		die "Could not invalidate the inactive eMMC slot record. Nothing was written."
 	emmc_write_part "$(kernel_image)" "$emmc_boot_other" boot
 	emmc_write_part "$(rootfs_image)" "$emmc_system_other" rootfs
-	[ "1" = "$clear_overlay" ] && emmc_reset_overlay
-	mark_flash_touched
 	"$SLOT_MISC" other || die "Could not write the slot record. The inactive slot was written but not selected."
+	[ "1" = "$clear_overlay" ] && emmc_reset_overlay after-switch
+	mark_flash_touched
+	echo_c 33 "\nKernel"
+	echo_c 32 "Kernel updated (inactive eMMC slot $emmc_boot_other)"
+	echo_c 33 "\nRootFS"
+	echo_c 32 "RootFS updated to ${rootfs_version:-unknown} (inactive eMMC slot $emmc_system_other)"
 	echo_c 32 "Inactive eMMC slot written; next boot uses slot ${emmc_other}."
 }
 
@@ -6733,7 +6812,11 @@ fi
 # partition partially erased and unbootable. SIG_IGN is inherited across
 # fork+exec, so this also shields the busybox flashcp child. See issue #2024.
 # (Set above, before the first env write.)
-echo_c 37 "\nProtected: flashing continues even if this terminal disconnects."
+# eMMC A/B writes the inactive slot and can abort without rebooting when a
+# write fails, so it must not print the "inevitable reboot" marker the WebUI
+# keys its reboot watch on.
+[ "1" != "$emmc_layout" ] &&
+	echo_c 37 "\nProtected: flashing continues even if this terminal disconnects."
 
 # Only a run that rewrites the flash the camera is served from needs to leave
 # it. The pivot costs the camera its shell, SSH and console until the next

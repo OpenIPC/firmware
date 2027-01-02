@@ -7,9 +7,10 @@
 # 4-byte slot records, last_boot, reserved bytes and a big-endian CRC32 of the
 # first 28 bytes). See Rockchip's rk_ota/src/bootloader.{h,cpp}.
 #
-#   slot-misc show    print the parsed record and exit
-#   slot-misc now     mark the slot the kernel booted from as successful
-#   slot-misc other   lower the current slot and try the other one (7 tries)
+#   slot-misc show              print the parsed record and exit
+#   slot-misc now               mark the slot the kernel booted from as successful
+#   slot-misc other             lower the current slot and try the other one (7 tries)
+#   slot-misc invalidate-other  mark the other slot unbootable before overwriting it
 #
 # The misc device is found by PARTNAME=misc; SLOT_MISC_DEV and SYS_BLOCK /
 # DEV_ROOT override that for tests. The write is read back before success is
@@ -89,24 +90,58 @@ find_misc() {
 }
 
 active_slot() {
-	local suffix root s d name val ddisk mdisk
+	local suffix root s d name val ids idsroot
 	suffix=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$cmdline_file" 2>/dev/null | head -1)
 	if [ -n "$suffix" ]; then
 		printf '%s\n' "$suffix"
 		return 0
 	fi
-	root=$(sed -n 's/.*root=PARTUUID=\([^ ]*\).*/\1/p' "$cmdline_file" 2>/dev/null | head -1)
+	# The mounted lower root is authoritative even when blkid cannot read
+	# PARTUUID: init leaves it at /rom, a direct block root is /.
+	idsroot=$(awk '$5 == "/rom" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	[ -n "$idsroot" ] || idsroot=$(awk '$5 == "/" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	if [ -n "$idsroot" ]; then
+		for s in a b; do
+			for d in "$sys_block"/*; do
+				[ -f "$d/uevent" ] || continue
+				grep -qx "PARTNAME=system_$s" "$d/uevent" 2>/dev/null || continue
+				name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+				[ -n "$name" ] || continue
+				ids=$(cat "$d/dev" 2>/dev/null)
+				if [ -n "$ids" ] && [ "$ids" = "$idsroot" ]; then
+					printf '%s\n' "$s"
+					return 0
+				fi
+			done
+		done
+	fi
+	root=$(tr ' ' '\n' < "$cmdline_file" 2>/dev/null | sed -n 's/^root=//p' | head -1)
+	case "$root" in
+		/dev/*)
+			for s in a b; do
+				for d in "$sys_block"/*; do
+					[ -f "$d/uevent" ] || continue
+					grep -qx "PARTNAME=system_$s" "$d/uevent" 2>/dev/null || continue
+					name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+					[ -n "$name" ] || continue
+					if [ "$name" = "${root#/dev/}" ]; then
+						printf '%s\n' "$s"
+						return 0
+					fi
+				done
+			done
+			return 1 ;;
+		PARTUUID=*) root=${root#PARTUUID=} ;;
+		*) return 1 ;;
+	esac
 	[ -n "$root" ] || return 1
 	command -v blkid >/dev/null 2>&1 || return 1
-	mdisk=$(slot_disk_of "$dev")
 	for s in a b; do
 		for d in "$sys_block"/*; do
 			[ -f "$d/uevent" ] || continue
 			grep -qx "PARTNAME=system_$s" "$d/uevent" 2>/dev/null || continue
 			name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
 			[ -n "$name" ] || continue
-			ddisk=$(slot_disk_of "$name")
-			[ "$ddisk" = "$mdisk" ] || continue
 			val=$(blkid -s PARTUUID -o value "$dev_root/$name" 2>/dev/null)
 			if [ -n "$val" ] && [ "$val" = "$root" ]; then
 				printf '%s\n' "$s"
@@ -236,8 +271,12 @@ BEGIN {
 		a[9 + oth * 4] = 15
 		a[9 + oth * 4 + 1] = 7
 		a[9 + oth * 4 + 2] = 0
+	} else if (cmd == "invalidate-other") {
+		a[9 + oth * 4] = 0
+		a[9 + oth * 4 + 1] = 0
+		a[9 + oth * 4 + 2] = 0
 	} else {
-		print "slot-misc: usage: slot-misc show|now|other" > "/dev/stderr"
+		print "slot-misc: usage: slot-misc show|now|other|invalidate-other" > "/dev/stderr"
 		exit 1
 	}
 	crc = crc32(a, 28)

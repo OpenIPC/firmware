@@ -76,32 +76,67 @@ emmc_partition() {
 	printf '%s\n' "$found"
 }
 
-active_slot() {
-	local s root dev uuid pd
-	s=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$CMDLINE_FILE" 2>/dev/null | head -1)
-	if [ -n "$s" ]; then printf '%s\n' "$s"; return 0; fi
+root_slot() {
+	local root dev uuid pd s name ids idsroot
+	idsroot=$(awk '$5 == "/rom" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	[ -n "$idsroot" ] || idsroot=$(awk '$5 == "/" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	if [ -n "$idsroot" ]; then
+		for s in a b; do
+			pd=$(emmc_partition "system_$s" 2>/dev/null || true)
+			name=${pd##*/}
+			ids=$(cat "$SYS_BLOCK/$name/dev" 2>/dev/null || true)
+			if [ -n "$ids" ] && [ "$ids" = "$idsroot" ]; then
+				printf '%s\n' "$s"
+				return 0
+			fi
+		done
+	fi
 	root=$(tr ' ' '\n' < "$CMDLINE_FILE" 2>/dev/null | sed -n 's/^root=//p' | head -1)
 	case "$root" in
 		/dev/*)
 			for s in a b; do
 				pd=$(emmc_partition "system_$s" 2>/dev/null || true)
-				if [ -n "$pd" ] && [ "$pd" = "$root" ]; then printf '%s\n' "$s"; return 0; fi
+				if [ -n "$pd" ] && [ "${pd##*/}" = "${root#/dev/}" ]; then
+					printf '%s\n' "$s"
+					return 0
+				fi
 			done
 			return 1 ;;
-		PARTUUID=*)
-			root=${root#PARTUUID=} ;;
+		PARTUUID=*) root=${root#PARTUUID=} ;;
 		*) return 1 ;;
 	esac
 	command -v blkid >/dev/null 2>&1 || return 1
 	for s in a b; do
 		dev=$(emmc_partition "system_$s") || continue
 		uuid=$(blkid -s PARTUUID -o value "$dev" 2>/dev/null)
-		if [ -n "$uuid" ] && [ "$uuid" = "$root" ]; then printf '%s\n' "$s"; return 0; fi
+		if [ -n "$uuid" ] && [ "$uuid" = "$root" ]; then
+			printf '%s\n' "$s"
+			return 0
+		fi
 	done
 	return 1
 }
 
+active_slot() {
+	local s rs
+	s=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$CMDLINE_FILE" 2>/dev/null | head -1)
+	if [ -n "$s" ]; then printf '%s\n' "$s"; return 0; fi
+	rs=$(root_slot 2>/dev/null || true)
+	[ -n "$rs" ] && { printf '%s\n' "$rs"; return 0; }
+	return 1
+}
+
+check_slot_conflict() {
+	local s rs
+	s=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$CMDLINE_FILE" 2>/dev/null | head -1)
+	rs=$(root_slot 2>/dev/null || true)
+	if [ -n "$s" ] && [ -n "$rs" ] && [ "$s" != "$rs" ]; then
+		die "boot arguments disagree about the active A/B slot: slot_suffix _$s but root partition is slot $rs"
+	fi
+}
+
 find_device() {
+	check_slot_conflict
 	if [ -n "$DEV" ]; then
 		DISK_NAME=$(emmc_disk_of_name "${DEV##*/}")
 		return 0
@@ -319,6 +354,7 @@ extract_and_validate_package() {
 stage1() {
 	say "stage 1: GPT tail migration on $DEV"
 	local slot total_sectors=$((0))
+	check_slot_conflict
 	slot=$(active_slot) || die "cannot determine active A/B slot"
 	emmc_partition "boot_$slot" >/dev/null || die "boot_$slot not found"
 	emmc_partition "system_$slot" >/dev/null || die "system_$slot not found"
@@ -500,6 +536,7 @@ default/syslogd rc.local rc.local.stop wireguard.conf zerotier.conf"
 stage2() {
 	local slot other ovdev datadev bootdev sysdev total
 	say "stage 2: using existing overlay/data partitions on $DEV"
+	check_slot_conflict
 	slot=$(active_slot) || die "cannot determine active A/B slot"
 	if [ "$slot" = a ]; then other=b; else other=a; fi
 	bootdev=$(emmc_partition "boot_$other") || die "boot_$other not found"
@@ -531,11 +568,24 @@ stage2() {
 
 	# Format only partitions carrying our own label from an earlier interrupted
 	# stage 2; a vendor ext4 var/update partition must not be mistaken for a
-	# prepared filesystem.
+	# prepared filesystem. A mounted partition must be unmounted first: mkfs on
+	# a live filesystem loses its contents and can leave it unusable.
 	ext4_label_is() { # <dev> <label>
 		[ "$(xxd -p -l 2 -s 1080 "$1" 2>/dev/null)" = "53ef" ] &&
 			[ "$(dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')" = "$2" ]
 	}
+	dev_is_mounted() { # <dev>
+		local d real
+		d=$1
+		real=$(readlink -f "$d" 2>/dev/null || true)
+		awk -v d="$d" -v r="$real" '$1 == d || (r != "" && $1 == r) { found = 1 } END { exit !found }' "$MOUNTS_FILE" 2>/dev/null
+	}
+	if dev_is_mounted "$ovdev"; then
+		die "$ovdev (overlay) is mounted; unmount it and run the tool again to continue stage 2"
+	fi
+	if dev_is_mounted "$datadev"; then
+		die "$datadev (data) is mounted; unmount it and run the tool again to continue stage 2"
+	fi
 	if ! ext4_label_is "$ovdev" openipc-overlay; then
 		mkfs.ext4 -F -L openipc-overlay "$ovdev" >/dev/null 2>&1 || die "cannot format overlay partition $ovdev"
 	fi
@@ -559,7 +609,11 @@ stage2() {
 	rmdir "$MNTDIR" 2>/dev/null || true
 	MNTDIR=
 
-	# Write the inactive slot only; old active slot stays as the rescue.
+	# Write the inactive slot only; old active slot stays as the rescue. Mark
+	# the target slot unbootable first so a failed write cannot leave a
+	# half-written image selected by U-Boot.
+	"$SLOT_MISC" invalidate-other ||
+		die "could not invalidate the inactive slot record; the inactive slot was not written"
 	say "writing new image to inactive slot $other"
 	dd if="$BOOT_PATH" of="$bootdev" bs=65536 2>/dev/null || die "writing $bootdev failed"
 	sync

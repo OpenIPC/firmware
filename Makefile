@@ -322,7 +322,7 @@ endif
 # written there.
 ifneq ($(findstring post-image-emmc,$(BR2_ROOTFS_POST_IMAGE_SCRIPT)),)
 	@$(call CHECK_SIZE,zboot.img,16384)
-	@$(call REPACK_EMMC,zboot.img rootfs.ext2 flash.fls,copy)
+	@$(call REPACK_EMMC,zboot.img rootfs.ext2 flash.fls,copy,manifest)
 endif
 endif
 endif
@@ -527,10 +527,12 @@ define REPACK_EMMC
 	$(if $(2),cd $(TARGET)/images && for f in $(1); do cp -f $$f $$f.$(BR2_OPENIPC_SOC_MODEL) || exit 1; done,)
 	cd $(TARGET)/images && for f in $(1); do \
 		md5sum $$f.$(BR2_OPENIPC_SOC_MODEL) > $$f.$(BR2_OPENIPC_SOC_MODEL).md5sum || exit 1; done
-	# Checksums first, as in REPACK_FIRMWARE. emmc.manifest (when the post-image
-	# script wrote one) declares the image roles for generic eMMC sysupgrade
-	# and gets its own checksum so a leftover or corrupted manifest is ignored.
-	cd $(TARGET)/images && manifest=$$([ -f emmc.manifest ] && echo emmc.manifest); \
+	# Checksums first, as in REPACK_FIRMWARE. emmc.manifest is declared for
+	# generic eMMC sysupgrade only when this build's post-image script produces
+	# it ($(3) non-empty), so a manifest left by another build in a reused
+	# output directory is not validated against different images. It gets its
+	# own checksum so a corrupted manifest is ignored.
+	cd $(TARGET)/images && manifest=$$([ -n "$(3)" ] && [ -f emmc.manifest ] && echo emmc.manifest); \
 		if [ -n "$$manifest" ]; then \
 			for key in BOOT_IMAGE ROOTFS_IMAGE; do \
 				f=$$(sed -n "s/^$$key=//p" emmc.manifest | head -1); \

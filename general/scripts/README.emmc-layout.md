@@ -98,9 +98,10 @@ sh /root/emmc-migrate/emmc-migrate --archive /root/emmc-migrate/fw.tgz --yes --r
 # SSH disconnects; reconnect to the SAME address (old settings unchanged).
 
 # Stage 2: formats overlay/data (unless already carrying our openipc-overlay /
-# openipc-data labels from a previous attempt), copies user settings into the
-# overlay upper layer, writes/verifies the new image into the inactive A/B
-# slot, switches slot and reboots.
+# openipc-data labels from a previous attempt; both must be unmounted),
+# copies user settings into the overlay upper layer, invalidates the inactive
+# slot record, writes/verifies the new image into that slot, switches slot and
+# reboots.
 sh /root/emmc-migrate/emmc-migrate --yes --reboot
 ```
 
@@ -126,8 +127,15 @@ ls /overlay/root/etc
 `S99slotmark` marks the running slot successful only after the same sustained
 majestic-health window as `S99bootok` (8 checks spaced 2 seconds; images
 without `majestic` still wait out that window); it runs for
-`androidboot.slot_suffix`, `openipc.slot_suffix` or `root=PARTUUID=` boots
-when `slot-misc` is installed.
+`androidboot.slot_suffix`, `openipc.slot_suffix`, `root=/dev/...` or
+`root=PARTUUID=` boots when `slot-misc` is installed. When a
+`PARTNAME=overlay` block partition
+exists, it also requires that partition to be mounted at `/overlay` with the
+`.openipc-overlay` marker before marking the slot successful, so a failed
+overlay mount leaves U-Boot's rollback intact. `sysupgrade` likewise refuses
+to write unless the running slot is already `successful=1` in `misc`, so it
+never invalidates the other slot before the current boot has passed its
+health check.
 
 ### Failure and rollback
 
