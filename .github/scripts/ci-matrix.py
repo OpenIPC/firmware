@@ -384,7 +384,7 @@ UNBUILT_FAMILIES = {
 # boards have no card slot driver selected, so it would be flash spent on
 # nothing there.
 #
-# reset-button watches the pin named button= in /usr/share/openipc/gpio.conf,
+# hald drives the LEDs and watches the button named in /usr/share/openipc/gpio.conf,
 # and that file is per-device: OpenIPC/builder ships it under devices/<board>/,
 # and no mainline board has one, so there the init script finds no button and
 # starts nothing. Its first user is a builder device profile for the Heimlink
@@ -407,13 +407,13 @@ NOT_BUILT = {
     "arc-binutils", "fh8626-3ad", "fh8626-arc-firmware",
     "aura-httpd", "baresip-openipc", "comgt", "exfat-nofuse-openipc", "f2fs-tools-openipc", "faceter-agent",
     "faceter-detector", "fdk-aac-openipc", "ffmpeg-openipc", "gdbserver-lite",
-    "go2rtc", "grainmedia-osdrv-gm8138", "herald", "hisi-gpio", "i2c-telemetry",
+    "go2rtc", "grainmedia-osdrv-gm8138", "hald", "herald", "hisi-gpio", "i2c-telemetry",
     "jsonfilter", "libhv-openipc", "libre-openipc", "libsrt-openipc",
     "matter",
     "mavfwd", "mdnsd-openipc", "mini", "mqtt-bot", "msposd", "n3n-openipc", "nabto",
     "netblink", "node-exporter", "novatek-osdrv-nt9832x", "ntfy", "onvif-simple-server",
     "openipc-nfs-root", "openipc-wifi-ap",
-    "osd-openipc", "reset-button", "rtl8188eus-openipc", "rtl8192eu-openipc",
+    "osd-openipc", "rtl8188eus-openipc", "rtl8192eu-openipc",
     # rtl8733bu: ssc338q ultimate dropped it to fit the NPU models in 16M of
     # NOR, and no other board selects it; kept, unbuilt, as the USB Wi-Fi
     # drivers beside it are.

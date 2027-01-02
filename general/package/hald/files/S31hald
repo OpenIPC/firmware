@@ -1,10 +1,10 @@
 #!/bin/sh
 #
-# Reboot (hold 5 s) or factory reset (hold 15 s) from the button named
-# button=N in /usr/share/openipc/gpio.conf. After S95majestic, whose
-# /play_audio sounds the beeps.
+# The camera's status LEDs and its button, from /usr/share/openipc/gpio.conf.
+# Early, right after S30customizer, so the LEDs show the boot; S96hald starts
+# the watch on the button.
 
-DAEMON="reset-button"
+DAEMON="hald"
 DAEMON_PATH="/usr/sbin/$DAEMON"
 GPIO_CONF="/usr/share/openipc/gpio.conf"
 
@@ -15,16 +15,17 @@ running() {
 }
 
 start() {
-	# No gpio.conf, or button=-1: this board has no button to watch.
-	grep -q '^button=[0-9]' "$GPIO_CONF" 2>/dev/null || return 0
+	# No button and no LED with its level declared: nothing to do here.
+	grep -qE '^(button=[0-9]|led[12]_active=)' "$GPIO_CONF" 2>/dev/null || return 0
 	echo -n "Starting $DAEMON: "
 	if running; then
 		echo "OK (already running)"
 		return 0
 	fi
-	# It opens the pin before it forks into the background, so a pin it
-	# cannot open fails here, on the console, not in a daemon nobody reads.
-	if "$DAEMON_PATH"; then
+	# The owner's switch: a camera in a bedroom keeps its LEDs dark.
+	dark=
+	[ "$(fw_printenv -n led_disabled 2>/dev/null)" = 1 ] && dark=-d
+	if "$DAEMON_PATH" $dark; then
 		echo "OK"
 	else
 		echo "FAIL"
@@ -54,7 +55,9 @@ case "$1" in
 
 	restart)
 		stop || exit 1
-		start
+		start || exit 1
+		running && hal arm
+		exit 0
 		;;
 
 	*)

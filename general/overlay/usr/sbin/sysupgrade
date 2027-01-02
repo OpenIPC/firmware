@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.108
+scr_version=1.0.109
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -6318,6 +6318,11 @@ if [ "1" = "$pause_before_flash" ]; then
 	echo_c 37 "Press Ctrl-C now to abort. Continuing in $abort_wait seconds..."
 	sleep "$abort_wait"
 fi
+# The status LED, on a camera whose image has hald, says upgrade for as long as
+# this process lives: a run that dies or refuses takes it back by ending. Before
+# the U-Boot steps, whose write is the one a power cut must not meet.
+command -v hal >/dev/null 2>&1 && hal post upgrade $$ >/dev/null 2>&1
+
 # After the pause: a run abandoned there was never an upgrade.
 if [ "1" = "$uboot_steps" ]; then
 	[ "1" = "$uboot_upgrade" ] && do_uboot_upgrade
