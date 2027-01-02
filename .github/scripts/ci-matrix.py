@@ -222,16 +222,6 @@ UNBUILT_BOARDS = {
     "t41_toolchain": "toolchain config, produces no firmware image",
     # Publishes toolchain.rockchip-rk35xx for rk3588_lite and rk3568_lite.
     "rk35xx_toolchain": "toolchain config, produces no firmware image",
-    # Linux 7.3 images for Ingenic cameras, built by hand until more cameras have
-    # run them.
-    "t10k73_lite": "t10_lite on Linux 7.3, built by hand so far",
-    "t20k73_lite": "t20_lite on Linux 7.3, built by hand so far",
-    "t21k73_lite": "t21_lite on Linux 7.3, built by hand so far",
-    "t23k73_lite": "t23_lite on Linux 7.3, built by hand so far",
-    "t30k73_lite": "t30_lite on Linux 7.3, built by hand so far",
-    "t31k73_lite": "t31_lite on Linux 7.3, built by hand so far",
-    "t40k73_lite": "t40_lite on Linux 7.3, built by hand so far",
-    "t41k73_lite": "t41_lite on Linux 7.3, built by hand so far",
     "s2l22m_lite": "no variant set; Ambarella S2L has no board directory",
     "s2l33m_lite": "no variant set; Ambarella S2L has no board directory",
 
@@ -350,7 +340,6 @@ WEEKLY_DAY = 6  # datetime.weekday(): Sunday, UTC
 # listed rather than inferred so that a family silently falling out of the
 # matrix fails --self-test instead of quietly skipping CI.
 UNBUILT_FAMILIES = {
-    ("br-ext-chip-ingenic", "k73"),  # kernel configs of the *k73_lite boards above
     ("br-ext-chip-ti", "dm36x"),
 }
 
@@ -412,8 +401,6 @@ UNBUILT_FAMILIES = {
 # unclaimed camera is not exposed over an open AP unless a per-device profile
 # in OpenIPC/builder explicitly opts into it.
 NOT_BUILT = {
-    # Only the *k73_lite boards, see UNBUILT_BOARDS.
-    "ingenic-mainline",
     "adaptive-link", "aic8800-openipc",
     # The 3A daemon and ARC firmware of FH8626V100's 4.19 kernel; its 7.3
     # image has majestic and openfullhan's libraries instead.

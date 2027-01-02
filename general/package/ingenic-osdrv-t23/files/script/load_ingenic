@@ -87,8 +87,8 @@ if [ $? -ne 0 ]; then
 	check_return "modprobe audio"
 fi
 
-# A kernel with a device tree has its own driver, and the detect pin in the tree
-if [ ! -d /proc/device-tree ] && ! lsmod | grep -q "jzmmc_v12"; then
+lsmod | grep -q "jzmmc_v12"
+if [ $? -ne 0 ]; then
 	modprobe jzmmc_v12 detect_pin=$(fw_printenv -n gpio_mmc || echo 59)
 	check_return "modprobe mmc"
 fi

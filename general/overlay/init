@@ -190,57 +190,147 @@ overlay_is_ours() {
 # The first boot after an upgrade from one to the other finds the settings where
 # its kernel does not look, and the camera would come up without its password and
 # its configuration. Move them. Every step is a rename inside one filesystem,
-# and a boot that was cut short goes on from where it stopped.
-move_entries() {
+# and a boot that was cut short goes on from where it stopped, or takes the move
+# back if the other kernel is the one that boots next.
+#
+# /overlay/work alone does not tell the two apart, a 3.x camera can have a /work
+# of its own. Mainline makes a directory without any permission in its work
+# directory at every mount, and so does the move.
+overlay_work_is_kernels() {
+	case "$(ls -ld /overlay/work/work 2>/dev/null)" in
+		d---------*) return 0 ;;
+	esac
+	return 1
+}
+
+# Mainline takes that directory away and makes it again while it mounts: a cut
+# right there leaves work empty. A 3.x overlay has an /etc by then.
+overlay_has_subdirs() {
+	[ -d /overlay/work ] && { overlay_work_is_kernels || [ ! -d /overlay/etc ]; }
+}
+
+# Renamed first: one cut short halfway through must not look like a /work.
+overlay_drop_work() {
+	rm -rf /overlay/.work.new
+	if overlay_work_is_kernels || ! ls -A /overlay/work 2>/dev/null | grep -q .; then
+		[ ! -d /overlay/work ] || mv /overlay/work /overlay/.work.new || return 1
+	fi
+	rm -rf /overlay/.work.new
+}
+
+overlay_entries() {
 	local e
-	for e in "$1"/* "$1"/.[!.]*; do
+	for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
 		[ -e "$e" ] || [ -L "$e" ] || continue
 		case ${e##*/} in
-			"$OVERLAY_MARK" | .upper.new | .upper.old) continue ;;
+			"$OVERLAY_MARK" | .upper.new | .upper.old | .work.new | .whiteout) continue ;;
 		esac
-		mv "$e" "$2/" || return 1
+		echo "$e"
 	done
 }
 
-overlay_to_subdirs() {
-	local e found=false
-	[ -d /overlay/.upper.new ] && found=true
-	if [ ! -d /overlay/work ]; then
-		for e in /overlay/*; do
-			[ -e "$e" ] && found=true
-		done
-	fi
-	$found || return 0
-	echo "Moving settings to where this kernel's overlayfs keeps them..."
-	mkdir -p /overlay/.upper.new
-	if [ ! -d /overlay/work ]; then
-		move_entries /overlay /overlay/.upper.new || return 1
-		# A deleted file is a symlink in one and a device in the other.
-		find /overlay/.upper.new -type l | while read -r e; do
+# A cut in the middle of a jffs2 rename can leave both names of a file: then it
+# has moved already. Anything else in the way is set aside.
+move_entries() {
+	overlay_entries "$1" | while IFS= read -r e; do
+		d=$2/${e##*/}
+		if [ -e "$d" ] || [ -L "$d" ]; then
+			if [ "$(ls -di "$e" | awk '{ print $1 }')" = "$(ls -di "$d" | awk '{ print $1 }')" ]; then
+				rm "$e" || exit 1
+				continue
+			fi
+			mv -f "$d" "$d.aside" || exit 1
+		fi
+		mv "$e" "$d" || exit 1
+	done
+}
+
+# A deleted file is a symlink to "(overlay-whiteout)" in 3.x and a character
+# device 0:0 in mainline. The new mark takes the old one's place in one rename.
+# 3.x also wants an extended attribute, which nothing here can set: there the
+# file is a link to nowhere, and a later move to mainline finds it.
+convert_marks() {
+	local new=${1%/*}/.whiteout type=l
+	[ "$2" = top ] && type=c
+	find "$1" -type $type | while IFS= read -r e; do
+		if [ "$2" = top ]; then
+			case "$(ls -ln "$e" | awk '{ print $5 $6 }')" in 0,0) ;; *) continue ;; esac
+			rm -f "$new"
+			ln -s "(overlay-whiteout)" "$new"
+		else
 			[ "$(readlink "$e")" = "(overlay-whiteout)" ] || continue
-			rm "$e" && mknod "$e" c 0 0
-		done
-		mkdir -p /overlay/work
+			rm -f "$new"
+			mknod "$new" c 0 0
+		fi && mv -f "$new" "$e" || exit 1
+	done || return 1
+	rm -f "$new"
+}
+
+overlay_to_subdirs() {
+	local new=/overlay/.upper.new old=/overlay/.upper.old
+	if [ -d $old ]; then
+		# 3.x was moving them the other way: back to its layout first.
+		overlay_drop_work && move_entries $old /overlay && rmdir $old || return 1
+	elif [ ! -d $new ]; then
+		overlay_has_subdirs && return 0
+		[ -n "$(overlay_entries /overlay)" ] || return 0
 	fi
-	mv /overlay/.upper.new /overlay/root
+	echo "Moving settings to where this kernel's overlayfs keeps them..."
+	if [ ! -d $new ] || ! overlay_work_is_kernels; then
+		mkdir -p $new &&
+			move_entries /overlay $new &&
+			convert_marks $new subdirs &&
+			rm -rf /overlay/.work.new &&
+			mkdir /overlay/.work.new &&
+			mkdir -m 0 /overlay/.work.new/work &&
+			mv /overlay/.work.new /overlay/work || return 1
+	fi
+	# Into an existing directory mv would put it inside.
+	[ ! -d /overlay/root ] || rmdir /overlay/root || return 1
+	mv $new /overlay/root || return 1
 	sync
 }
 
 overlay_from_subdirs() {
-	local e
-	if [ ! -d /overlay/.upper.old ]; then
-		[ -d /overlay/root ] && [ -d /overlay/work/work ] || return 0
-		mv /overlay/root /overlay/.upper.old || return 1
+	local from=/overlay/.upper.old
+	if [ -d /overlay/.upper.new ]; then
+		# Mainline was moving them the other way.
+		from=/overlay/.upper.new
+	elif [ ! -d $from ]; then
+		# With a password file at the top, 3.x has been using the top since.
+		[ -d /overlay/root ] && overlay_work_is_kernels && [ ! -e /overlay/etc/shadow ] || return 0
+		mv /overlay/root $from || return 1
 	fi
 	echo "Moving settings to where this kernel's overlayfs keeps them..."
-	rm -rf /overlay/work
-	# A deleted file comes back: this overlayfs marks it with an extended
-	# attribute, which nothing here can set.
-	find /overlay/.upper.old -type c | while read -r e; do
-		[ "$(stat -c %t%T "$e")" = 00 ] && rm "$e"
-	done
-	move_entries /overlay/.upper.old /overlay && rmdir /overlay/.upper.old
+	overlay_drop_work &&
+		convert_marks $from top &&
+		move_entries $from /overlay &&
+		rmdir $from || return 1
 	sync
+}
+
+# A move that failed, on a full flash for example. The camera must not come up
+# as a new one, without its password: give it a copy of its settings in RAM and
+# leave the flash to the next boot.
+overlay_in_ram() {
+	local d s from="/overlay /overlay/.upper.new /overlay/.upper.old" up=/mnt/settings
+	[ "$1" = top ] && [ ! -d /overlay/.upper.new ] && [ ! -d /overlay/.upper.old ] && from=/overlay/root
+	mount -t tmpfs tmpfs /mnt && mkdir $up || return 1
+	for d in $from; do
+		for s in etc root; do
+			[ ! -d "$d/$s" ] || cp -a "$d/$s" $up/
+		done
+	done
+	convert_marks $up "$1"
+	if [ "$1" = top ]; then
+		move_entries $up /mnt
+		rmdir $up
+	else
+		mv $up /mnt/root
+	fi
+	umount /overlay
+	mount -o move /mnt /overlay || return 1
+	carry_report "the settings could not be moved to where this kernel looks for them (is the flash full?). Password and configuration are a copy in RAM, what is on the flash stays as it is, and the next boot tries again."
 }
 
 mount -t proc proc /proc || exit 1
@@ -351,7 +441,10 @@ fi
 
 if $is_flash_root || $is_nfs_root; then
 	if grep -q overlayfs /proc/filesystems; then
-		overlay_from_subdirs
+		if ! overlay_from_subdirs && ! overlay_in_ram top; then
+			echo "Cannot mount overlay."
+			exit 1
+		fi
 		if ! mount -t overlayfs overlayfs -o lowerdir=/,upperdir=/overlay,ro /mnt; then
 			umount /overlay
 			exit 1
@@ -359,7 +452,10 @@ if $is_flash_root || $is_nfs_root; then
 	else
 		overlay_rootdir=/overlay/root
 		overlay_workdir=/overlay/work
-		overlay_to_subdirs
+		if ! overlay_to_subdirs && ! overlay_in_ram subdirs; then
+			echo "Cannot mount overlay."
+			exit 1
+		fi
 		mkdir -p $overlay_rootdir $overlay_workdir
 		if ! mount -t overlay overlay -o lowerdir=/,upperdir=$overlay_rootdir,workdir=$overlay_workdir /mnt; then
 			umount /overlay

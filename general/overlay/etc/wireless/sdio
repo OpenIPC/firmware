@@ -7,26 +7,7 @@ set_gpio() {
 
 set_mmc() {
 	mmc=/sys/devices/platform/jzmmc_v1.2.$1/present
-	if [ ! -e $mmc ]; then
-		rebind_mmc $1
-		return
-	fi
 	[ "$(cat $mmc)" = "N" ] && echo "INSERT" > $mmc
-}
-
-# A kernel with a device tree looks for the card when its controller is bound,
-# before the board has powered the module. The addresses are those of MSC0 and
-# MSC1, on T10 to T31 and on T40 and T41.
-rebind_mmc() {
-	case $1 in
-		0) set -- 13450000 13060000 ;;
-		*) set -- 13460000 13070000 ;;
-	esac
-	for host in /sys/bus/platform/drivers/*/$1.mmc /sys/bus/platform/drivers/*/$2.mmc; do
-		[ -e "$host" ] || continue
-		echo ${host##*/} > ${host%/*}/unbind
-		echo ${host##*/} > ${host%/*}/bind
-	done
 }
 
 # Generic ATBM603X
