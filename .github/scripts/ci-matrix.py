@@ -222,8 +222,8 @@ UNBUILT_BOARDS = {
     "t41_toolchain": "toolchain config, produces no firmware image",
     # Publishes toolchain.rockchip-rk35xx for rk3588_lite and rk3568_lite.
     "rk35xx_toolchain": "toolchain config, produces no firmware image",
-    # Linux 7.3 images for Ingenic cameras, built by hand until the kernel branch
-    # ingenic-7.3 and the camera modules for it are published.
+    # Linux 7.3 images for Ingenic cameras, built by hand until more cameras have
+    # run them.
     "t10k73_lite": "t10_lite on Linux 7.3, built by hand so far",
     "t20k73_lite": "t20_lite on Linux 7.3, built by hand so far",
     "t21k73_lite": "t21_lite on Linux 7.3, built by hand so far",
