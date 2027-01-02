@@ -440,6 +440,30 @@ else
 fi
 rm -f "$SB/tmp/netapply.pending"; sleep 0.5
 
+# A static eth0 with the cable out: its routes are put aside. Then its settings
+# are changed over WiFi and the cable comes back during the trial. The routes
+# put aside are the old settings': eth0 taken down and up by hand later must get
+# its stanza, not the old gateway (#3469).
+reset; setenv wlandev good-usb; setenv wlanssid Home
+touch "$SB/static"
+printf 'default via 10.216.128.1 dev eth0\n10.216.128.0/24 dev eth0 scope link  src 10.216.128.87\n' > "$SB/routes.all4"
+link 0x1003 1
+start
+wait_for 3 logged "ifup eth0"
+sleep 0.5
+link 0x1003 0
+wait_for 3 logged "ip -6 route flush dev eth0"
+echo "$$ token eth0 applying" > "$SB/tmp/netapply.pending"; sleep 0.5
+link 0x1003 1; sleep 0.5
+rm -f "$SB/tmp/netapply.pending"; sleep 1
+: > "$LOG"
+link 0x1002 0; sleep 0.5; link 0x1003 1
+if wait_for 3 logged "ifup eth0" && ! grep -q "route add" "$LOG"; then
+    ok "static eth0 changed with the cable out: the old routes do not come back"
+else
+    bad "the routes from before a netapply trial came back, log='$(cat "$LOG")'"
+fi
+
 # No cable, WiFi changed on the Network page, and the cable plugged in later:
 # eth0 must still get its first DHCP.
 reset; setenv wlandev good-usb; setenv wlanssid Home
