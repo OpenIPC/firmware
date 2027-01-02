@@ -159,6 +159,13 @@ jobs:
         run: python3 .github/scripts/check-dtoverlay.py --self-test
       - name: Check every defconfig
         run: python3 .github/scripts/check-dtoverlay.py
+      - name: Check every kernel has the loop devices sysupgrade reads an image through
+        run: |
+          bad=$(grep -l '^CONFIG_SQUASHFS=y' br-ext-chip-*/board/*/*.config |
+            while read -r f; do grep -q '^CONFIG_BLK_DEV_LOOP=y' "$f" || echo "$f"; done)
+          [ -z "$bad" ] || { echo "::error::no CONFIG_BLK_DEV_LOOP=y in:" $bad; exit 1; }
+          bad=$(grep -l '^CONFIG_BLK_DEV_LOOP_MIN_COUNT=[1-9]' br-ext-chip-*/board/*/*.config || true)
+          [ -z "$bad" ] || { echo "::error::CONFIG_BLK_DEV_LOOP_MIN_COUNT is not 0 in:" $bad; exit 1; }
 
   # Everything above reported advisory contexts, and advisory means a pull
   # request can merge straight through them. #2351 did: it landed with "build
