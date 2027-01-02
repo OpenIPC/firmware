@@ -319,21 +319,28 @@ case "$url" in */general/overlay/usr/sbin/sysupgrade)
     [ -n "${STUB_SELF_SCRIPT:-}" ] && [ -n "$out" ] && cp "$STUB_SELF_SCRIPT" "$out"
     ;;
 esac
+# fetch_manifest: the channel/build index, when a test supplies one. It is piped
+# into the filter that writes the run'"'"'s own manifest.<pid>.flat; that path is
+# noted, as the file does not outlive the run. STUB_MANIFEST_RC as below.
+case "$out:$url:$*" in :*/manifest.flat:*"--connect-timeout 30"*)
+    n=0; m=
+    while [ $n -lt 50 ]; do
+        for m in "${FLASH_LOG%/*}"/manifest.*.flat; do [ -e "$m" ] && break 2; done
+        sleep 0.1; n=$((n + 1))
+    done
+    echo "$m" >> "${FLASH_LOG%/*}/manifest-fetches"
+    [ -n "${STUB_MANIFEST:-}" ] && cat "$STUB_MANIFEST"
+    # What `timeout 15` does to a listing that is still fetching.
+    [ -n "${STUB_TERM_DURING_FETCH:-}" ] && { m=${m##*/manifest.}; kill -TERM "${m%.flat}"; }
+    exit "${STUB_MANIFEST_RC:-${STUB_CURL_RC:-0}}"
+    ;;
+esac
 # manifest_lists_build: the rollback line streams the index to awk and stages
 # nothing in /tmp (#2976). STUB_MANIFEST_RC is a transfer that did not finish.
 case "$out:$url" in :*/manifest.flat)
     echo "stream" >> "${FLASH_LOG%/*}/manifest-fetches"
     [ -n "${STUB_MANIFEST:-}" ] && cat "$STUB_MANIFEST"
     exit "${STUB_MANIFEST_RC:-0}"
-    ;;
-esac
-# fetch_manifest: the channel/build index, when a test supplies one.
-# Each fetch is noted, as the file itself does not outlive the run.
-case "$out" in */manifest.*.flat)
-    echo "$out" >> "${FLASH_LOG%/*}/manifest-fetches"
-    [ -n "${STUB_MANIFEST:-}" ] && cp "$STUB_MANIFEST" "$out"
-    # What `timeout 15` does to a listing that is still fetching.
-    [ -n "${STUB_TERM_DURING_FETCH:-}" ] && kill -TERM "$PPID"
     ;;
 esac
 exit "${STUB_CURL_RC:-0}"'
@@ -5772,7 +5779,7 @@ if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF "* nightly-20260601-aaaaaaa"
 else
     bad "aliased builder profile, --list-builds: rc=$RC out='$OUT'"
 fi
-# The manifest is 1.7 MB of RAM, and the WebUI lists on page loads.
+# The manifest is RAM, and the WebUI lists on page loads.
 if [ -s "$SB/tmp/manifest-fetches" ] && [ -z "$(manifest_left)" ]; then
     ok "a listing leaves no manifest behind"
 else
@@ -6873,6 +6880,64 @@ if [ -n "$msp_v" ] && [ -n "$msp_f" ] && [ "$msp_v" -lt "$msp_f" ]; then
 else
     bad "mmz_stage_possible must check vendor zone before find (vendor=$msp_v find=$msp_f)"
 fi
+
+# Of the manifest only this camera's part is kept in /tmp: whole, its 2.4 MB had
+# majestic OOM-killed on a 64 MB ak3918av100 (OpenIPC/majestic#525). fetch_manifest
+# is run on its own here, as no run leaves the file behind to be looked at.
+manifest_kept() {       # manifest_kept <model> <platform> [curl status]: the kept file
+    rm -f "$SB/tmp/kept"
+    { awk '/^(tls_opts|manifest_compress_opt|fetch_to|manifest_to|fetch_url|fetch_manifest|retired_soc|resolve_model_alias)\(\)/,/^}/' "$SRC"
+      cat <<EOS
+get_system_platform() { echo "$2"; }
+die() { echo "died: \$*"; exit 1; }
+echo_c() { :; }
+clock_from_http() { return 1; }
+curl() { case "\$1" in -V) return 0 ;; esac; echo x >> "$SB/tmp/kept-fetches"; cat "$SB/manifest.flat"; return ${3:-0}; }
+curl_insecure= MANIFEST_URL=https://x/manifest.flat MANIFEST_CACHE="$SB/tmp/kept" model=$1
+fetch_manifest
+resolve_model_alias
+echo "model=\$model"
+EOS
+    } > "$SB/tmp/kept.sh"
+    : > "$SB/tmp/kept-fetches"
+    KEPT_OUT=$(busybox ash "$SB/tmp/kept.sh" 2>&1)
+    KEPT=$(cut -d' ' -f1,2 "$SB/tmp/kept" 2>/dev/null | tr '\n' ';')
+    KEPT_N=$(wc -l < "$SB/tmp/kept-fetches")
+}
+cat > "$SB/manifest.flat" <<'EOS'
+# columns: build_id platform flash size url
+n2 ak3918av100_lite_oqo nor_split 1 http://x/a
+n2 ssc338q_lite nor 1 http://x/b
+n2 xm530_lite nor 1 http://x/c
+n2 hi3516cv6xx_lite nor 1 http://x/d
+n2 gk7205v210_lite_acme nor 1 http://x/e
+n2 gk7205v200_lite nor 1 http://x/f
+n1 ak3918av100_lite_oqo nor_split 1 http://x/g
+@channel nightly n2
+@alias hi3516cv610 hi3516cv6xx
+EOS
+M='@channel nightly;@alias hi3516cv610;'
+manifest_kept ak3918av100 ak3918av100_lite_oqo
+[ "$KEPT" = "n2 ak3918av100_lite_oqo;n1 ak3918av100_lite_oqo;$M" ] && [ "$KEPT_N" = 1 ] \
+    && ok "manifest: only this camera's builds and the records are kept in /tmp" \
+    || bad "manifest kept for ak3918av100: '$KEPT' in $KEPT_N fetches, $KEPT_OUT"
+manifest_kept xm550 xm550_lite
+[ "$KEPT" = "n2 xm530_lite;$M" ] && [ "$KEPT_N" = 1 ] && [ "$KEPT_OUT" = model=xm530 ] \
+    && ok "manifest: a retired SoC keeps the builds of the one it is now" \
+    || bad "manifest kept for xm550: '$KEPT' in $KEPT_N fetches, $KEPT_OUT"
+manifest_kept gk7205v200 gk7205v210_lite_acme
+[ "$KEPT" = "n2 gk7205v210_lite_acme;n2 gk7205v200_lite;$M" ] && [ "$KEPT_N" = 1 ] \
+    && ok "manifest: a builder profile keeps its own chip's builds beside the alias's" \
+    || bad "manifest kept for a gk7205v210 profile: '$KEPT' in $KEPT_N fetches, $KEPT_OUT"
+manifest_kept hi3516cv610 hi3516cv610_lite
+[ "$KEPT" = "n2 hi3516cv6xx_lite;$M" ] && [ "$KEPT_N" = 2 ] && [ "$KEPT_OUT" = model=hi3516cv6xx ] \
+    && ok "manifest: a SoC only an @alias record names is fetched again under its name" \
+    || bad "manifest kept for hi3516cv610: '$KEPT' in $KEPT_N fetches, $KEPT_OUT"
+manifest_kept ak3918av100 ak3918av100_lite_oqo 28
+case "$KEPT_OUT" in
+"died: Cannot fetch manifest"*) ok "manifest: a transfer that did not finish is an error, not a short list" ;;
+*) bad "manifest, unfinished transfer: $KEPT_OUT" ;;
+esac
 
 # --list-builds=N limit and whitespace-agnostic grep -F pre-filtering (tabs & spaces).
 reset_env; manifest_reset
