@@ -16,8 +16,9 @@ config BR2_PACKAGE_CPU_MODELS_PERSON
 	  person.qnet, the person detector majestic's object detection runs
 	  on cameras without an NPU, with the thresholds of its three presets
 	  beside it in person.json. The HiSilicon/Goke parts with the IVE
-	  motion backend, the XM530/XM550 and the T31 use it; of the T31s,
-	  those whose SIMD128 unit is usable (T31N, not T31L). 84 KB.
+	  motion backend, the XM530/XM550, SigmaStar infinity3 and the T31
+	  use it; of the T31s, those whose SIMD128 unit is usable (T31N, not
+	  T31L). 84 KB.
 
 config BR2_PACKAGE_CPU_MODELS_DRUM
 	bool "meter drum reader"
