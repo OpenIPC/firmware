@@ -134,6 +134,8 @@ qr_wifi_try() {
 	wpa_supplicant -i "$IFACE" -D nl80211,wext -c "$STATE/wpa.conf" \
 		> "$STATE/wpa.log" 2>&1 &
 	pid=$!
+	# The status LED says setup while this network is being tried.
+	command -v hal >/dev/null 2>&1 && hal post setup "$pid" >/dev/null 2>&1
 
 	outcome=
 	t=0

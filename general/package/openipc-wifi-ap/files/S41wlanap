@@ -476,6 +476,10 @@ ap_start() {
 		printf 'ip=%s\n' "$ip"
 		printf 'sec=%s\n' "$ap_sec"
 	} > "$AP_STATE_FILE"
+	# The status LED says setup for as long as this AP's wpa_supplicant runs.
+	# Not for an AP that is always on: it would hide every other state.
+	[ "$sec_mode" = always ] || ! command -v hal >/dev/null 2>&1 ||
+		hal post setup "$(cat "$AP_WPA_PID")" >/dev/null 2>&1
 
 	if [ "$open_ap" = 1 ]; then
 		say "setup AP started on $AP_IFACE (open, ${SETUP_TIMEOUT}s window): SSID=$ssid IP=$ip"

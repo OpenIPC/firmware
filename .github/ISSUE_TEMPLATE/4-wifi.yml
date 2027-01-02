@@ -16,6 +16,12 @@ body:
         [Adding a wifi driver](https://github.com/OpenIPC/wiki/blob/master/en/adding-wifi-driver.md)
         and just needs enabling for your board.
 
+        Running a build of your own because your camera, or its combination of
+        SoC, sensor and Wi-Fi, has no official image? Consider adding a device
+        profile to [OpenIPC/builder](https://github.com/OpenIPC/builder). Once
+        it is accepted, OpenIPC builds and publishes the image for it, and that
+        image is official.
+
   - type: checkboxes
     id: preflight
     attributes:
@@ -26,6 +32,12 @@ body:
         - label: >-
             I checked the wiki's wifi-driver page to see whether a package for
             this chip already exists.
+          required: true
+        - label: >-
+            The camera runs an official OpenIPC image, built and published by
+            OpenIPC. We do not provide support for images built or modified by
+            others. If you found a defect in the source tree with a build of
+            your own, use **Developer / maintainer technical report** instead.
           required: true
 
   - type: dropdown
