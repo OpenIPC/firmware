@@ -5,7 +5,7 @@
 ################################################################################
 
 XIONGMAI_OPENSDK_SITE = $(call github,openipc,openxiongmai,$(XIONGMAI_OPENSDK_VERSION))
-XIONGMAI_OPENSDK_VERSION = a4224855a7d831140d28daf2c022337138b642fc
+XIONGMAI_OPENSDK_VERSION = 99b1e181eab6099a4dd95c1a855e31c7777577cb
 
 XIONGMAI_OPENSDK_LICENSE = GPL-3.0 (libraries), GPL-2.0 (open_vi, open_mmz, open_isp, open_rgn, open_h264, open_log, open_i2s, open_mve kernel modules)
 XIONGMAI_OPENSDK_LICENSE_FILES = LICENSE
