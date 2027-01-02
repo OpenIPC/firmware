@@ -127,6 +127,10 @@ insert_ko() {
     insmod hdal/iq/nvt_iq.ko
     #insmod hdal/af/nvt_af.ko
 
+    # Frame timestamps (novatek-opensdk). After nvt_isp: the two share the
+    # capture driver's few callback slots, and the ISP must have its own.
+    insmod open_openipc_frame_ts.ko
+
     # iq, 3a sample
     #insmod hdal/samples/sample_nvt_ae.ko
     #insmod hdal/samples/sample_nvt_af.ko

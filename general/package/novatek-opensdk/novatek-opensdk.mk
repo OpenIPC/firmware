@@ -5,7 +5,7 @@
 ################################################################################
 
 NOVATEK_OPENSDK_SITE = $(call github,openipc,opennovatek,$(NOVATEK_OPENSDK_VERSION))
-NOVATEK_OPENSDK_VERSION = 12c5a1613e87b6a75517b74831974e190915f59c
+NOVATEK_OPENSDK_VERSION = c776da1c659396b11b54049a3a80243604ac1603
 
 NOVATEK_OPENSDK_LICENSE = GPL-3.0
 NOVATEK_OPENSDK_LICENSE_FILES = LICENSE
@@ -27,6 +27,10 @@ NOVATEK_OPENSDK_SENSOR_DIR = $(@D)/libraries/sensor/$(NOVATEK_OPENSDK_CHIPARCH)
 NOVATEK_OPENSDK_SENSORS_nt9856x = sony_imx415 smart_sc223a smart_sc2336 smart_sc401ai smart_sc430ai smart_sc500ai smart_sc501ai smart_sc5336p omnivision_os05a10 galaxycore_gc5603
 NOVATEK_OPENSDK_SENSORS = $(NOVATEK_OPENSDK_SENSORS_$(OPENIPC_SOC_FAMILY))
 
+# /dev/openipc-frame-ts, the sensor's frame start on the wall clock: without it
+# majestic sends no RTCP sender reports (OpenIPC/majestic#541).
+NOVATEK_OPENSDK_FRAME_TS_DIR = $(@D)/drivers/$(NOVATEK_OPENSDK_CHIPARCH)/openipc_frame_ts
+
 # Plain kbuild calls rather than the kernel-module infrastructure: that would
 # also install every module under lib/modules/<ver>/extra, a second copy of
 # each on flash, while load_novatek insmods them by name from novatek/.
@@ -35,6 +39,8 @@ define NOVATEK_OPENSDK_BUILD_CMDS
 		$(LINUX_MAKE_ENV) $(MAKE) $(LINUX_MAKE_FLAGS) -C $(LINUX_DIR) \
 			M=$(NOVATEK_OPENSDK_SENSOR_DIR)/$(s) modules
 	)
+	$(LINUX_MAKE_ENV) $(MAKE) $(LINUX_MAKE_FLAGS) -C $(LINUX_DIR) \
+		M=$(NOVATEK_OPENSDK_FRAME_TS_DIR) modules
 endef
 
 # Where load_novatek looks. Stripped as on hisilicon: target-finalize leaves
@@ -56,6 +62,10 @@ define NOVATEK_OPENSDK_INSTALL_TARGET_CMDS
 			chmod 644 $(NOVATEK_OPENSDK_KMOD_DST)/$$(basename $$ko); \
 		done
 	)
+	$(TARGET_STRIP) --strip-unneeded --remove-section=.comment --remove-section=.note \
+		-o $(NOVATEK_OPENSDK_KMOD_DST)/open_openipc_frame_ts.ko \
+		$(NOVATEK_OPENSDK_FRAME_TS_DIR)/open_openipc_frame_ts.ko
+	chmod 644 $(NOVATEK_OPENSDK_KMOD_DST)/open_openipc_frame_ts.ko
 endef
 
 $(eval $(generic-package))

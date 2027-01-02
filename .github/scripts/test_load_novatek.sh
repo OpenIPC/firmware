@@ -155,6 +155,11 @@ exited 0 "... and the script runs to its end"
 TEST_SENSOR=
 run 128 48 "$lit" "osmem=48M" "bootargs=$lit" "osmem_default=48M"
 has "insmod nvt_sen_sc501ai.ko sen_cfg_path=/etc/sensors/sen_sc501ai.cfg" "sc501ai is unchanged"
+if grep '^insmod ' "$work/calls" | grep -A99 'nvt_isp.ko' | grep -q 'open_openipc_frame_ts.ko'; then
+	ok "the frame timestamps load after the ISP"
+else
+	bad "the frame timestamps load after the ISP"
+fi
 
 echo "=== the 48M default on 128 MB boards ==="
 
