@@ -15,17 +15,20 @@ running() {
 }
 
 start() {
-	# No button and no LED with its level declared: nothing to do here.
-	grep -qE '^(button=[0-9]|led[12]_active=)' "$GPIO_CONF" 2>/dev/null || return 0
+	# The owner's switches: a sound once the camera is ready, and dark LEDs
+	# for a camera in a bedroom.
+	flags=
+	[ "$(fw_printenv -n chime 2>/dev/null)" = 1 ] && flags=-c
+	# No button, no LED with its level declared, no chime: nothing to do here.
+	[ -n "$flags" ] ||
+		grep -qE '^(button=[0-9]|led[12]_active=)' "$GPIO_CONF" 2>/dev/null || return 0
+	[ "$(fw_printenv -n led_disabled 2>/dev/null)" = 1 ] && flags="$flags -d"
 	echo -n "Starting $DAEMON: "
 	if running; then
 		echo "OK (already running)"
 		return 0
 	fi
-	# The owner's switch: a camera in a bedroom keeps its LEDs dark.
-	dark=
-	[ "$(fw_printenv -n led_disabled 2>/dev/null)" = 1 ] && dark=-d
-	if "$DAEMON_PATH" $dark; then
+	if "$DAEMON_PATH" $flags; then
 		echo "OK"
 	else
 		echo "FAIL"
