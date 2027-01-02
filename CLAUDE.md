@@ -124,7 +124,7 @@ Wiki: [firmware-sensors](https://github.com/OpenIPC/wiki/blob/master/en/firmware
    undo that. `check-dtoverlay.py` is a merge gate for this; a kernel without a device tree passes it.
 5. **Every kernel has loop devices built in**: `CONFIG_BLK_DEV_LOOP=y` and `CONFIG_BLK_DEV_LOOP_MIN_COUNT=0`.
    `sysupgrade` mounts the new rootfs through one to check it before it writes. `lint.yml` is a merge
-   gate for the first.
+   gate for this.
 
 Anything that should apply to every board goes in `general/openipc.fragment`, which `make
 defconfig` concatenates with the board defconfig — not into a hundred separate files.
