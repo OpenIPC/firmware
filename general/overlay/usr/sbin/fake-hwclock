@@ -103,7 +103,7 @@ do_save() {
 	(
 		flock 9
 		now=$(date +%s)
-		[ "$now" -gt "$(build_epoch)" ] || exit 1
+		[ "$now" -gt "$(build_epoch)" ] && plausible "$now" || exit 1
 		last=$(saved_epoch)
 		if [ "$1" = "periodic" ]; then
 			every=$(interval)
@@ -170,7 +170,11 @@ do_daemon() {
 	while :; do
 		sleep 60
 		now=$(date +%s)
-		if [ "$now" -gt $((last + 90)) ] || [ "$now" -lt "$last" ]; then
+		if ! plausible "$now"; then
+			do_load
+			save_rtc
+			now=$(date +%s)
+		elif [ "$now" -gt $((last + 90)) ] || [ "$now" -lt "$last" ]; then
 			do_save
 		else
 			do_save periodic
