@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests for the UART-less emmc-migrate tool: stage 1 rewrites only the GPT tail
+# Tests for the SSH-driven emmc-migrate tool: stage 1 rewrites only the GPT tail
 # (preserving userdata and all roles), stage 2 formats overlay/data, carries
 # settings into the overlay upper layer and writes/verifies the inactive A/B
 # slot before switching.

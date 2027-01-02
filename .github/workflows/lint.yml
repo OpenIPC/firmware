@@ -129,7 +129,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test enrich_manifest.py
         run: python3 .github/scripts/test_enrich_manifest.py
-      - name: Test UART-less emmc-migrate
+      - name: Test emmc-migrate
         run: bash .github/scripts/test_emmc_migrate.sh
 
   # Issue forms are read from the default branch and nowhere else, so a form

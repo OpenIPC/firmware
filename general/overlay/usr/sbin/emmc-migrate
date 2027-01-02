@@ -1,5 +1,5 @@
 #!/bin/sh
-# UART-less OpenIPC eMMC layout migration.
+# OpenIPC eMMC layout migration from a running system over SSH.
 #
 # Designed to be run over SSH on a working old OpenIPC eMMC system. Every
 # persistent step leaves the camera bootable with its original active slot and
@@ -9,7 +9,7 @@
 #            `update` partitions with `overlay` and `data` (all other
 #            partitions, including `userdata`, are preserved). Reboot into the
 #            old system so the kernel reads the new table; no partition rescan
-#            is needed and no UART is required.
+#            is needed and the whole migration runs over SSH.
 #   stage 2: format overlay/data, copy user settings into the overlay upper
 #            directory, write the new OpenIPC image into the inactive A/B
 #            slot, verify it and switch the slot. The old slot stays intact;
