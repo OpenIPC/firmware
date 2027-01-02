@@ -1139,9 +1139,7 @@ nor_split_soc() {
 	echo "$n" | sed 's/.*-//'
 }
 
-# Whether the kernel of uImage $1 has the overlayfs the vendors put into 3.x,
-# before mainline had one (3.18). It keeps its upper layer in the overlay
-# itself, where mainline has root and work in it.
+# Whether uImage $1 is a 3.x kernel with the vendors' overlayfs (before 3.18).
 nor_split_old_overlayfs() {
 	case "$(od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ')" in
 		Linux-3.[0-9].* | Linux-3.1[0-7].*) return 0 ;;
@@ -1771,32 +1769,8 @@ nor_split_image() {
 	[ -n "$(nor_split_devs)" ] && nor_split_overlay_at "$1" >/dev/null
 }
 
-# The files deleted in the mainline upper layer $1, for a 3.x kernel. There each
-# is a character device 0:0, which 3.x takes for a device; its own mark is a
-# symlink to "(overlay-whiteout)". Lists them in $2.skip and leaves the symlinks
-# in $2.marks, a tar without the empty blocks at its end: another can follow.
-nor_split_marks() {
-	local d=$2.d f n
-	rm -rf "$d"
-	(cd "$1" && find . -type c) | while IFS= read -r f; do
-		[ "$(stat -c %t%T "$1/$f")" != 00 ] || echo "$f"
-	done > "$2.skip"
-	[ -s "$2.skip" ] || return 0
-	while IFS= read -r f; do
-		mkdir -p "$d/${f%/*}" && ln -s "(overlay-whiteout)" "$d/$f" || return 1
-	done < "$2.skip"
-	tar -C "$d" -T "$2.skip" -cf "$2.all" 2>&3 || return 1
-	n=$(($(stat -c %s "$2.all") / 512))
-	while [ "$n" -gt 0 ] &&
-		[ "$(dd if="$2.all" bs=512 skip=$((n - 1)) count=1 2>&3 | tr -d '\000' | wc -c)" -eq 0 ]; do
-		n=$((n - 1))
-	done
-	dd if="$2.all" of="$2.marks" bs=512 count="$n" 2>&3 || return 1
-	rm -rf "$d" "$2.all"
-}
-
 do_update_firmware_split() {
-	local x=$1 ovl end base blob=/tmp/overlay.blob tgz=/tmp/overlay.tgz mp
+	local x=$1 ovl end base blob=/tmp/overlay.blob tgz=/tmp/overlay.tgz mp from=
 	nor_split_layout=$(nor_split_devs)
 	[ -n "$nor_split_layout" ] ||
 		die "The flash layout is neither the split one nor fixed slots this upgrade can turn into it. Nothing was written."
@@ -1836,26 +1810,18 @@ do_update_firmware_split() {
 		overlay_mounted_here=1
 	fi
 	if [ "1" != "$clear_overlay" ] && [ -n "$mp" ]; then
-		# Going back to a 3.x kernel, put the settings where it looks: an
-		# image whose /init cannot move them would come up without its
-		# password. Only from a kernel that keeps them in root: on 3.x, root
-		# and work at the top are the camera's own /root and /work.
-		local mp_from=$mp
-		: > "$tgz.skip"
-		: > "$tgz.marks"
-		if [ -d "$mp/root" ] && [ -d "$mp/work" ] && ! grep -qs overlayfs /proc/filesystems &&
-			nor_split_old_overlayfs "$x"; then
-			mp_from=$mp/root
-			nor_split_marks "$mp_from" "$tgz" ||
-				die "Could not copy the settings into RAM. Nothing was written; -n upgrades without them."
+		# Back to a 3.x kernel: its overlayfs looks for the settings at the
+		# top, not in root. On 3.x itself root is the camera's own /root.
+		if [ -d "$mp/root" ] && ! grep -qs overlayfs /proc/filesystems && nor_split_old_overlayfs "$x"; then
+			from=$mp/root
 		fi
 		# tar's status carried past the pipe: a read error half-way used to
 		# leave a short archive that gzip closed cleanly and /init restored
 		# in part, saying nothing.
-		{ cat "$tgz.marks"; tar -C "$mp_from" -X "$tgz.skip" -cf - . 2>&3; echo $? > "$tgz.rc"; } | gzip > "$tgz" &&
+		{ tar -C "${from:-$mp}" -cf - . 2>&3; echo $? > "$tgz.rc"; } | gzip > "$tgz" &&
 			[ "$(cat "$tgz.rc" 2>&3)" = 0 ] ||
 			die "Could not copy the settings into RAM. Nothing was written; -n upgrades without them."
-		rm -f "$tgz.rc" "$tgz.skip" "$tgz.marks"
+		rm -f "$tgz.rc"
 		# Read-only, but still a filesystem on the flash about to be
 		# rewritten: let go of it before the write, or do not write.
 		if [ "1" = "$overlay_mounted_here" ]; then

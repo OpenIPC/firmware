@@ -4328,12 +4328,6 @@ blob_files() {
     local n=$((10#$(blob_len "$@")))
     dd if="$SB/dev/mtdblock$1" bs=1 skip=$(($2 - $3 + 24)) count="$n" 2>/dev/null | tar tzf - 2>/dev/null
 }
-# Where the symlink $4 in it points.
-blob_link() {
-    local n=$((10#$(blob_len "$1" "$2" "$3")))
-    dd if="$SB/dev/mtdblock$1" bs=1 skip=$(($2 - $3 + 24)) count="$n" 2>/dev/null |
-        tar tvzf - "$4" 2>/dev/null | sed -n 's/.* -> //p'
-}
 FW_HEAD=$(printf '27051956%08x' 0)
 OVL=$((0x50000 + 70 * 65536))
 
@@ -4353,62 +4347,26 @@ else
     bad "split layout: expected the settings at $(printf 0x%x "$OVL"), out='$OUT'"
 fi
 
-# Back to a 3.x kernel from one whose overlay has root and work: the settings
-# go to the top, where that kernel's overlayfs looks. To a newer kernel they
-# stay under root.
-for kver in 3.10.14 3.18.20 4.9.37; do
-    SPLIT_KVER=$kver
+# The settings go where the image's kernel looks: at the top for 3.x, in root
+# for a newer one. On a 3.x camera root is its own /root, and stays.
+for t in "3.10.14 overlay ./etc/marker" "3.18.20 overlay ./root/etc/marker" "4.9.37 overlay ./root/etc/marker" \
+    "3.10.14 overlayfs ./root/etc/marker"; do
+    set -- $t
+    SPLIT_KVER=$1
     split_env split
     mkdir -p "$SB/overlay/root/etc" "$SB/overlay/work"
     mv "$SB/overlay/etc/marker" "$SB/overlay/root/etc/marker"; rmdir "$SB/overlay/etc"
-    gone=; mknod "$SB/overlay/root/etc/gone" c 0 0 2>/dev/null && gone=1
-    con=; mknod "$SB/overlay/root/etc/console" c 5 1 2>/dev/null && con=1
+    printf 'nodev\tproc\nnodev\t%s\n' "$2" > "$SB/proc/filesystems"
     run -z --archive="$SB/tmp/fw.tgz"
     files=$(blob_files 2 "$OVL" 0x50000)
-    case $kver in
-        3.10.*) want=./etc/marker; echo "$files" | grep -q 'root\|work' && want=none
-            [ -z "$gone" ] || [ "$(blob_link 2 "$OVL" 0x50000 ./etc/gone)" = "(overlay-whiteout)" ] || want=none
-            [ -z "$con" ] || echo "$files" | grep -qx ./etc/console || want=none ;;
-        *) want=./root/etc/marker; [ -z "$gone" ] || echo "$files" | grep -qx ./root/etc/gone || want=none ;;
-    esac
-    if [ "$RC" -eq 0 ] && echo "$files" | grep -qxF "$want"; then
-        ok "split layout: settings for a $kver kernel are where its overlayfs looks"
+    if [ "$RC" -eq 0 ] && echo "$files" | grep -qxF "$3"; then
+        ok "split layout: from $2 to a $1 kernel the settings are $3"
     else
-        bad "split layout: settings for a $kver kernel, rc=$RC files='$files' out='$OUT'"
+        bad "split layout: from $2 to a $1 kernel, want $3, rc=$RC files='$files' out='$OUT'"
     fi
 done
-# A 3.x camera with a /root and a /work of its own: everything goes along.
-SPLIT_KVER=3.10.14
-split_env split
-mkdir -p "$SB/overlay/root" "$SB/overlay/work/work"; echo mine > "$SB/overlay/work/work/notes"; echo h > "$SB/overlay/root/.ash_history"
-printf 'nodev\tproc\nnodev\toverlayfs\n' > "$SB/proc/filesystems"
-run -z --archive="$SB/tmp/fw.tgz"
-files=$(blob_files 2 "$OVL" 0x50000)
-if [ "$RC" -eq 0 ] && echo "$files" | grep -qxF ./etc/marker && echo "$files" | grep -qxF ./work/work/notes &&
-    echo "$files" | grep -qxF ./root/.ash_history; then
-    ok "split layout: a 3.x camera's own /root and /work do not hide its settings"
-else
-    bad "split layout: 3.x to 3.x with /root and /work, rc=$RC files='$files' out='$OUT'"
-fi
 rm -f "$SB/proc/filesystems"
 unset SPLIT_KVER
-
-# The marks of deleted files, where no device node can be made here: the list
-# comes from stand-ins, the tar has to go in front of another one.
-M=$(mktemp -d)
-mkdir -p "$M/up/etc/a b" "$M/up/usr"; touch "$M/up/etc/gone" "$M/up/etc/a b/x y" "$M/up/etc/console" "$M/up/etc/kept"
-( eval "$(awk '/^nor_split_marks\(\)/,/^}/' "$SRC")"
-  find() { command find . -type f ! -name kept; }
-  stat() { case "$*" in *%t*console) echo 51 ;; *%t*) echo 00 ;; *) command stat "$@" ;; esac; }
-  nor_split_marks "$M/up" "$M/o" ) 3>/dev/null
-{ cat "$M/o.marks"; tar -C "$M/up" -X "$M/o.skip" -cf - .; } | tar -tvf - > "$M/list" 2>&1
-if grep -q 'etc/gone -> (overlay-whiteout)$' "$M/list" && grep -q 'a b/x y -> (overlay-whiteout)$' "$M/list" &&
-    grep -q '^-.*etc/console$' "$M/list" && grep -q '^-.*etc/kept$' "$M/list" && [ "$(grep -c 'gone\|x y' "$M/list")" = 2 ]; then
-    ok "going back to 3.x: a deleted file goes along as 3.x marks it, a device as a device"
-else
-    bad "going back to 3.x: marks, list='$(cat "$M/list")'"
-fi
-rm -rf "$M"
 
 # -n: a blob of length 0, which /init takes as "erase, restore nothing".
 # A profile camera on the split layout: firmware.bin's device profile is in

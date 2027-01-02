@@ -94,7 +94,7 @@ fi
 # tar. The function runs for real; mount, umount and flash_eraseall are stubs
 # that log, and /overlay and /mnt are moved into the sandbox.
 sed -n '/^erase_overlay() {/,/^}/p; /^overlay_carry_in() {/,/^}/p; /^carry_report() {/,/^}/p' "$SRC" |
-	sed -e "s| /overlay| $SB/ovl|g; s|/overlay/|$SB/ovl/|g; s| /mnt| $SB/mnt|g" > "$SB/carry.sh"
+	sed -e "s| /overlay| $SB/ovl|g; s|/overlay/|$SB/ovl/|g; s| /mnt| $SB/mnt|g; s|/proc/filesystems|$SB/filesystems|g" > "$SB/carry.sh"
 [ -s "$SB/carry.sh" ] || { echo "FAIL overlay_carry_in() not found in $SRC"; exit 1; }
 mount() {
 	echo "mount $*" >> "$SB/log"
@@ -104,6 +104,7 @@ mount() {
 umount() { echo "umount $*" >> "$SB/log"; }
 flash_eraseall() { echo "flash_eraseall $*" >> "$SB/log"; rm -rf "$SB/mnt"; }
 sync() { :; }
+printf 'nodev\toverlayfs\n' > "$SB/filesystems"
 # shellcheck disable=SC1091
 . "$SB/carry.sh"
 # blob <file> <tgz or empty>: the blob at the start of a 192 KiB partition of
@@ -140,6 +141,21 @@ e=$(grep -n flash_eraseall "$SB/log" | cut -d: -f1); m=$(grep -n "mount -t jffs2
 ! grep -q -- "flash_eraseall -j" "$SB/log" \
 	&& ok "...and leaves the cleanmarkers to jffs2" \
 	|| bad "carry-over erase writes cleanmarkers, log='$(cat "$SB/log")'"
+
+# Where they go: a 3.x kernel's overlayfs looks at the top, mainline's in root.
+mkdir -p "$SB/new/root/etc" "$SB/new/work"; echo kept > "$SB/new/root/etc/marker"
+mkdir -p "$SB/settings/root"; echo h > "$SB/settings/root/.ash_history"
+tar -C "$SB/settings" -czf "$SB/settings.tgz" .; tar -C "$SB/new" -czf "$SB/new.tgz" .
+for t in "overlay settings root/etc/marker root/root/.ash_history" "overlayfs settings etc/marker root/.ash_history" \
+	"overlay new root/etc/marker work"; do
+	set -- $t
+	printf 'nodev\tproc\nnodev\t%s\n' "$1" > "$SB/filesystems"
+	blob "$SB/part" "$SB/$2.tgz"
+	carry "$SB/part"
+	[ -e "$SB/mnt/$3" ] && [ -e "$SB/mnt/$4" ] && echo "$OUT" | grep -q "Settings restored" \
+		&& ok "$2 on a kernel with $1: $3" \
+		|| bad "$2 on a kernel with $1: want $3, got '$(cd "$SB/mnt" && find .)' out='$OUT'"
+done
 
 blob "$SB/part" ""
 carry "$SB/part"
@@ -309,126 +325,6 @@ if ! flash_aliased; then
 else
 	bad "nested DT subpartitions: unwrapped flash must not be called aliased"
 fi
-
-# ---------------------------------------------------------------------------
-# Part 6: settings where the other kind of overlayfs keeps them. The 3.x
-# vendor kernels use /overlay itself, mainline /overlay/root and /overlay/work.
-# The functions run for real in the sandbox. A device node takes root, so a
-# FIFO stands for one here; "console" is one that is no deletion mark.
-L=$SB/lay
-mark_rdev() { case "$1" in *console) echo 5,1 ;; *) echo 0,0 ;; esac; }
-sed -n '/^overlay_work_is_kernels() {/,/^mount -t proc /p' "$SRC" | sed '$d' |
-	sed -e "s|/overlay|$L|g" -e "s|/mnt|$SB/mnt|g" -e 's|type=c$|type=p|' \
-		-e "s/ls -ln \"\$e\" | awk '{ print \$5 \$6 }'/mark_rdev \"\$e\"/" > "$SB/lay.sh"
-grep -q 'mark_rdev "$e"' "$SB/lay.sh" && grep -q 'type=p' "$SB/lay.sh" || bad "part 6 did not find its functions"
-# shellcheck disable=SC1091
-. "$SB/lay.sh"
-
-# Every change to the filesystem counts as one step, and after step $CUT none
-# happens any more: the state a power cut there leaves, or a flash that is full.
-CUT=999
-step() { echo >> "$SB/steps"; [ "$(wc -l < "$SB/steps")" -le "$CUT" ]; }
-mv() { step && command mv "$@"; }
-rm() { step && command rm "$@"; }
-ln() { step && command ln "$@"; }
-mkdir() { step && command mkdir "$@"; }
-rmdir() { step && command rmdir "$@"; }
-mknod() { step && mkfifo "$1"; }
-mount() { [ "$2" = tmpfs ] && return 0; command rm -rf "$L.flash"; command mv "$L" "$L.flash"; command mv "$SB/mnt" "$L"; command mkdir "$SB/mnt"; }
-umount() { :; }
-carry_report() { REPORT=$1; }
-run_cut() { CUT=$1; : > "$SB/steps"; shift; "$@" > /dev/null 2>&1; local rc=$?; CUT=999; : > "$SB/steps"; return $rc; }
-
-fresh_lay() { command rm -rf "$L" "$L.flash" "$SB/mnt"; command mkdir -p "$L" "$SB/mnt"; : > "$L/$OVERLAY_MARK"; }
-fill() {
-	command mkdir -p "$1/etc" "$1/root" "$1/usr/bin" "$1/work/work" "$1/dev"
-	echo pw > "$1/etc/shadow"; echo hist > "$1/root/.ash_history"; echo mine > "$1/work/notes"
-	echo tool > "$1/usr/bin/tool"; echo hidden > "$1/.hidden"; command ln -s nowhere "$1/dangling"
-	mkfifo "$1/dev/console"
-}
-old_lay() { fresh_lay; fill "$L"; command ln -s "(overlay-whiteout)" "$L/etc/gone"; command ln -s "(overlay-whiteout)" "$L/usr/a b"; }
-new_lay() {
-	fresh_lay; command mkdir -p "$L/root" "$L/work"; command mkdir -m 0 "$L/work/work"
-	fill "$L/root"; mkfifo "$L/root/etc/gone" "$L/root/usr/a b"
-}
-filled() {
-	[ "$(cat "$1/etc/shadow" 2>&1)" = pw ] && [ -f "$1/root/.ash_history" ] && [ -f "$1/usr/bin/tool" ] &&
-		[ "$(cat "$1/work/notes" 2>&1)" = mine ] && [ -f "$1/.hidden" ] && [ -L "$1/dangling" ] && [ -p "$1/dev/console" ]
-}
-no_rest() { [ -z "$(find "$L" ! -readable -prune -o \( -name '.upper.*' -o -name .whiteout -o -name .work.new -o -name '*.aside' \) -print 2>/dev/null)" ] && [ -f "$L/$OVERLAY_MARK" ]; }
-is_new() {
-	filled "$L/root" && no_rest && overlay_work_is_kernels && [ ! -e "$L/etc" ] && [ ! -e "$L/.hidden" ] &&
-		[ -p "$L/root/etc/gone" ] && [ -p "$L/root/usr/a b" ]
-}
-is_old() {
-	filled "$L" && no_rest && ! overlay_work_is_kernels && [ ! -e "$L/root/etc" ] &&
-		[ "$(readlink "$L/etc/gone")" = "(overlay-whiteout)" ] && [ "$(readlink "$L/usr/a b")" = "(overlay-whiteout)" ]
-}
-check() { if "$1"; then ok "$2"; else bad "$2"; find "$L"; fi; }
-
-old_lay; run_cut 999 overlay_to_subdirs; check is_new "a 3.x overlay moves to where mainline keeps it, its own /work and /root included"
-run_cut 999 overlay_to_subdirs; check is_new "a mainline overlay is left alone by mainline"
-new_lay; run_cut 999 overlay_from_subdirs; check is_old "a mainline overlay moves back for a 3.x kernel"
-run_cut 999 overlay_from_subdirs; check is_old "a 3.x overlay with a /work is left alone by 3.x"
-
-# Cut each move at every step, then boot either kernel.
-every_cut() { # <layout> <move> <next move> <result> <what>
-	local n=0 wrong=
-	while :; do
-		"$1"; run_cut "$n" "$2" && break
-		run_cut 999 "$3" && "$4" || wrong="$wrong $n"
-		n=$((n + 1))
-		[ "$n" -lt 200 ] || { wrong="$wrong endless"; break; }
-	done
-	if [ -z "$wrong" ] && [ "$n" -gt 10 ]; then ok "$5, $n places"; else bad "$5: wrong after step$wrong of $n"; fi
-}
-every_cut old_lay overlay_to_subdirs overlay_to_subdirs is_new "a move to mainline's layout, cut short, is finished"
-every_cut old_lay overlay_to_subdirs overlay_from_subdirs is_old "a move to mainline's layout, cut short, is taken back by 3.x"
-every_cut new_lay overlay_from_subdirs overlay_from_subdirs is_old "a move to 3.x's layout, cut short, is finished"
-every_cut new_lay overlay_from_subdirs overlay_to_subdirs is_new "a move to 3.x's layout, cut short, is taken back by mainline"
-
-# A move that fails says so, the camera gets its password from RAM, and the
-# flash still has everything for the next boot.
-every_failure() { # <layout> <move> <kind> <where etc is> <result> <what>
-	local n=0 wrong=
-	while :; do
-		"$1"; run_cut "$n" "$2" && break
-		REPORT=; overlay_in_ram "$3" > /dev/null 2>&1
-		[ "$(cat "$L$4/etc/shadow" 2>&1)" = pw ] && [ -f "$L$4/root/.ash_history" ] && [ -n "$REPORT" ] || wrong="$wrong $n"
-		command rm -rf "$L"; command mv "$L.flash" "$L"
-		run_cut 999 "$2" && "$5" || wrong="$wrong $n(next)"
-		n=$((n + 1))
-		[ "$n" -lt 200 ] || break
-	done
-	if [ -z "$wrong" ] && [ "$n" -gt 10 ]; then ok "$6, $n places"; else bad "$6: wrong after step$wrong of $n"; fi
-}
-every_failure old_lay overlay_to_subdirs subdirs /root is_new "mainline: a move that fails leaves a camera with its password"
-every_failure new_lay overlay_from_subdirs top "" is_old "3.x: a move that fails leaves a camera with its password"
-if [ "$(grep -c 'if ! overlay_from_subdirs && ! overlay_in_ram top; then' "$SRC")" = 1 ] &&
-	[ "$(grep -c 'if ! overlay_to_subdirs && ! overlay_in_ram subdirs; then' "$SRC")" = 1 ]; then
-	ok "init looks at what the move returned"
-else
-	bad "init has to fall back to RAM when a move fails"
-fi
-
-fresh_lay; run_cut 999 overlay_to_subdirs
-if [ "$(ls -A "$L")" = "$OVERLAY_MARK" ]; then ok "an empty overlay is left alone"; else bad "an empty overlay was changed"; fi
-fresh_lay; echo x > "$L/.hidden"; run_cut 999 overlay_to_subdirs
-[ -f "$L/root/.hidden" ] && ok "a hidden file alone is moved" || bad "a hidden file alone was left behind"
-fresh_lay; command ln -s nowhere "$L/link"; run_cut 999 overlay_to_subdirs
-[ -L "$L/root/link" ] && ok "a link to nowhere alone is moved" || bad "a link to nowhere alone was left behind"
-# Mainline cut short while it made its work directory anew: work is empty.
-new_lay; command rmdir "$L/work/work"; run_cut 999 overlay_to_subdirs
-[ -f "$L/root/etc/shadow" ] && [ ! -e "$L/root/root/etc" ] && ok "a mainline overlay with an empty work is left alone" ||
-	bad "a mainline overlay with an empty work was moved"
-# A 3.x kernel that could not move them has been writing at the top since.
-new_lay; command mkdir "$L/etc"; echo newer > "$L/etc/shadow"; run_cut 999 overlay_from_subdirs
-[ "$(cat "$L/etc/shadow")" = newer ] && [ -d "$L/root/etc" ] && ok "settings a 3.x kernel already uses are left alone" ||
-	bad "settings a 3.x kernel already uses were replaced"
-# A cut in the middle of a jffs2 rename leaves both names of a file.
-old_lay; command mkdir "$L/.upper.new"; command ln "$L/.hidden" "$L/.upper.new/.hidden"; run_cut 999 overlay_to_subdirs
-check is_new "a file with both its names after a cut is moved once"
-unset -f mv rm ln mkdir rmdir mknod mount umount
 
 echo
 [ "$fail" -eq 0 ] && echo "All init overlay checks passed." || echo "$fail check(s) failed."
