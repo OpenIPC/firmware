@@ -7,7 +7,7 @@
 # OpenIPC/atbm_60xx's atbm603x_comb/ directory: AltoBeam's apollo driver
 # (DRIVER_VER 2874) with the AsmLite and Ares-B firmware, as Khadas ships it.
 ATBM603X_COMB_OPENIPC_SITE = $(call github,openipc,atbm_60xx,$(ATBM603X_COMB_OPENIPC_VERSION))
-ATBM603X_COMB_OPENIPC_VERSION = 70d6dec035e6cbe701ec552b0e17d36b0d879c69
+ATBM603X_COMB_OPENIPC_VERSION = d9b8f5cae3237a98693eac02b8fcfe740e8b51f4
 
 ATBM603X_COMB_OPENIPC_LICENSE = GPL-2.0
 
