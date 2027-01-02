@@ -34,6 +34,11 @@ build_epoch() {
 	esac
 }
 
+plausible() {
+	build=$(build_epoch)
+	[ "$build" -eq 0 ] || [ "$1" -le $((build + 315360000)) ]
+}
+
 saved_epoch() {
 	epoch=$(cat "$FILE" 2> /dev/null)
 	case "$epoch" in
@@ -105,11 +110,18 @@ do_save() {
 			[ "$every" -gt 0 ] || exit 0
 			[ $((now - last)) -ge "$every" ] || exit 0
 		fi
-		[ "$now" -gt "$last" ] || exit 0
-		echo "$now" > "$FILE"
+		[ "$now" -gt "$last" ] || [ "$1" = "synced" ] || exit 0
+		[ "$now" -eq "$last" ] || echo "$now" > "$FILE"
 		save_rtc
 		exit 0
 	) 9> "$LOCK"
+}
+
+past_mtimes() {
+	ref="/var/run/fake-hwclock.now"
+	: > "$ref"
+	find /etc -type f -newer "$ref" -exec touch -r "$ref" {} +
+	rm -f "$ref"
 }
 
 # Forward-only restore, taking the best of three candidates: the checkpoint,
@@ -120,18 +132,26 @@ do_save() {
 # clock backwards to a stale RTC when this runs again on a restart.
 do_load() {
 	best=$(saved_epoch)
+	plausible "$best" || best=0
 	[ -e "$RTC_OFFSET" ] && [ -s "$OFFSET_FILE" ] && cat "$OFFSET_FILE" > "$RTC_OFFSET"
 	rtc=$(cat /sys/class/rtc/rtc0/since_epoch 2> /dev/null)
 	case "$rtc" in
 		'' | *[!0-9]*) ;;
-		*) [ "$rtc" -gt "$best" ] && best=$rtc ;;
+		*) [ "$rtc" -gt "$best" ] && plausible "$rtc" && best=$rtc ;;
 	esac
-	newest=$(find /etc -type f -exec date -r {} +%s \; 2> /dev/null | sort -n | tail -1)
+	newest=$(find /etc -type f -exec date -r {} +%s \; 2> /dev/null | sort -n |
+		while read -r t; do plausible "$t" || break; echo "$t"; done | tail -1)
 	case "$newest" in
 		'' | *[!0-9]*) ;;
 		*) [ "$newest" -gt "$best" ] && best=$newest ;;
 	esac
-	if [ "$best" -gt "$(date +%s)" ]; then
+	now=$(date +%s)
+	# The kernel has already set the clock from such an RTC.
+	if ! plausible "$now"; then
+		now=0
+		[ "$best" -gt 0 ] || best=$(build_epoch)
+	fi
+	if [ "$best" -gt "$now" ]; then
 		date -s "@$best" > /dev/null 2>&1 &&
 			logger -t fake-hwclock "clock restored to $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
 	fi
@@ -166,12 +186,11 @@ do_daemon() {
 do_ntp_event() {
 	case "$1" in
 		step | stratum)
-			do_save
 			# A synced clock is right even when it is behind the checkpoint
-			# (a battery RTC that ran fast, a clock stepped back): do_save
-			# keeps the checkpoint forward-only and skips the RTC then, so
-			# the RTC is written here regardless.
-			save_rtc
+			# (an RTC that came up in the future, a clock stepped back): the
+			# checkpoint, the mtimes the restore reads and the RTC follow it,
+			# or the next boot starts in that future again.
+			if do_save synced; then past_mtimes; else save_rtc; fi
 			;;
 		periodic)
 			do_save periodic
