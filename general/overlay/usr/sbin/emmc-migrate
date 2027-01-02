@@ -546,8 +546,10 @@ stage2() {
 	[ -n "$SLOT_MISC" ] || SLOT_MISC="$(dirname "$0")/slot-misc"
 	[ -x "$SLOT_MISC" ] || SLOT_MISC=/usr/sbin/slot-misc
 	[ -x "$SLOT_MISC" ] || die "slot-misc helper is missing or not executable"
-	"$SLOT_MISC" show >/dev/null 2>&1 ||
+	slot_show=$("$SLOT_MISC" show 2>/dev/null) ||
 		die "slot helper $SLOT_MISC cannot read the current slot record"
+	printf '%s\n' "$slot_show" | grep -qE "^slot_${slot} .*successful=1" ||
+		die "current slot $slot is not marked successful=1; refusing stage 2 without a confirmed rescue slot"
 
 	WORKDIR=$(mktemp -d "$TMPDIR/emmc-migrate.XXXXXX")
 	MNTDIR="$WORKDIR/overlay-mnt"

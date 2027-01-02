@@ -15,6 +15,7 @@ SLOT_MISC=${SLOT_MISC:-/usr/sbin/slot-misc}
 SYS_BLOCK=${SYS_BLOCK:-/sys/class/block}
 DEV_ROOT=${DEV_ROOT:-/dev}
 MOUNTS_FILE=${MOUNTS_FILE:-/proc/mounts}
+MOUNTINFO_FILE=${MOUNTINFO_FILE:-/proc/self/mountinfo}
 OVERLAY_DIR=${OVERLAY_DIR:-/overlay}
 NEED=${SLOTMARK_NEED:-8}
 DELAY=${SLOTMARK_DELAY:-2}
@@ -25,20 +26,58 @@ case "$(cat "$CMDLINE_FILE" 2>/dev/null)" in
 	*) exit 0 ;;
 esac
 [ -x "$SLOT_MISC" ] || exit 0
+slot_disk_of() {
+	local name=${1##*/}
+	case "$name" in
+		*p[0-9]*) printf '%s\n' "${name%p*}" ;;
+		sd*[0-9]|hd*[0-9]|vd*[0-9]) printf '%s\n' "${name%%[0-9]*}" ;;
+		*) printf '%s\n' "$name" ;;
+	esac
+}
+# Only act on an A/B block layout; NOR/NAND images share this overlay but have
+# no misc/system_a/system_b partitions.
+slot_layout_present() {
+	local d has_misc= has_a= has_b=
+	for d in "$SYS_BLOCK"/*; do
+		[ -f "$d/uevent" ] || continue
+		grep -qx 'PARTNAME=misc' "$d/uevent" 2>/dev/null && has_misc=1
+		grep -qx 'PARTNAME=system_a' "$d/uevent" 2>/dev/null && has_a=1
+		grep -qx 'PARTNAME=system_b' "$d/uevent" 2>/dev/null && has_b=1
+	done
+	[ -n "$has_misc" ] && [ -n "$has_a" ] && [ -n "$has_b" ]
+}
+slot_layout_present || exit 0
 log() {
 	logger -t slotmark "$1" 2>/dev/null || echo "slotmark: $1"
 }
 # A block root with an overlay partition must have that partition mounted at
 # /overlay before the slot can be considered healthy: init falls back to
 # default settings and network when the mount fails, so marking the slot good
-# would defeat U-Boot's fallback to the old slot.
+# would defeat U-Boot's fallback to the old slot. Match the overlay on the
+# running root disk, as init does, ignoring any attached disk's overlay.
 overlay_ready() {
-	local d name ov= src real
+	local d name ov= src real ids idsroot root_disk=
+	idsroot=$(awk '$5 == "/rom" { print $3; exit }' "$MOUNTINFO_FILE" 2>/dev/null)
+	[ -n "$idsroot" ] || idsroot=$(awk '$5 == "/" { print $3; exit }' "$MOUNTINFO_FILE" 2>/dev/null)
+	if [ -n "$idsroot" ]; then
+		for d in "$SYS_BLOCK"/*; do
+			[ -f "$d/dev" ] && [ -f "$d/uevent" ] || continue
+			ids=$(cat "$d/dev" 2>/dev/null)
+			[ "$ids" = "$idsroot" ] || continue
+			name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+			[ -n "$name" ] || continue
+			root_disk=$(slot_disk_of "$name")
+			break
+		done
+	fi
 	for d in "$SYS_BLOCK"/*; do
 		[ -f "$d/uevent" ] || continue
 		grep -qx 'PARTNAME=overlay' "$d/uevent" 2>/dev/null || continue
 		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
 		[ -n "$name" ] || continue
+		if [ -n "$root_disk" ] && [ "$(slot_disk_of "$name")" != "$root_disk" ]; then
+			continue
+		fi
 		ov="$DEV_ROOT/$name"
 		break
 	done

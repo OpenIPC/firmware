@@ -6361,19 +6361,49 @@ else
     bad "eMMC invalidate failure: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
 fi
 
-# A failed slot switch after writing the inactive slot aborts without a
-# reboot, and without the Protected marker that makes the WebUI watch for one.
+# A failed slot switch after the image write reports a failure (not success)
+# and reboots the unchanged active slot, so the WebUI does not wait forever.
 emmc_reset
 before=$(emmc_snapshot)
 RUN_ENV="$RUN_ENV SLOT_MISC_OTHER_FAILS=1" run -z --archive="$SB/tmp/fw.tgz"
 if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Aborting." &&
-    ! printf '%s' "$OUT" | grep -qF "Protected: flashing" &&
+    printf '%s' "$OUT" | grep -qF "Protected: flashing" &&
     ! printf '%s' "$OUT" | grep -qF "Kernel updated" &&
-    ! rebooted &&
+    rebooted &&
     [ "$(emmc_snapshot | grep -E 'mmcblk0p[57]')" = "$(printf '%s\n' "$before" | grep -E 'mmcblk0p[57]')" ]; then
-    ok "eMMC: failed slot switch aborts without reboot or WebUI reboot wait"
+    ok "eMMC: failed slot switch reboots the unchanged active slot without claiming success"
 else
     bad "eMMC switch failure: rc=$RC out='$(printf '%s' "$OUT" | tail -5)'"
+fi
+
+# With -n, a failed slot switch removes the reset marker so the active slot
+# that is rebooted does not wipe its settings.
+emmc_reset
+before=$(emmc_snapshot)
+RUN_ENV="$RUN_ENV SLOT_MISC_OTHER_FAILS=1" run -z -n --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && ! printf '%s' "$OUT" | grep -qF "Kernel updated" &&
+    [ ! -e "$SB/overlay/.factory-reset" ] && rebooted &&
+    [ "$(emmc_snapshot | grep -E 'mmcblk0p[57]')" = "$(printf '%s\n' "$before" | grep -E 'mmcblk0p[57]')" ]; then
+    ok "eMMC: failed -n slot switch removes the reset marker"
+else
+    bad "eMMC -n switch failure: rc=$RC marker=$(ls "$SB/overlay/.factory-reset" 2>/dev/null) out='$(printf '%s' "$OUT" | tail -5)'"
+fi
+
+# A failed factory-reset marker write happens before slot selection, so the
+# new slot is not selected when -n could not be scheduled.
+emmc_reset
+chmod 555 "$SB/overlay"
+before=$(emmc_snapshot)
+run -z -n --archive="$SB/tmp/fw.tgz"
+marker_ok=0; [ -e "$SB/overlay/.factory-reset" ] && marker_ok=1
+chmod 755 "$SB/overlay"
+if [ "$RC" -ne 0 ] && [ "$marker_ok" -eq 0 ] &&
+    printf '%s' "$OUT" | grep -qF "factory reset was not scheduled" &&
+    ! grep -q "slot-misc other" "$SB/tmp/flash.log" && rebooted &&
+    [ "$(emmc_snapshot | grep -E 'mmcblk0p[57]')" = "$(printf '%s\n' "$before" | grep -E 'mmcblk0p[57]')" ]; then
+    ok "eMMC: failed -n marker write leaves the old slot selected"
+else
+    bad "eMMC marker failure: rc=$RC out='$(printf '%s' "$OUT" | tail -5)' log='$(cat "$SB/tmp/flash.log")'"
 fi
 
 # Same-version eMMC run reports both halves skipped so the WebUI says up to date.

@@ -332,7 +332,11 @@ fi
 # partition exists but is not mounted at /overlay.
 [ -f "$SLOTMARK_SRC" ] || { echo "FAIL cannot find $SLOTMARK_SRC — run me from the repo root"; exit 1; }
 smdir=$SB/slotmark
-mkdir -p "$smdir/bin" "$smdir/sys/mmcblk0p9" "$smdir/dev" "$smdir/overlay"
+mkdir -p "$smdir/bin" "$smdir/sys/mmcblk0p3" "$smdir/sys/mmcblk0p6" \
+	"$smdir/sys/mmcblk0p7" "$smdir/sys/mmcblk0p9" "$smdir/dev" "$smdir/overlay"
+printf 'DEVNAME=mmcblk0p3\nPARTNAME=misc\n' > "$smdir/sys/mmcblk0p3/uevent"
+printf 'DEVNAME=mmcblk0p6\nPARTNAME=system_a\n' > "$smdir/sys/mmcblk0p6/uevent"
+printf 'DEVNAME=mmcblk0p7\nPARTNAME=system_b\n' > "$smdir/sys/mmcblk0p7/uevent"
 printf 'DEVNAME=mmcblk0p9\nPARTNAME=overlay\n' > "$smdir/sys/mmcblk0p9/uevent"
 : > "$smdir/dev/mmcblk0p9"
 printf 'console=ttyFIQ0 root=PARTUUID=x androidboot.slot_suffix=_a\n' > "$smdir/cmdline"
@@ -355,11 +359,12 @@ sm_wait() {
 	return 1
 }
 sm_run() {
-	local cl=${1:-$smdir/cmdline}
+	local cl=${1:-$smdir/cmdline} mi=${2:-/proc/self/mountinfo}
 	env PATH="$smdir/bin:$PATH" SM_LOG="$smdir/log" SM_CALLS="$smdir/calls" \
 		CMDLINE_FILE="$cl" SLOT_MISC="$smdir/bin/slot-misc" \
 		SYS_BLOCK="$smdir/sys" DEV_ROOT="$smdir/dev" \
-		MOUNTS_FILE="$smdir/mounts" OVERLAY_DIR="$smdir/overlay" \
+		MOUNTS_FILE="$smdir/mounts" MOUNTINFO_FILE="$mi" \
+		OVERLAY_DIR="$smdir/overlay" \
 		SLOTMARK_NEED=1 SLOTMARK_DELAY=0 sh "$SLOTMARK_SRC" start
 }
 : > "$smdir/mounts"; : > "$smdir/log"; : > "$smdir/calls"
@@ -397,6 +402,43 @@ if sm_wait "$smdir/calls" && grep -qx 'now' "$smdir/calls" &&
 	ok "S99slotmark also runs for a root=/dev/... boot without a slot suffix"
 else
 	bad "S99slotmark root=/dev boot: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
+fi
+
+# An overlay partition on another disk (sorted first) must not hide the
+# root disk's overlay.
+mkdir -p "$smdir/sys/mmcblk1p7" "$smdir/sys/mmcblk1p9"
+printf 'DEVNAME=mmcblk1p7\nPARTNAME=system_b\n' > "$smdir/sys/mmcblk1p7/uevent"
+printf 'DEVNAME=mmcblk1p9\nPARTNAME=overlay\n' > "$smdir/sys/mmcblk1p9/uevent"
+printf '179:7\n' > "$smdir/sys/mmcblk1p7/dev"
+printf '179:9\n' > "$smdir/sys/mmcblk1p9/dev"
+: > "$smdir/dev/mmcblk1p9"
+printf '16 20 179:7 / /rom ro,relatime - ext4 /dev/root ro\n' > "$smdir/mountinfo"
+printf '%s %s ext4 rw 0 0\n' "$smdir/dev/mmcblk1p9" "$smdir/overlay" > "$smdir/mounts"
+: > "$smdir/log"; : > "$smdir/calls"
+sm_run "$smdir/cmdline" "$smdir/mountinfo"
+if sm_wait "$smdir/calls" && grep -qx 'now' "$smdir/calls" &&
+	grep -q 'slot marked successful' "$smdir/log"; then
+	ok "S99slotmark ignores an overlay partition on an attached disk"
+else
+	bad "S99slotmark attached-disk overlay: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
+fi
+
+# A NOR/NAND-style image with no PARTNAME=misc/system_a/system_b exits before
+# starting the health loop.
+mkdir -p "$smdir/sys-nor/mmcblk0p1"
+printf 'DEVNAME=mmcblk0p1\nPARTNAME=rootfs\n' > "$smdir/sys-nor/mmcblk0p1/uevent"
+: > "$smdir/log"; : > "$smdir/calls"
+env PATH="$smdir/bin:$PATH" SM_LOG="$smdir/log" SM_CALLS="$smdir/calls" \
+	CMDLINE_FILE="$smdir/cmdline.dev" SLOT_MISC="$smdir/bin/slot-misc" \
+	SYS_BLOCK="$smdir/sys-nor" DEV_ROOT="$smdir/dev" \
+	MOUNTS_FILE="$smdir/mounts" MOUNTINFO_FILE="$smdir/mountinfo" \
+	OVERLAY_DIR="$smdir/overlay" SLOTMARK_NEED=1 SLOTMARK_DELAY=0 \
+	sh "$SLOTMARK_SRC" start
+sleep 0.2
+if [ ! -s "$smdir/log" ] && [ ! -s "$smdir/calls" ]; then
+	ok "S99slotmark exits immediately on an image without A/B slot partitions"
+else
+	bad "S99slotmark on non-A/B layout: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
 fi
 
 echo

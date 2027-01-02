@@ -209,6 +209,15 @@ EOF
 cat > "$T/bin/slot-misc" <<'EOF'
 #!/bin/sh
 echo "slot-misc $*" >> "$STUB_LOG"
+if [ "$1" = show ]; then
+    if [ -n "${STUB_SLOT_UNSUCCESSFUL:-}" ]; then
+        echo "slot_a priority=15 tries=7 successful=0"
+        echo "slot_b priority=14 tries=0 successful=1"
+    else
+        echo "slot_a priority=15 tries=0 successful=1"
+        echo "slot_b priority=14 tries=0 successful=1"
+    fi
+fi
 exit 0
 EOF
 chmod +x "$T/bin/"*
@@ -241,6 +250,18 @@ else
     bad "emmc-migrate contradiction: out='$out' log='$(cat "$STUB_LOG")'"
 fi
 printf 'console=ttyFIQ0 root=PARTUUID=x androidboot.slot_suffix=_a\n' > "$T/cmdline"
+
+: > "$STUB_LOG"
+out=$(env_common STUB_LOG="$STUB_LOG" STUB_OVERLAY_FS="$T/overlayfs" \
+    STUB_SLOT_UNSUCCESSFUL=1 sh "$SRC" --slot-misc "$T/bin/slot-misc" --yes 2>&1) || true
+if printf '%s' "$out" | grep -q 'not marked successful=1' &&
+    ! grep -q '^mkfs\.ext4' "$STUB_LOG" &&
+    ! grep -q 'slot-misc invalidate-other' "$STUB_LOG" &&
+    [ ! -s "$T/dev/mmcblk0p5" ] && [ ! -s "$T/dev/mmcblk0p7" ]; then
+    ok "emmc-migrate stage 2: unconfirmed running slot refuses before formatting"
+else
+    bad "emmc-migrate unconfirmed slot: out='$out' log='$(cat "$STUB_LOG")'"
+fi
 
 env_common STUB_LOG="$STUB_LOG" STUB_OVERLAY_FS="$T/overlayfs" \
     sh "$SRC" --slot-misc "$T/bin/slot-misc" --yes >/dev/null

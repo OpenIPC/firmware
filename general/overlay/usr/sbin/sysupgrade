@@ -815,8 +815,11 @@ do_update_kernel() {
 # text is returned rather than discarded, so the caller can print it.
 mount_rootfs() {
 	local fs=squashfs
-	# eMMC rootfs images are ext4 (superblock magic 0xef53 at 1024+56).
-	if [ "$(xxd -p -l 2 -s 1080 "$1" 2>/dev/null)" = "53ef" ]; then
+	# eMMC rootfs images are ext4 (superblock magic 0xef53 at 1024+56); only
+	# look for that on the eMMC layout so chance bytes in a squashfs never
+	# switch the mount type.
+	if [ "1" = "$emmc_layout" ] &&
+		[ "$(xxd -p -l 2 -s 1080 "$1" 2>/dev/null)" = "53ef" ]; then
 		fs=ext4
 	fi
 	if command -v timeout >/dev/null 2>&1; then
@@ -6263,13 +6266,11 @@ emmc_overlay_check() {
 }
 
 emmc_reset_overlay() {
-	local context=${1:-}
-	local tail="The factory reset was not scheduled."
-	[ "$context" = "after-switch" ] &&
-		tail="The images were written and the slot switch was recorded, but the factory reset was not scheduled."
 	emmc_overlay_check ||
-		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first. $tail"
-	: > "$OVERLAY_DIR/.factory-reset" || die "Cannot write the factory-reset marker on $OVERLAY_DIR. $tail"
+		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first. The factory reset was not scheduled."
+	if ! ( : > "$OVERLAY_DIR/.factory-reset" ) 2>/dev/null; then
+		die "Cannot write the factory-reset marker on $OVERLAY_DIR. The factory reset was not scheduled."
+	fi
 	sync
 	echo_c 32 "Factory reset scheduled: the overlay at $OVERLAY_DIR will be cleared on the next boot."
 }
@@ -6310,11 +6311,20 @@ emmc_flash_and_reboot() {
 		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (emmc-migrate). Nothing was written."
 	"$SLOT_MISC" invalidate-other ||
 		die "Could not invalidate the inactive eMMC slot record. Nothing was written."
+	# Past this point an image write can leave the inactive slot modified; any
+	# failure reboots the unchanged active slot, so the WebUI's reboot watch is
+	# valid and it reports a failed update rather than "nothing written".
+	echo_c 37 "\nProtected: flashing continues even if this terminal disconnects."
+	mark_flash_touched
 	emmc_write_part "$(kernel_image)" "$emmc_boot_other" boot
 	emmc_write_part "$(rootfs_image)" "$emmc_system_other" rootfs
-	"$SLOT_MISC" other || die "Could not write the slot record. The inactive slot was written but not selected."
-	[ "1" = "$clear_overlay" ] && emmc_reset_overlay after-switch
-	mark_flash_touched
+	if [ "1" = "$clear_overlay" ]; then
+		emmc_reset_overlay
+	fi
+	if ! "$SLOT_MISC" other; then
+		[ "1" = "$clear_overlay" ] && rm -f "$OVERLAY_DIR/.factory-reset"
+		die "Could not write the slot record. The inactive slot was written but not selected."
+	fi
 	echo_c 33 "\nKernel"
 	echo_c 32 "Kernel updated (inactive eMMC slot $emmc_boot_other)"
 	echo_c 33 "\nRootFS"
@@ -6834,9 +6844,9 @@ fi
 # partition partially erased and unbootable. SIG_IGN is inherited across
 # fork+exec, so this also shields the busybox flashcp child. See issue #2024.
 # (Set above, before the first env write.)
-# eMMC A/B writes the inactive slot and can abort without rebooting when a
-# write fails, so it must not print the "inevitable reboot" marker the WebUI
-# keys its reboot watch on.
+# eMMC A/B prints its flash marker inside emmc_flash_and_reboot, after all
+# preflight checks and just before the first image write; failures before that
+# leave the camera untouched and must not start a WebUI reboot watch.
 [ "1" != "$emmc_layout" ] &&
 	echo_c 37 "\nProtected: flashing continues even if this terminal disconnects."
 
