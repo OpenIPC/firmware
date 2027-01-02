@@ -1,0 +1,324 @@
+#!/bin/sh
+# Read or update the Rockchip A/B slot metadata in the misc partition.
+#
+# This is the subset of the vendor updateEngine's --misc= commands the eMMC
+# sysupgrade path needs, without the vendor binary: /dev/block/by-name/misc
+# offset 2048 holds the 32-byte AvbABData (magic "\0AB0", version 1.0, two
+# 4-byte slot records, last_boot, reserved bytes and a big-endian CRC32 of the
+# first 28 bytes). See Rockchip's rk_ota/src/bootloader.{h,cpp}.
+#
+#   slot-misc show              print the parsed record and exit
+#   slot-misc now               mark the slot the kernel booted from as successful
+#   slot-misc other             lower the current slot and try the other one (7 tries)
+#   slot-misc invalidate-other  mark the other slot unbootable before overwriting it
+#
+# The misc device is found by PARTNAME=misc; SLOT_MISC_DEV and SYS_BLOCK /
+# DEV_ROOT override that for tests. The write is read back before success is
+# claimed.
+
+set -eu
+
+cmd=${1:-show}
+sys_block=${SYS_BLOCK:-/sys/class/block}
+dev_root=${DEV_ROOT:-/dev}
+cmdline_file=${CMDLINE_FILE:-/proc/cmdline}
+tmpdir=${TMPDIR:-/tmp}
+upgrade_lock=${SLOT_MISC_UPGRADE_LOCK:-/tmp/sysupgrade.lock}
+work=
+lock_dir=
+lock_owned=
+
+cleanup() {
+	if [ -n "$work" ]; then rm -rf "$work"; fi
+	if [ -n "$lock_owned" ]; then rm -rf "$lock_dir" 2>/dev/null || true; fi
+	return 0
+}
+trap cleanup EXIT INT TERM HUP
+
+slot_disk_of() {
+	local name=${1##*/}
+	case "$name" in
+		*p[0-9]*) echo "${name%p*}" ;;
+		sd*[0-9]|hd*[0-9]|vd*[0-9]) echo "${name%%[0-9]*}" ;;
+		*) echo "$name" ;;
+	esac
+}
+
+slot_boot_disk() {
+	local root d name val uuid
+	root=$(tr ' ' '\n' < "$cmdline_file" 2>/dev/null | sed -n 's/^root=//p' | head -1)
+	case "$root" in
+		/dev/*) slot_disk_of "${root#/dev/}"; return 0 ;;
+		PARTUUID=*)
+			uuid=${root#PARTUUID=}
+			command -v blkid >/dev/null 2>&1 || return 1
+			for d in "$sys_block"/*; do
+				[ -f "$d/uevent" ] || continue
+				[ -f "$d/partition" ] || grep -q '^PARTN=' "$d/uevent" || continue
+				name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+				[ -n "$name" ] || continue
+				val=$(blkid -s PARTUUID -o value "$dev_root/$name" 2>/dev/null)
+				if [ -n "$val" ] && [ "$val" = "$uuid" ]; then
+					slot_disk_of "$name"
+					return 0
+				fi
+			done ;;
+	esac
+	return 1
+}
+
+find_misc() {
+	if [ -n "${SLOT_MISC_DEV:-}" ]; then
+		printf '%s\n' "$SLOT_MISC_DEV"
+		return 0
+	fi
+	local d name found= bdisk
+	bdisk=$(slot_boot_disk 2>/dev/null || true)
+	for d in "$sys_block"/*; do
+		[ -f "$d/uevent" ] || continue
+		grep -qx 'PARTNAME=misc' "$d/uevent" 2>/dev/null || continue
+		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+		[ -n "$name" ] || continue
+		if [ -n "$bdisk" ] && [ "$(slot_disk_of "$name")" != "$bdisk" ]; then
+			continue
+		fi
+		[ -z "$found" ] || return 1
+		found="$dev_root/$name"
+	done
+	[ -n "$found" ] || return 1
+	printf '%s\n' "$found"
+}
+
+root_slot() {
+	local root s d name val ids idsroot
+	# The mounted lower root is authoritative even when blkid cannot read
+	# PARTUUID: init leaves it at /rom, a direct block root is /.
+	idsroot=$(awk '$5 == "/rom" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	[ -n "$idsroot" ] || idsroot=$(awk '$5 == "/" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
+	if [ -n "$idsroot" ]; then
+		for s in a b; do
+			for d in "$sys_block"/*; do
+				[ -f "$d/uevent" ] || continue
+				grep -qx "PARTNAME=system_$s" "$d/uevent" 2>/dev/null || continue
+				name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+				[ -n "$name" ] || continue
+				ids=$(cat "$d/dev" 2>/dev/null || true)
+				if [ -n "$ids" ] && [ "$ids" = "$idsroot" ]; then
+					printf '%s\n' "$s"
+					return 0
+				fi
+			done
+		done
+	fi
+	root=$(tr ' ' '\n' < "$cmdline_file" 2>/dev/null | sed -n 's/^root=//p' | head -1)
+	case "$root" in
+		/dev/*)
+			for s in a b; do
+				for d in "$sys_block"/*; do
+					[ -f "$d/uevent" ] || continue
+					grep -qx "PARTNAME=system_$s" "$d/uevent" 2>/dev/null || continue
+					name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+					[ -n "$name" ] || continue
+					if [ "$name" = "${root#/dev/}" ]; then
+						printf '%s\n' "$s"
+						return 0
+					fi
+				done
+			done
+			return 1 ;;
+		PARTUUID=*) root=${root#PARTUUID=} ;;
+		*) return 1 ;;
+	esac
+	[ -n "$root" ] || return 1
+	command -v blkid >/dev/null 2>&1 || return 1
+	for s in a b; do
+		for d in "$sys_block"/*; do
+			[ -f "$d/uevent" ] || continue
+			grep -qx "PARTNAME=system_$s" "$d/uevent" 2>/dev/null || continue
+			name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+			[ -n "$name" ] || continue
+			val=$(blkid -s PARTUUID -o value "$dev_root/$name" 2>/dev/null)
+			if [ -n "$val" ] && [ "$val" = "$root" ]; then
+				printf '%s\n' "$s"
+				return 0
+			fi
+		done
+	done
+	return 1
+}
+
+active_slot() {
+	local suffix rs
+	suffix=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$cmdline_file" 2>/dev/null | head -1)
+	rs=$(root_slot 2>/dev/null || true)
+	if [ -n "$suffix" ] && [ -n "$rs" ] && [ "$suffix" != "$rs" ]; then
+		return 1
+	fi
+	if [ -n "$suffix" ]; then
+		printf '%s\n' "$suffix"
+		return 0
+	fi
+	[ -n "$rs" ] && { printf '%s\n' "$rs"; return 0; }
+	return 1
+}
+
+dev=$(find_misc) || {
+	echo "slot-misc: no misc partition found" >&2
+	exit 1
+}
+[ -c "$dev" ] || [ -b "$dev" ] || [ -f "$dev" ] || {
+	echo "slot-misc: $dev is not a readable device" >&2
+	exit 1
+}
+
+work=$(mktemp -d "$tmpdir/slot-misc.XXXXXX")
+
+# Serialise the read-modify-write with a small directory lock. The upgrade's
+# own slot-misc other call and a boot-time slot-misc now can otherwise race.
+if [ "$cmd" != "show" ]; then
+	lock_dir="$tmpdir/slot-misc.lock"
+	i=0
+	while ! mkdir "$lock_dir" 2>/dev/null; do
+		owner=$(cat "$lock_dir/pid" 2>/dev/null || true)
+		if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+			# A killed writer left its directory behind; reclaim it only while
+			# it still names the same dead owner.
+			if [ "$(cat "$lock_dir/pid" 2>/dev/null || true)" = "$owner" ]; then
+				rm -rf "$lock_dir"
+				continue
+			fi
+		fi
+		i=$((i + 1))
+		if [ "$i" -ge 100 ]; then
+			echo "slot-misc: timed out waiting for $lock_dir" >&2
+			exit 1
+		fi
+		sleep 0.1
+	done
+	printf '%s\n' "$$" > "$lock_dir/pid" 2>/dev/null || true
+	lock_owned=1
+	# An upgrade holding its lock is selecting the other slot already; never
+	# let a boot-time mark overwrite that selection after it is read.
+	if [ "$cmd" = "now" ] &&
+		{ [ -e "$upgrade_lock" ] || [ -e "$upgrade_lock.m" ]; }; then
+		echo "slot-misc: sysupgrade in progress; not marking the current slot" >&2
+		exit 1
+	fi
+fi
+
+# Read the 32 bytes into a decimal list.
+dd if="$dev" bs=1 skip=2048 count=32 2>/dev/null | od -An -tu1 > "$work/bytes"
+count=$(wc -w < "$work/bytes")
+[ "$count" -eq 32 ] || {
+	echo "slot-misc: short read of AvbABData from $dev" >&2
+	exit 1
+}
+
+# Check the magic, version and CRC with awk before touching anything.
+awk -v want_magic='0 65 66 48' -v cmd="$cmd" -v slot="$(active_slot 2>/dev/null || true)" \
+	-v bytesfile="$work/bytes" -v devfile="$dev" '
+function u32(a, o,   v) {
+	v = ((a[o] * 256 + a[o + 1]) * 256 + a[o + 2]) * 256 + a[o + 3]
+	return v
+}
+function be32(v) {
+	printf "%02x%02x%02x%02x", and(rshift(v, 24), 255), and(rshift(v, 16), 255), and(rshift(v, 8), 255), and(v, 255)
+}
+function crc32(a, n,   i, j, crc, b) {
+	crc = 4294967295
+	for (i = 1; i <= n; i++) {
+		b = a[i]
+		crc = xor(crc, b)
+		for (j = 0; j < 8; j++) {
+			if (and(crc, 1))
+				crc = xor(rshift(crc, 1), 3988292384)
+			else
+				crc = rshift(crc, 1)
+		}
+	}
+	return xor(crc, 4294967295)
+}
+BEGIN {
+	n = split("", a, " ")
+	n = 0
+	while ((getline line < bytesfile) > 0) {
+		m = split(line, f, /[ \t]+/)
+		for (i = 1; i <= m; i++)
+			if (f[i] != "") a[++n] = f[i] + 0
+	}
+	close(bytesfile)
+	if (n != 32) { print "slot-misc: expected 32 bytes, got " n > "/dev/stderr"; exit 1 }
+	magic = a[1] " " a[2] " " a[3] " " a[4]
+	if (magic != want_magic) { print "slot-misc: bad AvbABData magic in misc" > "/dev/stderr"; exit 1 }
+	if (a[5] != 1) { print "slot-misc: unsupported AvbABData version " a[5] "." a[6] > "/dev/stderr"; exit 1 }
+	crc = crc32(a, 28)
+	have = u32(a, 29)
+	if (crc != have) {
+		printf "slot-misc: bad AvbABData CRC32 (have %08x, want %08x)\n", have, crc > "/dev/stderr"
+		exit 1
+	}
+	if (cmd == "show") {
+		printf "misc=%s active=%s last_boot=%s\n", devfile, (slot == "" ? "?" : slot), a[17] ? "b" : "a"
+		for (s = 0; s < 2; s++) {
+			o = 9 + s * 4
+			printf "slot_%c priority=%d tries=%d successful=%d\n", (s == 0 ? "a" : "b"), a[o], a[o + 1], a[o + 2]
+		}
+		exit 0
+	}
+	if (slot != "a" && slot != "b") {
+		print "slot-misc: cannot tell the running slot from /proc/cmdline" > "/dev/stderr"
+		exit 1
+	}
+	cur = (slot == "a") ? 0 : 1
+	oth = 1 - cur
+	if (cmd == "now") {
+		a[9 + cur * 4] = 15
+		a[9 + cur * 4 + 1] = 0
+		a[9 + cur * 4 + 2] = 1
+		a[17] = cur
+	} else if (cmd == "other") {
+		a[9 + cur * 4] = 14
+		a[9 + oth * 4] = 15
+		a[9 + oth * 4 + 1] = 7
+		a[9 + oth * 4 + 2] = 0
+	} else if (cmd == "invalidate-other") {
+		a[9 + oth * 4] = 0
+		a[9 + oth * 4 + 1] = 0
+		a[9 + oth * 4 + 2] = 0
+	} else {
+		print "slot-misc: usage: slot-misc show|now|other|invalidate-other" > "/dev/stderr"
+		exit 1
+	}
+	crc = crc32(a, 28)
+	for (i = 1; i <= 28; i++) printf "%02x", a[i]
+	be32(crc)
+	printf "\n"
+	exit 0
+}' > "$work/out.hex"
+
+if [ "$cmd" = "show" ]; then
+	cat "$work/out.hex"
+	exit 0
+fi
+
+# awk printed the 32-byte record as one line of hex.
+grep -Eq '^[0-9a-f]{64}$' "$work/out.hex" || {
+	echo "slot-misc: internal error: bad new record" >&2
+	exit 1
+}
+xxd -r -p "$work/out.hex" > "$work/new"
+[ "$(wc -c < "$work/new")" -eq 32 ] || {
+	echo "slot-misc: internal error: new record size" >&2
+	exit 1
+}
+dd if="$work/new" of="$dev" bs=1 seek=2048 count=32 conv=notrunc 2>/dev/null || {
+	echo "slot-misc: writing $dev failed" >&2
+	exit 1
+}
+sync
+dd if="$dev" bs=1 skip=2048 count=32 2>/dev/null > "$work/back"
+cmp -s "$work/new" "$work/back" || {
+	echo "slot-misc: read-back mismatch on $dev" >&2
+	exit 1
+}
+exit 0

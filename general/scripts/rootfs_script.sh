@@ -115,6 +115,14 @@ if ! grep -qE '^BR2_PACKAGE_WIREGUARD_TOOLS(_OPENIPC)?=y' ${BR2_CONFIG}; then
 		${TARGET_DIR}/etc/network/interfaces.d/wg0
 fi
 
+# The eMMC A/B helpers only act on a GPT layout with PARTNAME=overlay/misc and
+# the post-image-emmc build; NAND/NOR/SD images must not carry them.
+if ! grep -q 'post-image-emmc' "${BR2_CONFIG}"; then
+	rm -f "${TARGET_DIR}/usr/sbin/emmc-migrate" \
+		"${TARGET_DIR}/usr/sbin/slot-misc" \
+		"${TARGET_DIR}/etc/init.d/S99slotmark"
+fi
+
 LIST="${BR2_EXTERNAL_GENERAL_PATH}/scripts/excludes/${OPENIPC_SOC_MODEL}_${OPENIPC_VARIANT}.list"
 if [ -f "${LIST}" ]; then
 	# These lists name files by hand, so they go stale in one direction without

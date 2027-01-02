@@ -95,6 +95,38 @@ else
 	bad "excludes step no longer reports stale entries -- reverted to a bare xargs?"
 fi
 
+# ----- Part 3: eMMC-only helpers stay out of non-eMMC images -----
+for mode in noemmc emmc; do
+	t="$work/target-$mode"
+	mkdir -p "$t/usr/sbin" "$t/etc/init.d" "$t/usr/lib" "$t/etc"
+	: > "$t/usr/sbin/emmc-migrate"
+	: > "$t/usr/sbin/slot-misc"
+	: > "$t/etc/init.d/S99slotmark"
+	cfg="$work/br2config-$mode"
+	if [ "$mode" = emmc ]; then
+		printf 'BR2_ROOTFS_POST_IMAGE_SCRIPT="board/rv1126/post-image-emmc.sh"\n' > "$cfg"
+	else
+		: > "$cfg"
+	fi
+	env TARGET_DIR="$t" \
+		BR2_EXTERNAL_GENERAL_PATH="$ext" \
+		BR2_CONFIG="$cfg" \
+		OPENIPC_SOC_MODEL=testsoc \
+		OPENIPC_VARIANT=testvariant \
+		bash "$SCRIPT_UNDER_TEST" >/dev/null 2>&1
+	if [ "$mode" = noemmc ]; then
+		[ ! -e "$t/usr/sbin/emmc-migrate" ] && [ ! -e "$t/usr/sbin/slot-misc" ] &&
+			[ ! -e "$t/etc/init.d/S99slotmark" ] &&
+			ok "non-eMMC images drop emmc-migrate, slot-misc and S99slotmark" ||
+			bad "non-eMMC image still carries eMMC-only helpers"
+	else
+		[ -e "$t/usr/sbin/emmc-migrate" ] && [ -e "$t/usr/sbin/slot-misc" ] &&
+			[ -e "$t/etc/init.d/S99slotmark" ] &&
+			ok "post-image-emmc images keep emmc-migrate, slot-misc and S99slotmark" ||
+			bad "eMMC image lost its eMMC-only helpers"
+	fi
+done
+
 echo
 if [ "$fail" -eq 0 ]; then
 	echo "All excludes-report checks passed."

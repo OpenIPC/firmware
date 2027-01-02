@@ -77,6 +77,7 @@ sed -e 's|"$1/etc/os-release"|"${1:-@SB@}@OSRELEASE@"|g' \
     -e "s|/proc/filesystems|@SB@/proc/filesystems|g" \
     -e "s|/proc/mtd|@SB@/proc/mtd|g" \
     -e "s|/proc/cmdline|@SB@/proc/cmdline|g" \
+    -e "s|/proc/self/mountinfo|@SB@/proc/self/mountinfo|g" \
     -e "s|/proc/mounts|@SB@/proc/mounts|g" \
     -e "s|/proc/meminfo|@SB@/proc/meminfo|g" \
     -e "s|/proc/sys/vm/min_free_kbytes|@SB@/proc/min_free_kbytes|g" \
@@ -5995,6 +5996,543 @@ else
     bad "aliased SoC, canonical names: rc=$RC out='$OUT'"
 fi
 rm -f "$SB"/tmp/*.gk7205v2?0
+reset_env
+
+# ---------------------------------------------------------------------------
+# === Part 1g: slot-misc, the misc AvbABData helper ===
+#
+# The eMMC A/B path ends in a 32-byte slot record at offset 2048 of misc. The
+# helper is tested against the real file, not a stub: the record layout and
+# the CRC are exactly the two things that must not drift, because the vendor
+# bootloader reads them raw.
+#
+# The fixtures are synthesized. Byte layout (Rockchip rk_ota/src/bootloader.h,
+# verified byte-for-byte against the stock misc.img of a BS-F 015): magic
+# "\0AB0", version 1.0 at 4..5, slot A {priority, tries, successful} at 8..10
+# (11 reserved), slot B at 12..14, last_boot at 16, then a big-endian CRC32 of
+# the first 28 bytes at 28..31. The CRCs below were computed with zlib.crc32,
+# independently of the helper's awk implementation; the first record is the
+# stock image's own: slot A 15/0/1, slot B 14/0/1.
+# ---------------------------------------------------------------------------
+
+SLOT_SRC=${SLOT_SRC:-general/overlay/usr/sbin/slot-misc}
+[ -f "$SLOT_SRC" ] || { echo "FAIL cannot find $SLOT_SRC — run me from the repo root"; exit 1; }
+
+AVBAB_STOCK='00414230010000000f0001000e000100000000000000000000000000da933679'
+AVBAB_OTHER_FROM_A='00414230010000000e0001000f070000000000000000000000000000179272c2'
+AVBAB_OTHER_FROM_B='00414230010000000f0700000e0001000000000000000000000000007fff0bd3'
+AVBAB_NOW_FROM_B='00414230010000000f0700000f0001000100000000000000000000004a32d62d'
+AVBAB_INVALIDATE_OTHER_FROM_B='0041423001000000000000000e000100000000000000000000000000495ef0b9'
+AVBAB_BAD_MAGIC='57414230010000000f0001000e000100000000000000000000000000a8ba53ba'
+AVBAB_BAD_CRC='00414230010000000f0001000e000100000000000000000000000000043e8896'
+
+SM="$SB/slot-misc"
+mkdir -p "$SM/dev" "$SM/sys/block/mmcblk0p3" "$SM/tmp"
+printf 'DEVNAME=mmcblk0p3\nPARTNAME=misc\nMAJOR=179\nMINOR=3\n' > "$SM/sys/block/mmcblk0p3/uevent"
+# The command lines a slot-B, a slot-A and a non-A/B boot leave behind.
+printf 'console=ttyFIQ0 root=/dev/mmcblk0p7 androidboot.slot_suffix=_b\n' > "$SM/cmdline.b"
+printf 'console=ttyFIQ0 root=/dev/mmcblk0p6 androidboot.slot_suffix=_a\n' > "$SM/cmdline.a"
+printf 'console=ttyFIQ0 root=/dev/mmcblk0p6\n' > "$SM/cmdline.none"
+
+# A fake misc partition: 4 KiB of zeros with the record at offset 2048.
+make_avbab() { # <file> <32-byte record in hex>
+    dd if=/dev/zero bs=1024 count=4 of="$1" 2>/dev/null
+    printf '%s' "$2" | xxd -r -p | dd of="$1" bs=1 seek=2048 conv=notrunc 2>/dev/null
+}
+# What the record in a misc image says now, as one hex string.
+avbab_hex() { od -An -tx1 -j 2048 -N 32 "$1" | tr -d ' \n'; }
+
+# Run the REAL helper, pointed at the fake misc by the same env overrides the
+# eMMC sysupgrade path hands it. Empty $2 = no override: misc must then be
+# found by PARTNAME in sysfs.
+sm_run() { # <cmdline-file> <misc-dev-or-empty> [args...]
+    local cl=$1 dev=$2; shift 2
+    local e="SYS_BLOCK=$SM/sys/block DEV_ROOT=$SM/dev CMDLINE_FILE=$cl TMPDIR=$SM/tmp SLOT_MISC_UPGRADE_LOCK=$SM/upgrade.lock"
+    [ -n "$dev" ] && e="$e SLOT_MISC_DEV=$dev"
+    env $e sh "$SLOT_SRC" "$@" 2>&1
+}
+sm_leftovers() { ls -d "$SM"/tmp/slot-misc.* 2>/dev/null; }
+
+make_avbab "$SM/dev/misc" "$AVBAB_STOCK"
+# The device the uevent names, so discovery ends on something readable.
+make_avbab "$SM/dev/mmcblk0p3" "$AVBAB_STOCK"
+
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" show)
+if printf '%s' "$out" | grep -qF "misc=$SM/dev/misc active=b last_boot=a" &&
+    printf '%s' "$out" | grep -qF "slot_a priority=15 tries=0 successful=1" &&
+    printf '%s' "$out" | grep -qF "slot_b priority=14 tries=0 successful=1"; then
+    ok "slot-misc show parses the stock record, active slot from the cmdline"
+else
+    bad "slot-misc show: got '$out'"
+fi
+
+out=$(sm_run "$SM/cmdline.a" "$SM/dev/misc" show)
+printf '%s' "$out" | grep -qF "active=a" &&
+    ok "slot-misc show follows the cmdline to slot a" ||
+    bad "slot-misc show on a slot-A cmdline: got '$out'"
+
+out=$(sm_run "$SM/cmdline.none" "$SM/dev/misc" show)
+printf '%s' "$out" | grep -qF "active=?" &&
+    ok "slot-misc show survives a cmdline without a slot suffix" ||
+    bad "slot-misc show without a slot suffix: got '$out'"
+mkdir -p "$SM/sys/block/mmcblk0p7"
+printf 'DEVNAME=mmcblk0p7\nPARTNAME=system_b\n' > "$SM/sys/block/mmcblk0p7/uevent"
+printf 'console=ttyFIQ0 root=/dev/mmcblk0p7\n' > "$SM/cmdline.dev"
+out=$(sm_run "$SM/cmdline.dev" "$SM/dev/misc" show)
+printf '%s' "$out" | grep -qF "active=b" &&
+    ok "slot-misc show falls back to a root=/dev/... partition" ||
+    bad "slot-misc show root=/dev fallback: got '$out'"
+printf 'console=ttyFIQ0 root=/dev/mmcblk0p7 androidboot.slot_suffix=_a\n' > "$SM/cmdline.bad"
+make_avbab "$SM/dev/misc" "$AVBAB_STOCK"
+before=$(avbab_hex "$SM/dev/misc")
+out=$(sm_run "$SM/cmdline.bad" "$SM/dev/misc" show)
+if printf '%s' "$out" | grep -qF "active=?"; then
+    ok "slot-misc refuses a conflicting slot suffix and root partition"
+else
+    bad "slot-misc conflicting bootargs show: got '$out'"
+fi
+out=$(sm_run "$SM/cmdline.bad" "$SM/dev/misc" now); rc=$?
+if [ "$rc" -ne 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$before" ]; then
+    ok "slot-misc now writes nothing when bootargs conflict"
+else
+    bad "slot-misc conflicting now: rc=$rc out='$out'"
+fi
+rm -rf "$SM/sys/block/mmcblk0p7" "$SM/cmdline.dev" "$SM/cmdline.bad"
+
+out=$(sm_run "$SM/cmdline.b" "" show)
+printf '%s' "$out" | grep -qF "misc=$SM/dev/mmcblk0p3" &&
+    ok "slot-misc finds misc by PARTNAME when no device is given" ||
+    bad "slot-misc sysfs discovery: got '$out'"
+
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" other); rc=$?
+if [ "$rc" -eq 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$AVBAB_OTHER_FROM_B" ]; then
+    ok "slot-misc other from slot b: A raised to 15/7/0, B lowered to 14, CRC rewritten"
+else
+    bad "slot-misc other from b: rc=$rc record=$(avbab_hex "$SM/dev/misc") out='$out'"
+fi
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" show)
+printf '%s' "$out" | grep -qF "slot_a priority=15 tries=7 successful=0" &&
+    ok "slot-misc other's record reads back through show" ||
+    bad "slot-misc other, read-back: got '$out'"
+
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" now); rc=$?
+if [ "$rc" -eq 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$AVBAB_NOW_FROM_B" ]; then
+    ok "slot-misc now from slot b: B 15/0/1, last_boot=b, magic and version kept"
+else
+    bad "slot-misc now from b: rc=$rc record=$(avbab_hex "$SM/dev/misc") out='$out'"
+fi
+
+make_avbab "$SM/dev/misc" "$AVBAB_STOCK"
+out=$(sm_run "$SM/cmdline.a" "$SM/dev/misc" other); rc=$?
+if [ "$rc" -eq 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$AVBAB_OTHER_FROM_A" ]; then
+    ok "slot-misc other from slot a lowers A instead"
+else
+    bad "slot-misc other from a: rc=$rc record=$(avbab_hex "$SM/dev/misc")"
+fi
+
+make_avbab "$SM/dev/misc" "$AVBAB_STOCK"
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" invalidate-other); rc=$?
+if [ "$rc" -eq 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$AVBAB_INVALIDATE_OTHER_FROM_B" ]; then
+    ok "slot-misc invalidate-other from slot b clears A priority/tries/successful"
+else
+    bad "slot-misc invalidate-other from b: rc=$rc record=$(avbab_hex "$SM/dev/misc") out='$out'"
+fi
+
+make_avbab "$SM/dev/misc" "$AVBAB_BAD_MAGIC"
+before=$(avbab_hex "$SM/dev/misc")
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" other); rc=$?
+if [ "$rc" -ne 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$before" ] &&
+    printf '%s' "$out" | grep -qF "AvbABData magic"; then
+    ok "slot-misc other refuses a record with a bad magic, and writes nothing"
+else
+    bad "slot-misc other, bad magic: rc=$rc record=$(avbab_hex "$SM/dev/misc") out='$out'"
+fi
+
+make_avbab "$SM/dev/misc" "$AVBAB_BAD_CRC"
+before=$(avbab_hex "$SM/dev/misc")
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" other); rc=$?
+if [ "$rc" -ne 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$before" ] &&
+    printf '%s' "$out" | grep -qF "AvbABData CRC32"; then
+    ok "slot-misc other refuses a record with a bad CRC32, and writes nothing"
+else
+    bad "slot-misc other, bad CRC32: rc=$rc record=$(avbab_hex "$SM/dev/misc") out='$out'"
+fi
+
+make_avbab "$SM/dev/misc" "$AVBAB_STOCK"
+before=$(avbab_hex "$SM/dev/misc")
+out=$(sm_run "$SM/cmdline.none" "$SM/dev/misc" now); rc=$?
+[ "$rc" -ne 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$before" ] &&
+    printf '%s' "$out" | grep -qF "cannot tell the running slot" &&
+    ok "slot-misc now without a slot suffix on the cmdline refuses, and writes nothing" ||
+    bad "slot-misc now, no slot suffix: rc=$rc out='$out'"
+out=$(sm_run "$SM/cmdline.none" "$SM/dev/misc" other); rc=$?
+[ "$rc" -ne 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$before" ] &&
+    ok "slot-misc other without a slot suffix refuses the same way" ||
+    bad "slot-misc other, no slot suffix: rc=$rc out='$out'"
+
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/no-such-misc" show); rc=$?
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qF "not a readable device" &&
+    ok "slot-misc refuses a misc device that is not there" ||
+    bad "slot-misc, missing misc device: rc=$rc out='$out'"
+
+out=$(env -u SLOT_MISC_DEV SYS_BLOCK="$SM/empty" DEV_ROOT="$SM/dev" \
+    CMDLINE_FILE="$SM/cmdline.b" TMPDIR="$SM/tmp" \
+    SLOT_MISC_UPGRADE_LOCK="$SM/upgrade.lock" sh "$SLOT_SRC" show 2>&1); rc=$?
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qF "no misc partition found" &&
+    ok "slot-misc says so when no misc partition exists" ||
+    bad "slot-misc, no misc in sysfs: rc=$rc out='$out'"
+
+# A boot-time slot-misc now must not overwrite an upgrade's slot selection:
+# while the upgrade lock exists, now refuses and leaves misc untouched.
+make_avbab "$SM/dev/misc" "$AVBAB_STOCK"
+: > "$SM/upgrade.lock"
+before=$(avbab_hex "$SM/dev/misc")
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" now); rc=$?
+if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qF "sysupgrade in progress" &&
+    [ "$(avbab_hex "$SM/dev/misc")" = "$before" ]; then
+    ok "slot-misc now refuses while an upgrade holds its lock, misc untouched"
+else
+    bad "slot-misc now during upgrade: rc=$rc out='$out'"
+fi
+rm -f "$SM/upgrade.lock"
+out=$(sm_run "$SM/cmdline.b" "$SM/dev/misc" other); rc=$?
+[ "$rc" -eq 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$AVBAB_OTHER_FROM_B" ] &&
+    ok "slot-misc other still switches the slot during an upgrade" ||
+    bad "slot-misc other during upgrade: rc=$rc out='$out'"
+
+[ -z "$(sm_leftovers)" ] &&
+    ok "slot-misc leaves no temp directory behind" ||
+    bad "slot-misc temp leftovers: $(sm_leftovers)"
+
+
+# === eMMC A/B generic layout ===
+emmc_make_boot() {
+    local f=$1
+    dd if=/dev/zero of="$f" bs=1024 count=64 2>/dev/null
+    printf '414e44524f494421' | xxd -r -p | dd of="$f" bs=1 conv=notrunc 2>/dev/null
+    # Android boot v0: kernel_size=32768 LE, page_size=2048 LE, non-empty payload.
+    printf '\x00\x80\x00\x00' | dd of="$f" bs=1 seek=8 conv=notrunc 2>/dev/null
+    printf '\x00\x08\x00\x00' | dd of="$f" bs=1 seek=36 conv=notrunc 2>/dev/null
+    printf '0000a0e1' | xxd -r -p | dd of="$f" bs=1 seek=2048 conv=notrunc 2>/dev/null
+}
+emmc_make_rootfs() {
+    local f=$1 kib=${2:-128}
+    dd if=/dev/zero of="$f" bs=1024 count="$kib" 2>/dev/null
+    printf '\x53\xef' | dd of="$f" bs=1 seek=1080 conv=notrunc 2>/dev/null
+    printf 'BUILD_PLATFORM=rv1109_ultimate\nGITHUB_VERSION=%s\n' \
+        "${STUB_IMG_VERSION:-2026.12.25}" |
+        dd of="$f" bs=1 seek=2048 conv=notrunc 2>/dev/null
+}
+emmc_package() {
+    emmc_make_boot "$SB/tmp/boot.img.rv1109"
+    emmc_make_rootfs "$SB/tmp/rootfs.ext4.rv1109" 128
+    cat > "$SB/tmp/emmc.manifest" <<'EOF'
+FORMAT=1
+BOOT_TYPE=android
+ROOTFS_TYPE=ext4
+BOOT_IMAGE=boot.img.rv1109
+ROOTFS_IMAGE=rootfs.ext4.rv1109
+SLOT_BACKEND=misc-avbab
+EOF
+    (cd "$SB/tmp" && md5sum emmc.manifest > emmc.manifest.md5sum)
+    make_archive "$SB/tmp/emmc.manifest" "$SB/tmp/emmc.manifest.md5sum" \
+        "$SB/tmp/boot.img.rv1109" "$SB/tmp/rootfs.ext4.rv1109"
+}
+emmc_reset() {
+    reset_env
+    set_platform rv1109_ultimate ultimate
+    set_cmdline 'console=ttyFIQ0 root=PARTUUID=11111111-2222-3333-4444-555555555555 rootfstype=ext4 androidboot.slot_suffix=_b'
+    set_mtd <<'EOF'
+dev:    size   erasesize  name
+EOF
+    rm -rf "$SB/sys/class/block" "$SB/dev" "$SB/overlay"
+    mkdir -p "$SB/sys/class/block" "$SB/dev" "$SB/overlay" "$SB/proc/self"
+    printf '16 20 179:7 / /rom ro,relatime - ext4 /dev/root ro\n' > "$SB/proc/self/mountinfo"
+    local spec name part sectors
+    for spec in 3:misc:64 4:boot_a:512 5:boot_b:512 6:system_a:1024 7:system_b:1024 9:overlay:4096; do
+        name=${spec%%:*}; part=${spec#*:}; part=${part%%:*}; sectors=${spec##*:}
+        mkdir -p "$SB/sys/class/block/mmcblk0p$name"
+        printf 'DEVNAME=mmcblk0p%s\nPARTNAME=%s\nMAJOR=179\nMINOR=%s\n' \
+            "$name" "$part" "$name" > "$SB/sys/class/block/mmcblk0p$name/uevent"
+        echo "179:$name" > "$SB/sys/class/block/mmcblk0p$name/dev"
+        echo "$sectors" > "$SB/sys/class/block/mmcblk0p$name/size"
+        dd if=/dev/zero of="$SB/dev/mmcblk0p$name" bs=512 count="$sectors" 2>/dev/null
+    done
+    awk -v d="$SB/overlay" '$2 != d' "$SB/proc/mounts" > "$SB/proc/mounts.new" || true
+    printf '%s %s ext4 rw,relatime 0 0\n' "$SB/dev/mmcblk0p9" "$SB/overlay" >> "$SB/proc/mounts.new"
+    mv "$SB/proc/mounts.new" "$SB/proc/mounts"
+    cat > "$SB/bin/slot-misc" <<'EOF'
+#!/bin/sh
+echo "slot-misc $*" >> "$FLASH_LOG"
+if [ "$1" = show ]; then
+    if [ -n "${SLOT_MISC_UNSUCCESSFUL:-}" ]; then
+        printf 'misc=/dev/mmcblk0p3 active=b last_boot=a\nslot_a priority=15 tries=0 successful=1\nslot_b priority=15 tries=7 successful=0\n'
+    else
+        printf 'misc=/dev/mmcblk0p3 active=b last_boot=b\nslot_a priority=14 tries=0 successful=1\nslot_b priority=15 tries=0 successful=1\n'
+    fi
+    exit 0
+fi
+[ "$1" = other ] && [ -n "${SLOT_MISC_OTHER_FAILS:-}" ] && exit 1
+[ "$1" = invalidate-other ] && [ -n "${SLOT_MISC_INVALIDATE_FAILS:-}" ] && exit 1
+exit 0
+EOF
+    chmod +x "$SB/bin/slot-misc"
+    STUB_IMG_SOC=rv1109 STUB_IMG_PLATFORM=rv1109_ultimate STUB_IMG_VERSION=2026.12.25
+    STUB_IMG_ARCH=arm STUB_ARCH=arm
+    OVERLAY_DIR="$SB/overlay"
+    emmc_package
+    RUN_ENV="SYS_BLOCK=$SB/sys/class/block DEV_ROOT=$SB/dev SLOT_MISC=$SB/bin/slot-misc OVERLAY_DIR=$SB/overlay"
+}
+emmc_snapshot() { (cd "$SB/dev" && md5sum mmcblk0p3 mmcblk0p4 mmcblk0p5 mmcblk0p6 mmcblk0p7); }
+emmc_dev_has() { head -c "$(stat -c %s "$2")" "$SB/dev/$1" | cmp -s - "$2"; }
+
+emmc_reset
+before=$(emmc_snapshot)
+run -z --archive="$SB/tmp/fw.tgz"
+inv=$(logged_at "slot-misc invalidate-other"); oth=$(logged_at "slot-misc other")
+if [ "$RC" -eq 0 ] && emmc_dev_has mmcblk0p4 "$SB/tmp/boot.img.rv1109" &&
+    emmc_dev_has mmcblk0p6 "$SB/tmp/rootfs.ext4.rv1109" &&
+    [ "$(emmc_snapshot | grep mmcblk0p5)" = "$(printf '%s\n' "$before" | grep mmcblk0p5)" ] &&
+    [ "$(emmc_snapshot | grep mmcblk0p7)" = "$(printf '%s\n' "$before" | grep mmcblk0p7)" ] &&
+    [ -n "$inv" ] && [ -n "$oth" ] && [ "$inv" -lt "$oth" ] && rebooted &&
+    [ ! -e "$SB/overlay/.factory-reset" ]; then
+    ok "eMMC: manifest package invalidates inactive A, writes it, leaves active B, switches slot"
+else
+    bad "eMMC happy path: rc=$RC out='$(printf '%s' "$OUT" | tail -6)' log='$(cat "$SB/tmp/flash.log")'"
+fi
+if printf '%s' "$OUT" | awk '
+    /^Kernel$/ { sec="k"; next }
+    /^RootFS$/ { sec="r"; next }
+    /Kernel updated/ { if (sec=="k") k=1 }
+    /RootFS updated/ { if (sec=="r") r=1 }
+    END { exit !(k && r) }'; then
+    ok "eMMC: WebUI progress markers are printed under their own sections"
+else
+    bad "eMMC progress markers: out='$(printf '%s' "$OUT" | tail -8)'"
+fi
+
+# -n with an update schedules an overlay factory reset.
+emmc_reset
+run -z -n --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && [ -f "$SB/overlay/.factory-reset" ] &&
+    grep -q "slot-misc other" "$SB/tmp/flash.log" && rebooted; then
+    ok "eMMC: -n with update writes pair and schedules overlay reset"
+else
+    bad "eMMC -n update: rc=$RC out='$(printf '%s' "$OUT" | tail -5)'"
+fi
+
+# -n alone only schedules overlay reset; no partition writes.
+emmc_reset
+before=$(emmc_snapshot)
+run -z -n
+if [ "$RC" -eq 0 ] && [ -f "$SB/overlay/.factory-reset" ] &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! grep -q "slot-misc" "$SB/tmp/flash.log" && rebooted; then
+    ok "eMMC: -n alone resets settings through the overlay marker"
+else
+    bad "eMMC -n alone: rc=$RC out='$(printf '%s' "$OUT" | tail -5)'"
+fi
+
+# -n without a mounted overlay partition is refused before stopping services.
+emmc_reset
+awk -v d="$SB/overlay" '$2 != d' "$SB/proc/mounts" > "$SB/proc/mounts.new"; mv "$SB/proc/mounts.new" "$SB/proc/mounts"
+before=$(emmc_snapshot)
+run -z -n
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "no OpenIPC overlay partition" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted && ! grep -q "Stopping" "$SB/tmp/flash.log"; then
+    ok "eMMC: -n without an overlay partition is refused early"
+else
+    bad "eMMC no overlay: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+emmc_reset
+awk -v d="$SB/overlay" '$2 != d' "$SB/proc/mounts" > "$SB/proc/mounts.new"; mv "$SB/proc/mounts.new" "$SB/proc/mounts"
+before=$(emmc_snapshot)
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "no OpenIPC overlay partition" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted && ! grep -q "Stopping" "$SB/tmp/flash.log"; then
+    ok "eMMC: an upgrade without an overlay partition is refused before writes"
+else
+    bad "eMMC update no overlay: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+
+# Single-part selections are refused on the A/B pair.
+emmc_reset
+before=$(emmc_snapshot)
+run -z -k
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "kernel-only/rootfs-only updates are not supported" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted; then
+    ok "eMMC: remote kernel-only update is refused before writes"
+else
+    bad "eMMC kernel-only: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+emmc_reset
+run -z --kernel="$SB/tmp/boot.img.rv1109"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "both --kernel= and --rootfs= are required" &&
+    ! rebooted; then
+    ok "eMMC: local single-part image is refused early"
+else
+    bad "eMMC local single: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+
+# Wrong rootfs format and malformed boot image are refused in preflight.
+emmc_reset
+printf '\x00\x00' | dd of="$SB/tmp/rootfs.ext4.rv1109" bs=1 seek=1080 conv=notrunc 2>/dev/null
+make_archive "$SB/tmp/emmc.manifest" "$SB/tmp/boot.img.rv1109" "$SB/tmp/rootfs.ext4.rv1109"
+before=$(emmc_snapshot)
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "not an ext4 image" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted; then
+    ok "eMMC: non-ext4 rootfs is refused before writes"
+else
+    bad "eMMC wrong rootfs: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+emmc_reset
+dd if=/dev/zero of="$SB/tmp/boot.img.rv1109" bs=1024 count=64 2>/dev/null
+make_archive "$SB/tmp/emmc.manifest" "$SB/tmp/boot.img.rv1109" "$SB/tmp/rootfs.ext4.rv1109"
+before=$(emmc_snapshot)
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "no ANDROID! header" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted; then
+    ok "eMMC: malformed boot image is refused in preflight"
+else
+    bad "eMMC bad boot: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+
+# An eMMC rootfs that only has the ext4 magic bytes but cannot mount is refused.
+emmc_reset
+before=$(emmc_snapshot)
+STUB_MOUNT=fail run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Cannot mount eMMC rootfs" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted; then
+    ok "eMMC: a rootfs image that cannot mount is refused before writes"
+else
+    bad "eMMC unmountable rootfs: rc=$RC out='$(printf '%s' "$OUT" | tail -5)'"
+fi
+
+# A contradictory slot suffix and root partition must refuse before writes.
+emmc_reset
+set_cmdline 'console=ttyFIQ0 root=/dev/mmcblk0p7 rootfstype=ext4 androidboot.slot_suffix=_a'
+before=$(emmc_snapshot)
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Boot arguments disagree" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted; then
+    ok "eMMC: contradictory slot suffix/root partition is refused before writes"
+else
+    bad "eMMC contradiction: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+
+# /overlay mounted from something other than PARTNAME=overlay is not ours.
+emmc_reset
+awk -v d="$SB/overlay" '$2 != d' "$SB/proc/mounts" > "$SB/proc/mounts.new" || true
+printf 'tmpfs %s tmpfs rw,relatime 0 0\n' "$SB/overlay" >> "$SB/proc/mounts.new"
+mv "$SB/proc/mounts.new" "$SB/proc/mounts"
+before=$(emmc_snapshot)
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "no OpenIPC overlay partition" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted; then
+    ok "eMMC: /overlay mounted from tmpfs is refused before writes"
+else
+    bad "eMMC wrong overlay source: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+
+# A slot that has not yet passed its boot health check is not rescued by
+# invalidating the other slot.
+emmc_reset
+before=$(emmc_snapshot)
+RUN_ENV="$RUN_ENV SLOT_MISC_UNSUCCESSFUL=1" run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "is not marked successful yet" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted &&
+    ! grep -q "slot-misc invalidate-other" "$SB/tmp/flash.log"; then
+    ok "eMMC: an unmarked current slot refuses before invalidating the rescue"
+else
+    bad "eMMC current slot unmarked: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+
+# A failed record invalidation must leave both images untouched.
+emmc_reset
+before=$(emmc_snapshot)
+RUN_ENV="$RUN_ENV SLOT_MISC_INVALIDATE_FAILS=1" run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Could not invalidate" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted; then
+    ok "eMMC: failed slot invalidation stops before writing images"
+else
+    bad "eMMC invalidate failure: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+
+# A failed slot switch after the image write reports a failure (not success)
+# and reboots the unchanged active slot, so the WebUI does not wait forever.
+emmc_reset
+before=$(emmc_snapshot)
+RUN_ENV="$RUN_ENV SLOT_MISC_OTHER_FAILS=1" run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Aborting." &&
+    printf '%s' "$OUT" | grep -qF "Protected: flashing" &&
+    ! printf '%s' "$OUT" | grep -qF "Kernel updated" &&
+    rebooted &&
+    [ "$(emmc_snapshot | grep -E 'mmcblk0p[57]')" = "$(printf '%s\n' "$before" | grep -E 'mmcblk0p[57]')" ]; then
+    ok "eMMC: failed slot switch reboots the unchanged active slot without claiming success"
+else
+    bad "eMMC switch failure: rc=$RC out='$(printf '%s' "$OUT" | tail -5)'"
+fi
+
+# With -n, a failed slot switch removes the reset marker so the active slot
+# that is rebooted does not wipe its settings.
+emmc_reset
+before=$(emmc_snapshot)
+RUN_ENV="$RUN_ENV SLOT_MISC_OTHER_FAILS=1" run -z -n --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && ! printf '%s' "$OUT" | grep -qF "Kernel updated" &&
+    [ ! -e "$SB/overlay/.factory-reset" ] && rebooted &&
+    [ "$(emmc_snapshot | grep -E 'mmcblk0p[57]')" = "$(printf '%s\n' "$before" | grep -E 'mmcblk0p[57]')" ]; then
+    ok "eMMC: failed -n slot switch removes the reset marker"
+else
+    bad "eMMC -n switch failure: rc=$RC marker=$(ls "$SB/overlay/.factory-reset" 2>/dev/null) out='$(printf '%s' "$OUT" | tail -5)'"
+fi
+
+# A failed factory-reset marker write happens before slot selection, so the
+# new slot is not selected when -n could not be scheduled.
+emmc_reset
+chmod 555 "$SB/overlay"
+before=$(emmc_snapshot)
+run -z -n --archive="$SB/tmp/fw.tgz"
+marker_ok=0; [ -e "$SB/overlay/.factory-reset" ] && marker_ok=1
+chmod 755 "$SB/overlay"
+if [ "$RC" -ne 0 ] && [ "$marker_ok" -eq 0 ] &&
+    printf '%s' "$OUT" | grep -qF "factory reset was not scheduled" &&
+    ! grep -q "slot-misc other" "$SB/tmp/flash.log" && rebooted &&
+    [ "$(emmc_snapshot | grep -E 'mmcblk0p[57]')" = "$(printf '%s\n' "$before" | grep -E 'mmcblk0p[57]')" ]; then
+    ok "eMMC: failed -n marker write leaves the old slot selected"
+else
+    bad "eMMC marker failure: rc=$RC out='$(printf '%s' "$OUT" | tail -5)' log='$(cat "$SB/tmp/flash.log")'"
+fi
+
+# Same-version eMMC run reports both halves skipped so the WebUI says up to date.
+emmc_reset
+STUB_IMG_VERSION=2026.06.01
+emmc_package
+cp "$SB/tmp/boot.img.rv1109" "$SB/dev/mmcblk0p5"
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | awk '
+    /^Kernel$/ { sec="k"; next }
+    /^RootFS$/ { sec="r"; next }
+    /Same version, nothing to update/ { if (sec=="k") k=1; else if (sec=="r") r=1 }
+    END { exit !(k && r) }'; then
+    ok "eMMC: same-version no-op marks both Kernel and RootFS as skipped"
+else
+    bad "eMMC same-version: rc=$RC out='$(printf '%s' "$OUT" | tail -8)'"
+fi
+
+# The same rootfs version with a different boot image is still an update.
+emmc_reset
+STUB_IMG_VERSION=2026.06.01
+emmc_package
+before=$(emmc_snapshot)
+run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -eq 0 ] && emmc_dev_has mmcblk0p4 "$SB/tmp/boot.img.rv1109" &&
+    emmc_dev_has mmcblk0p6 "$SB/tmp/rootfs.ext4.rv1109" &&
+    grep -q "slot-misc other" "$SB/tmp/flash.log" && rebooted; then
+    ok "eMMC: a different boot image is updated even when rootfs version matches"
+else
+    bad "eMMC boot-only diff: rc=$RC out='$(printf '%s' "$OUT" | tail -8)'"
+fi
+
 reset_env
 
 echo "=== Part 2: invariants in $SRC ==="

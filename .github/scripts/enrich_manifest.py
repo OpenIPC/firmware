@@ -36,9 +36,14 @@ TAG_RE = re.compile(r"^nightly-(\d{8})-([0-9a-f]{7})$")
 # (one firmware.bin), beside the plain package or -- hi3516cv6xx, hi3519dv500 --
 # instead of it. It is listed under its own flash key, nor_split: consumers
 # match the flash column exactly, so one that asks for "nor" never takes it.
-# An SD/eMMC board (ax630c) publishes openipc.<soc>-sd-<variant>.tgz, listed
-# under flash "sd".
-ASSET_RE = re.compile(r"^openipc\.([^.]+)-(nor|nand|sd)-(lite|ultimate|neo)(-split)?\.tgz$")
+# An SD-card board (ax630c) publishes openipc.<soc>-sd-<variant>.tgz, listed
+# under flash "sd". An eMMC A/B board (rv1109, rk35xx) publishes
+# openipc.<soc>-emmc-<variant>.tgz, listed under flash "emmc" beside the same
+# platform's nor/nand rows: the image stamps the same BUILD_PLATFORM
+# (<soc>_<variant>, rootfs_script.sh) as its NOR/NAND sibling, and sysupgrade
+# tells the layouts apart by the flash column alone. Keep the storages in step
+# with push_build.py's FIRMWARE_ASSET_RE, which publishes them.
+ASSET_RE = re.compile(r"^openipc\.([^.]+)-(nor|nand|emmc|sd)-(lite|ultimate|neo)(-split)?\.tgz$")
 
 # Retry budget for transient GitHub API failures (HTTP 401 Bad credentials,
 # 5xx, rate-limit) observed on workflow_run-triggered runs 2026-05-23.
