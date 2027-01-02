@@ -94,7 +94,7 @@ fi
 # tar. The function runs for real; mount, umount and flash_eraseall are stubs
 # that log, and /overlay and /mnt are moved into the sandbox.
 sed -n '/^erase_overlay() {/,/^}/p; /^overlay_carry_in() {/,/^}/p; /^carry_report() {/,/^}/p' "$SRC" |
-	sed -e "s| /overlay| $SB/ovl|g; s|/overlay/|$SB/ovl/|g; s| /mnt| $SB/mnt|g" > "$SB/carry.sh"
+	sed -e "s| /overlay| $SB/ovl|g; s|/overlay/|$SB/ovl/|g; s| /mnt| $SB/mnt|g; s|/proc/filesystems|$SB/filesystems|g" > "$SB/carry.sh"
 [ -s "$SB/carry.sh" ] || { echo "FAIL overlay_carry_in() not found in $SRC"; exit 1; }
 mount() {
 	echo "mount $*" >> "$SB/log"
@@ -104,6 +104,7 @@ mount() {
 umount() { echo "umount $*" >> "$SB/log"; }
 flash_eraseall() { echo "flash_eraseall $*" >> "$SB/log"; rm -rf "$SB/mnt"; }
 sync() { :; }
+printf 'nodev\toverlayfs\n' > "$SB/filesystems"
 # shellcheck disable=SC1091
 . "$SB/carry.sh"
 # blob <file> <tgz or empty>: the blob at the start of a 192 KiB partition of
@@ -140,6 +141,21 @@ e=$(grep -n flash_eraseall "$SB/log" | cut -d: -f1); m=$(grep -n "mount -t jffs2
 ! grep -q -- "flash_eraseall -j" "$SB/log" \
 	&& ok "...and leaves the cleanmarkers to jffs2" \
 	|| bad "carry-over erase writes cleanmarkers, log='$(cat "$SB/log")'"
+
+# Where they go: a 3.x kernel's overlayfs looks at the top, mainline's in root.
+mkdir -p "$SB/new/root/etc" "$SB/new/work"; echo kept > "$SB/new/root/etc/marker"
+mkdir -p "$SB/settings/root"; echo h > "$SB/settings/root/.ash_history"
+tar -C "$SB/settings" -czf "$SB/settings.tgz" .; tar -C "$SB/new" -czf "$SB/new.tgz" .
+for t in "overlay settings root/etc/marker root/root/.ash_history" "overlayfs settings etc/marker root/.ash_history" \
+	"overlay new root/etc/marker work"; do
+	set -- $t
+	printf 'nodev\tproc\nnodev\t%s\n' "$1" > "$SB/filesystems"
+	blob "$SB/part" "$SB/$2.tgz"
+	carry "$SB/part"
+	[ -e "$SB/mnt/$3" ] && [ -e "$SB/mnt/$4" ] && echo "$OUT" | grep -q "Settings restored" \
+		&& ok "$2 on a kernel with $1: $3" \
+		|| bad "$2 on a kernel with $1: want $3, got '$(cd "$SB/mnt" && find .)' out='$OUT'"
+done
 
 blob "$SB/part" ""
 carry "$SB/part"

@@ -74,6 +74,7 @@ seed_vm
 sed -e 's|"$1/etc/os-release"|"${1:-@SB@}@OSRELEASE@"|g' \
     -e "s|/tmp\\b|@SB@/tmp|g" \
     -e "s|/etc/os-release|@SB@/etc/os-release|g" \
+    -e "s|/proc/filesystems|@SB@/proc/filesystems|g" \
     -e "s|/proc/mtd|@SB@/proc/mtd|g" \
     -e "s|/proc/cmdline|@SB@/proc/cmdline|g" \
     -e "s|/proc/mounts|@SB@/proc/mounts|g" \
@@ -4257,7 +4258,7 @@ make_split_fw() {
         *)     printf '\x00' >> "$1" ;;
     esac
     dd if=/dev/zero bs=1 count=2 >> "$1" 2>/dev/null                  # 30..31
-    printf 'Linux-4.9.37-%s' "$2" >> "$1"                              # 32.. name
+    printf 'Linux-%s-%s' "${SPLIT_KVER:-4.9.37}" "$2" >> "$1"                              # 32.. name
     truncate -s $(($3 * 65536)) "$1"
     make_squashfs "$SB/tmp/split.sqfs" "$4"
     cat "$SB/tmp/split.sqfs" >> "$1"; rm -f "$SB/tmp/split.sqfs"
@@ -4352,6 +4353,27 @@ if printf '%s' "$OUT" | grep -q "Settings staged at $(printf 0x%x "$OVL")"; then
 else
     bad "split layout: expected the settings at $(printf 0x%x "$OVL"), out='$OUT'"
 fi
+
+# The settings go where the image's kernel looks: at the top for 3.x, in root
+# for a newer one. On a 3.x camera root is its own /root, and stays.
+for t in "3.10.14 overlay ./etc/marker" "3.18.20 overlay ./root/etc/marker" "4.9.37 overlay ./root/etc/marker" \
+    "3.10.14 overlayfs ./root/etc/marker"; do
+    set -- $t
+    SPLIT_KVER=$1
+    split_env split
+    mkdir -p "$SB/overlay/root/etc" "$SB/overlay/work"
+    mv "$SB/overlay/etc/marker" "$SB/overlay/root/etc/marker"; rmdir "$SB/overlay/etc"
+    printf 'nodev\tproc\nnodev\t%s\n' "$2" > "$SB/proc/filesystems"
+    run -z --archive="$SB/tmp/fw.tgz"
+    files=$(blob_files 2 "$OVL" 0x50000)
+    if [ "$RC" -eq 0 ] && echo "$files" | grep -qxF "$3"; then
+        ok "split layout: from $2 to a $1 kernel the settings are $3"
+    else
+        bad "split layout: from $2 to a $1 kernel, want $3, rc=$RC files='$files' out='$OUT'"
+    fi
+done
+rm -f "$SB/proc/filesystems"
+unset SPLIT_KVER
 
 # -n: a blob of length 0, which /init takes as "erase, restore nothing".
 # A profile camera on the split layout: firmware.bin's device profile is in
