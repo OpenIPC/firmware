@@ -15,4 +15,7 @@ echo 1 > /sys/module/video_rkisp/parameters/clr_unready_dev
 
 modprobe rga3
 insmod $MODULE/mpp_vcodec.ko
-insmod $MODULE/rockit.ko
+# en_mcu=0: without a firmware for the SoC's RISC-V core (mcu_fw_path), rockit
+# still starts that core, at address 0, where it runs Linux's memory as code
+# and writes into it (issue 3475)
+insmod $MODULE/rockit.ko en_mcu=0
