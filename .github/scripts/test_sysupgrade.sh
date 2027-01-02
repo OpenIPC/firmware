@@ -372,7 +372,7 @@ exit ${STUB_CHROOT_RC:-0}'
 stub modprobe   'echo "modprobe $*" >> "$FLASH_LOG"
 [ "$1" = loop ] && [ -n "$STUB_LOOP_MODULE" ] && echo "  7 loop" >> "$PROC_DEVICES"
 exit 0'
-stub losetup    'case "$1" in -f) echo /dev/loop0;; -d) echo "losetup -d $2" >> "$FLASH_LOG";; esac; exit 0'
+stub losetup    'case "$1" in -f) [ -z "$STUB_LOOP_BUSY" ] || exit 1; echo /dev/loop0;; -d) echo "losetup -d $2" >> "$FLASH_LOG";; esac; exit 0'
 
 # download_firmware runs `md5sum -s -c`. -s (silent) is a busybox extension; GNU
 # coreutils spells it --status and rejects -s outright. Bridge it, so the real
@@ -524,6 +524,7 @@ case " $* " in
 esac
 case "${STUB_MOUNT:-ok}" in
     ok)
+        grep -q "7 loop" "$PROC_DEVICES" || exit 1
         mkdir -p "$target/etc"
         echo "GITHUB_VERSION=${STUB_IMG_VERSION:-2026.07.11}" > "$target/etc/os-release"
         [ -n "${STUB_IMG_BUILD_ID:-}" ] &&
@@ -5820,6 +5821,16 @@ if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
     ok "no loop devices: named as the reason, flash proceeds"
 else
     bad "no loop devices: rc=$RC out='$OUT'"
+fi
+
+banner_case
+RUN_ENV="STUB_LOOP_BUSY=1" run -z --kernel="$K" --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
+    printf '%s' "$OUT" | grep -qF "TO: unknown (not readable: no free loop device)" &&
+    ! printf '%s' "$OUT" | grep -qF "the mount was stopped"; then
+    ok "no free loop device: named as the reason, not a slow mount"
+else
+    bad "no free loop device: rc=$RC out='$OUT'"
 fi
 
 banner_case

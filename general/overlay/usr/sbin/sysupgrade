@@ -756,12 +756,15 @@ load_loop() {
 	return 0
 }
 
-# Why a rootfs did not mount, in one line; $1 is what losetup or mount said.
+# Why a rootfs did not mount, in one line; $1 is what losetup or mount said,
+# $2 the loop device it got.
 mount_failure() {
 	if ! has_loop; then
 		echo "this kernel has no loop devices"
 	elif [ -n "$1" ]; then
 		echo "$1" | head -1
+	elif [ -z "$2" ]; then
+		echo "no free loop device"
 	else
 		echo "the mount was stopped: too slow, or out of memory"
 	fi
@@ -1030,7 +1033,7 @@ verify_rootfs() {
 		# has to go before any path below detaches the loop under it.
 		umount "$y" 2>/dev/null
 		echo_c 33 "\nCannot mount $x to verify it."
-		echo_c 33 "  $(mount_failure "$err")"
+		echo_c 33 "  $(mount_failure "$err" "$loop")"
 		echo_c 33 "The image itself may be fine: the running kernel may lack loop devices or its squashfs decompressor."
 
 		# The rootfs hostname is one of two SoC witnesses. The other is the uImage
@@ -5495,8 +5498,9 @@ read_candidate_build() {
 	else
 		# As in verify_rootfs: a KILLed mount may still be attached.
 		umount "$y" 2>/dev/null
+		err=$(mount_failure "$err" "$loop")
 		[ "1" = "$image_combined" ] || { rootfs_unmountable=1; rootfs_mount_err=$err; }
-		to_note="not readable: $(mount_failure "$err")"
+		to_note="not readable: $err"
 	fi
 	[ -n "$loop" ] && losetup -d "$loop" 2>/dev/null
 	rmdir "$y" 2>/dev/null
