@@ -77,11 +77,21 @@ emmc_partition() {
 }
 
 active_slot() {
-	local s root dev uuid
+	local s root dev uuid pd
 	s=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$CMDLINE_FILE" 2>/dev/null | head -1)
 	if [ -n "$s" ]; then printf '%s\n' "$s"; return 0; fi
-	root=$(sed -n 's/.*root=PARTUUID=\([^ ]*\).*/\1/p' "$CMDLINE_FILE" 2>/dev/null | head -1)
-	[ -n "$root" ] || return 1
+	root=$(tr ' ' '\n' < "$CMDLINE_FILE" 2>/dev/null | sed -n 's/^root=//p' | head -1)
+	case "$root" in
+		/dev/*)
+			for s in a b; do
+				pd=$(emmc_partition "system_$s" 2>/dev/null || true)
+				if [ -n "$pd" ] && [ "$pd" = "$root" ]; then printf '%s\n' "$s"; return 0; fi
+			done
+			return 1 ;;
+		PARTUUID=*)
+			root=${root#PARTUUID=} ;;
+		*) return 1 ;;
+	esac
 	command -v blkid >/dev/null 2>&1 || return 1
 	for s in a b; do
 		dev=$(emmc_partition "system_$s") || continue
@@ -243,14 +253,30 @@ extract_and_validate_package() {
 	fi
 	local manifest="$pkg/emmc.manifest"
 	[ -f "$manifest" ] || die "package has no emmc.manifest; cannot determine image roles"
+	[ -f "$pkg/emmc.manifest.md5sum" ] || die "package has no emmc.manifest.md5sum"
+	(cd "$pkg" && md5sum -c emmc.manifest.md5sum >/dev/null 2>&1) ||
+		die "emmc.manifest checksum mismatch"
 	BOOT_IMAGE=$(sed -n 's/^BOOT_IMAGE=//p' "$manifest" | head -1)
 	ROOTFS_IMAGE=$(sed -n 's/^ROOTFS_IMAGE=//p' "$manifest" | head -1)
 	BOOT_TYPE=$(sed -n 's/^BOOT_TYPE=//p' "$manifest" | head -1)
 	[ -n "$BOOT_IMAGE" ] && [ -n "$ROOTFS_IMAGE" ] || die "emmc.manifest lacks BOOT_IMAGE/ROOTFS_IMAGE"
+	case "$BOOT_IMAGE" in /*|*..*) die "unsafe BOOT_IMAGE path in emmc.manifest" ;; esac
+	case "$ROOTFS_IMAGE" in /*|*..*) die "unsafe ROOTFS_IMAGE path in emmc.manifest" ;; esac
 	BOOT_PATH="$pkg/$BOOT_IMAGE"
 	ROOTFS_PATH="$pkg/$ROOTFS_IMAGE"
 	[ -f "$BOOT_PATH" ] || die "package boot image $BOOT_IMAGE missing"
 	[ -f "$ROOTFS_PATH" ] || die "package rootfs image $ROOTFS_IMAGE missing"
+	# The manifest-named images must themselves be covered by a checksum sidecar.
+	sum_covered() {
+		local base=${1##*/} sumfile
+		for sumfile in "$pkg"/*.md5sum "$pkg/openipc.md5sum"; do
+			[ -f "$sumfile" ] || continue
+			awk -v b="$base" '$2 == b || $2 == "*" b { found = 1 } END { exit !found }' "$sumfile" && return 0
+		done
+		return 1
+	}
+	sum_covered "$BOOT_PATH" || die "boot image $BOOT_IMAGE is not covered by a checksum"
+	sum_covered "$ROOTFS_PATH" || die "rootfs image $ROOTFS_IMAGE is not covered by a checksum"
 	case "$BOOT_TYPE" in
 		android|fit|uimage) ;;
 		*)
@@ -265,13 +291,15 @@ extract_and_validate_package() {
 		android)
 			[ "$(xxd -p -l 8 "$BOOT_PATH" 2>/dev/null)" = "414e44524f494421" ] ||
 				die "invalid Android boot image $BOOT_IMAGE"
-			local page ksize rsize ssize size total
+			local page ksize rsize ssize hdr size total
 			page=$(od -An -tu4 -j36 -N4 "$BOOT_PATH" | awk '{print $1; exit}')
 			ksize=$(od -An -tu4 -j8 -N4 "$BOOT_PATH" | awk '{print $1; exit}')
 			rsize=$(od -An -tu4 -j16 -N4 "$BOOT_PATH" | awk '{print $1; exit}')
 			ssize=$(od -An -tu4 -j24 -N4 "$BOOT_PATH" | awk '{print $1; exit}')
+			hdr=$(od -An -tu4 -j40 -N4 "$BOOT_PATH" | awk '{print $1; exit}')
 			size=$(stat -c %s "$BOOT_PATH")
 			case "$page" in 2048|4096|8192|16384|32768|65536) ;; *) die "bad boot page_size $page" ;; esac
+			case "$hdr" in 0|1|2) ;; *) die "unsupported Android header version $hdr" ;; esac
 			total=$((page + ((ksize + page - 1) / page) * page +
 				((rsize + page - 1) / page) * page + ((ssize + page - 1) / page) * page))
 			[ "$ksize" -gt 0 ] && [ "$size" -ge "$total" ] ||
@@ -287,12 +315,19 @@ extract_and_validate_package() {
 # ---- stage 1: GPT tail rewrite ------------------------------------------
 stage1() {
 	say "stage 1: GPT tail migration on $DEV"
-	local slot total total_sectors=$((0))
+	local slot total_sectors=$((0))
 	slot=$(active_slot) || die "cannot determine active A/B slot"
 	emmc_partition "boot_$slot" >/dev/null || die "boot_$slot not found"
 	emmc_partition "system_$slot" >/dev/null || die "system_$slot not found"
-	[ -x "$SLOT_MISC" ] || [ -x "$WORKDIR/../slot-misc" ] || [ -x "$(dirname "$0")/slot-misc" ] ||
+	[ -n "$SLOT_MISC" ] || SLOT_MISC="$(dirname "$0")/slot-misc"
+	[ -x "$SLOT_MISC" ] || SLOT_MISC=/usr/sbin/slot-misc
+	[ -x "$SLOT_MISC" ] ||
 		die "slot-misc helper is required beside emmc-migrate or at /usr/sbin/slot-misc"
+	local slot_show
+	slot_show=$("$SLOT_MISC" show 2>/dev/null) ||
+		die "cannot read the current slot record with $SLOT_MISC show"
+	printf '%s\n' "$slot_show" | grep -qE "^slot_${slot} .*successful=1" ||
+		die "current slot $slot is not marked successful=1; refusing migration without a rescue slot"
 	total_sectors=$(disk_sectors)
 	[ "$total_sectors" -gt 4096 ] || die "device too small ($total_sectors sectors)"
 
@@ -302,11 +337,17 @@ stage1() {
 		die "no GPT header on $DEV"
 	gpt_validate_header "$WORKDIR/hdr.old" ||
 		die "corrupt GPT header on $DEV (CRC mismatch); refusing to overwrite the backup"
-	local entries_lba num esize esectors
+	local entries_lba num esize esectors first_usable last_usable last_hi
 	entries_lba=$(od -An -tu4 -j72 -N4 "$WORKDIR/hdr.old" | awk '{print $1; exit}')
 	num=$(od -An -tu4 -j80 -N4 "$WORKDIR/hdr.old" | awk '{print $1; exit}')
 	esize=$(od -An -tu4 -j84 -N4 "$WORKDIR/hdr.old" | awk '{print $1; exit}')
+	first_usable=$(od -An -tu4 -j40 -N4 "$WORKDIR/hdr.old" | awk '{print $1; exit}')
+	last_usable=$(od -An -tu4 -j48 -N4 "$WORKDIR/hdr.old" | awk '{print $1; exit}')
+	last_hi=$(od -An -tu4 -j52 -N4 "$WORKDIR/hdr.old" | awk '{print $1; exit}')
 	[ "$num" = 128 ] && [ "$esize" = 128 ] || die "unsupported GPT entry geometry ($num x $esize)"
+	[ "$entries_lba" = 2 ] && [ "$first_usable" = 34 ] &&
+		[ "$last_usable" = "$((total_sectors - 34))" ] && [ "$last_hi" = 0 ] ||
+		die "unsupported GPT geometry (entries $entries_lba, usable $first_usable..$last_usable); refusing"
 	esectors=$((num * esize / 512))
 	dd if="$DEV" bs=512 skip="$entries_lba" count="$esectors" 2>/dev/null > "$WORKDIR/entries.old"
 	gpt_validate_entries "$WORKDIR/hdr.old" "$WORKDIR/entries.old" ||
@@ -412,7 +453,13 @@ stage1() {
 	cat "$WORKDIR/entries.new" >> "$WORKDIR/primary.bin"
 	dd if="$WORKDIR/primary.bin" of="$DEV" bs=512 seek=1 conv=notrunc 2>/dev/null
 	sync
-	say "GPT updated; the old active slot is untouched."
+	dd if="$DEV" bs=512 skip=1 count=1 2>/dev/null > "$WORKDIR/hdr.post"
+	dd if="$DEV" bs=512 skip=2 count="$esectors" 2>/dev/null > "$WORKDIR/entries.post"
+	gpt_validate_header "$WORKDIR/hdr.post" &&
+		gpt_validate_entries "$WORKDIR/hdr.post" "$WORKDIR/entries.post" &&
+		cmp -s "$WORKDIR/entries.post" "$WORKDIR/entries.new" ||
+		die "GPT readback verification failed after writing the new table"
+	say "GPT updated and verified; the old active slot is untouched."
 	say "Reboot is required so the kernel reads the new partition table, then run this tool again on the same package to continue."
 	if [ "$REBOOT" = 1 ]; then
 		sync
@@ -444,10 +491,6 @@ default/syslogd rc.local rc.local.stop wireguard.conf zerotier.conf"
 		cp -a "$f" "$mnt/root/root/$base" || return 1
 	done
 	: > "$mnt/.openipc-overlay"
-	[ -f "$WORK/gpt-old.head" ] && [ -f "$WORK/gpt-old.tail" ] &&
-		cp -f "$WORK/gpt-old.head" "$mnt/.gpt-old.head" 2>/dev/null || true
-	[ -f "$WORK/gpt-old.tail" ] &&
-		cp -f "$WORK/gpt-old.tail" "$mnt/.gpt-old.tail" 2>/dev/null || true
 	return 0
 }
 
@@ -463,6 +506,8 @@ stage2() {
 	[ -n "$SLOT_MISC" ] || SLOT_MISC="$(dirname "$0")/slot-misc"
 	[ -x "$SLOT_MISC" ] || SLOT_MISC=/usr/sbin/slot-misc
 	[ -x "$SLOT_MISC" ] || die "slot-misc helper is missing or not executable"
+	"$SLOT_MISC" show >/dev/null 2>&1 ||
+		die "slot helper $SLOT_MISC cannot read the current slot record"
 
 	WORKDIR=$(mktemp -d "$TMPDIR/emmc-migrate.XXXXXX")
 	MNTDIR="$WORKDIR/overlay-mnt"
@@ -481,12 +526,17 @@ stage2() {
 		return 0
 	fi
 
-	# Format only partitions that are not already an ext4 filesystem from an
-	# earlier interrupted stage 2, so a retry does not erase prepared data.
-	if [ "$(xxd -p -l 2 -s 1080 "$ovdev" 2>/dev/null)" != "53ef" ]; then
+	# Format only partitions carrying our own label from an earlier interrupted
+	# stage 2; a vendor ext4 var/update partition must not be mistaken for a
+	# prepared filesystem.
+	ext4_label_is() { # <dev> <label>
+		[ "$(xxd -p -l 2 -s 1080 "$1" 2>/dev/null)" = "53ef" ] &&
+			[ "$(dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')" = "$2" ]
+	}
+	if ! ext4_label_is "$ovdev" openipc-overlay; then
 		mkfs.ext4 -F -L openipc-overlay "$ovdev" >/dev/null 2>&1 || die "cannot format overlay partition $ovdev"
 	fi
-	if [ "$(xxd -p -l 2 -s 1080 "$datadev" 2>/dev/null)" != "53ef" ]; then
+	if ! ext4_label_is "$datadev" openipc-data; then
 		mkfs.ext4 -F -L openipc-data "$datadev" >/dev/null 2>&1 || die "cannot format data partition $datadev"
 	fi
 	mkdir -p "$MNTDIR"
@@ -496,6 +546,11 @@ stage2() {
 	else
 		copy_settings_to_overlay "$MNTDIR" || die "cannot copy user settings into overlay"
 	fi
+	for f in gpt-old.head gpt-old.tail; do
+		if [ -f "$WORK/$f" ] && [ ! -f "$MNTDIR/.$f" ]; then
+			cp -f "$WORK/$f" "$MNTDIR/.$f" 2>/dev/null || true
+		fi
+	done
 	sync
 	umount "$MNTDIR" || die "cannot unmount overlay partition $ovdev"
 	rmdir "$MNTDIR" 2>/dev/null || true
@@ -563,7 +618,6 @@ while [ $# -gt 0 ]; do
 done
 
 find_device
-WORK="$WORK"
 if [ -z "${SLOT_MISC:-}" ]; then
 	if [ -x "$(dirname "$0")/slot-misc" ]; then
 		SLOT_MISC="$(dirname "$0")/slot-misc"
@@ -571,7 +625,6 @@ if [ -z "${SLOT_MISC:-}" ]; then
 		SLOT_MISC=/usr/sbin/slot-misc
 	fi
 fi
-if [ -z "${START_WORKDIR:-}" ]; then :; fi
 
 if emmc_partition overlay >/dev/null 2>&1; then
 	stage2

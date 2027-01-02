@@ -16,7 +16,8 @@ NEED=${SLOTMARK_NEED:-8}
 DELAY=${SLOTMARK_DELAY:-2}
 case "$(cat "$CMDLINE_FILE" 2>/dev/null)" in
 	*androidboot.slot_suffix=_a*|*androidboot.slot_suffix=_b*|\
-	*openipc.slot_suffix=_a*|*openipc.slot_suffix=_b*) ;;
+	*openipc.slot_suffix=_a*|*openipc.slot_suffix=_b*|\
+	*root=PARTUUID=*) ;;
 	*) exit 0 ;;
 esac
 [ -x "$SLOT_MISC" ] || exit 0

@@ -323,9 +323,9 @@ emmc_manifest_image() {
 	f=$(emmc_manifest_field "$1") || return 1
 	[ -n "$f" ] || return 1
 	case "$f" in
-		/*) echo "$f" ;;
-		*) echo "$stage_dir/$f" ;;
+		/*|*..*) return 1 ;;
 	esac
+	echo "$stage_dir/$f"
 }
 
 rootfs_image() {
@@ -844,10 +844,12 @@ soc_guarded_by_kernel() {
 		return 1
 	fi
 	[ -f "$k" ] || return 1
-	# Mirrors do_update_kernel's own skips.
+	# Mirrors do_update_kernel's own skips. Only a legacy uImage carries the
+	# uImage SoC header that parser reads; FIT and Android boot images do not.
 	[ "$vendor" = "ingenic" ] && return 1
 	[ "$vendor" = "rockchip" ] && return 1
 	[ "$(xxd -p -l 4 "$k" 2>/dev/null)" = "d00dfeed" ] && return 1
+	[ "$(xxd -p -l 4 "$k" 2>/dev/null)" = "414e4452" ] && return 1
 	return 0
 }
 
@@ -6120,7 +6122,10 @@ emmc_check_boot_image() {
 				2048|4096|8192|16384|32768|65536) ;;
 				*) die "Invalid eMMC boot image $img: bad Android page_size '$page'. Nothing was written." ;;
 			esac
-			[ -n "$size" ] && [ "$hdr" = 0 ] && [ -n "$ksize" ] && [ "$ksize" -gt 0 ] &&
+			case "$hdr" in 0|1|2) ;; *)
+				die "Invalid eMMC boot image $img: unsupported Android header version '$hdr'. Nothing was written." ;;
+			esac
+			[ -n "$size" ] && [ -n "$ksize" ] && [ "$ksize" -gt 0 ] &&
 				[ -n "$rsize" ] && [ -n "$ssize" ] ||
 				die "Invalid eMMC boot image $img: header version '$hdr', kernel size '$ksize', file size '$size'. Nothing was written."
 			kpad=$(( ((ksize + page - 1) / page) * page ))
@@ -6204,6 +6209,8 @@ emmc_flash_and_reboot() {
 		return 0
 	fi
 	[ -x "$SLOT_MISC" ] || die "Slot helper $SLOT_MISC is missing or not executable. Nothing was written."
+	"$SLOT_MISC" show >/dev/null 2>&1 ||
+		die "Slot helper $SLOT_MISC cannot read the current slot record. Nothing was written."
 	emmc_overlay_check ||
 		die "This eMMC camera has no OpenIPC overlay partition mounted at $OVERLAY_DIR. Repartition it with the OpenIPC eMMC layout first (emmc-migrate). Nothing was written."
 	emmc_write_part "$(kernel_image)" "$emmc_boot_other" boot

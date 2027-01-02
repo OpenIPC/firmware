@@ -100,6 +100,16 @@ EOF
     md5sum rootfs.ext4.rv1109 > rootfs.ext4.rv1109.md5sum &&
     tar cf - . | gzip > "$T/archive.tgz")
 
+cat > "$T/bin/show-slot" <<'EOF'
+#!/bin/sh
+if [ "$1" = show ]; then
+    echo "slot_a priority=15 tries=0 successful=1"
+    echo "slot_b priority=14 tries=0 successful=1"
+    exit 0
+fi
+exit 0
+EOF
+chmod +x "$T/bin/show-slot"
 env_common() {
     env EMMC_DEV="$T/dev/mmcblk0" SYS_BLOCK="$T/sys" DEV_ROOT="$T/dev" \
         CMDLINE_FILE="$T/cmdline" MOUNTS_FILE="$T/mounts" ETC_DIR="$T/etc" \
@@ -109,7 +119,7 @@ env_common() {
 
 # Dry run must not touch GPT.
 cp "$T/dev/mmcblk0" "$T/gpt.before"
-out=$(env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc /bin/true 2>&1) || true
+out=$(env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc "$T/bin/show-slot" 2>&1) || true
 if printf '%s' "$out" | grep -q 'dry run' && cmp -s "$T/dev/mmcblk0" "$T/gpt.before"; then
     ok "emmc-migrate: dry run leaves GPT untouched"
 else
@@ -118,7 +128,7 @@ fi
 
 # A mounted removed partition aborts before writing GPT.
 printf '%s/dev/mmcblk0p10 %s/update ext4 rw 0 0\n' "$T" "$T" > "$T/mounts"
-if ! env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc /bin/true --yes >/dev/null 2>&1; then
+if ! env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc "$T/bin/show-slot" --yes >/dev/null 2>&1; then
     cmp -s "$T/dev/mmcblk0" "$T/gpt.before" &&
         ok "emmc-migrate: mounted var/update partition refuses migration" ||
         bad "emmc-migrate changed GPT despite refusal"
@@ -128,7 +138,7 @@ fi
 : > "$T/mounts"
 
 # Stage 1: rewrite GPT tail, preserve userdata and package on persistent work.
-env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc /bin/true --yes >/dev/null
+env_common sh "$SRC" --archive "$T/archive.tgz" --slot-misc "$T/bin/show-slot" --yes >/dev/null
 python3 - "$T/dev/mmcblk0" <<'PY'
 import os, struct, sys
 path = sys.argv[1]

@@ -532,6 +532,13 @@ define REPACK_EMMC
 	# and gets its own checksum so a leftover or corrupted manifest is ignored.
 	cd $(TARGET)/images && manifest=$$([ -f emmc.manifest ] && echo emmc.manifest); \
 		if [ -n "$$manifest" ]; then \
+			for key in BOOT_IMAGE ROOTFS_IMAGE; do \
+				f=$$(sed -n "s/^$$key=//p" emmc.manifest | head -1); \
+				[ -n "$$f" ] || { echo "emmc.manifest missing $$key" >&2; exit 1; }; \
+				base=$${f%.$(BR2_OPENIPC_SOC_MODEL)}; \
+				case " $(1) " in *" $$base "*) ;; \
+					*) echo "emmc.manifest references unbuilt $$f" >&2; exit 1 ;; esac; \
+			done; \
 			md5sum emmc.manifest > emmc.manifest.md5sum || exit 1; \
 		fi; \
 		tar -czf openipc.$(BR2_OPENIPC_SOC_MODEL)-emmc-$(BR2_OPENIPC_VARIANT).tgz \

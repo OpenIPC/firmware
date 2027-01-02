@@ -34,23 +34,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-find_misc() {
-	if [ -n "${SLOT_MISC_DEV:-}" ]; then
-		printf '%s\n' "$SLOT_MISC_DEV"
-		return 0
-	fi
-	local d name
-	for d in "$sys_block"/*; do
-		[ -f "$d/uevent" ] || continue
-		grep -qx 'PARTNAME=misc' "$d/uevent" 2>/dev/null || continue
-		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
-		[ -n "$name" ] || continue
-		printf '%s/%s\n' "$dev_root" "$name"
-		return 0
-	done
-	return 1
-}
-
 slot_disk_of() {
 	local name=${1##*/}
 	case "$name" in
@@ -58,6 +41,51 @@ slot_disk_of() {
 		sd*[0-9]|hd*[0-9]|vd*[0-9]) echo "${name%%[0-9]*}" ;;
 		*) echo "$name" ;;
 	esac
+}
+
+slot_boot_disk() {
+	local root d name val uuid
+	root=$(tr ' ' '\n' < "$cmdline_file" 2>/dev/null | sed -n 's/^root=//p' | head -1)
+	case "$root" in
+		/dev/*) slot_disk_of "${root#/dev/}"; return 0 ;;
+		PARTUUID=*)
+			uuid=${root#PARTUUID=}
+			command -v blkid >/dev/null 2>&1 || return 1
+			for d in "$sys_block"/*; do
+				[ -f "$d/uevent" ] || continue
+				[ -f "$d/partition" ] || grep -q '^PARTN=' "$d/uevent" || continue
+				name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+				[ -n "$name" ] || continue
+				val=$(blkid -s PARTUUID -o value "$dev_root/$name" 2>/dev/null)
+				if [ -n "$val" ] && [ "$val" = "$uuid" ]; then
+					slot_disk_of "$name"
+					return 0
+				fi
+			done ;;
+	esac
+	return 1
+}
+
+find_misc() {
+	if [ -n "${SLOT_MISC_DEV:-}" ]; then
+		printf '%s\n' "$SLOT_MISC_DEV"
+		return 0
+	fi
+	local d name found= bdisk
+	bdisk=$(slot_boot_disk 2>/dev/null || true)
+	for d in "$sys_block"/*; do
+		[ -f "$d/uevent" ] || continue
+		grep -qx 'PARTNAME=misc' "$d/uevent" 2>/dev/null || continue
+		name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
+		[ -n "$name" ] || continue
+		if [ -n "$bdisk" ] && [ "$(slot_disk_of "$name")" != "$bdisk" ]; then
+			continue
+		fi
+		[ -z "$found" ] || return 1
+		found="$dev_root/$name"
+	done
+	[ -n "$found" ] || return 1
+	printf '%s\n' "$found"
 }
 
 active_slot() {
