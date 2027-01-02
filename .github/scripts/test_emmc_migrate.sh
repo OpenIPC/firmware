@@ -125,6 +125,13 @@ if printf '%s' "$out" | grep -q 'dry run' && cmp -s "$T/dev/mmcblk0" "$T/gpt.bef
 else
     bad "emmc-migrate dry run: out='$out'"
 fi
+out=$(env_common sh "$SRC" --overlay-mib 0 --archive "$T/archive.tgz" --slot-misc "$T/bin/show-slot" --yes 2>&1) || true
+if printf '%s' "$out" | grep -q 'overlay size must be greater than 0' &&
+    cmp -s "$T/dev/mmcblk0" "$T/gpt.before"; then
+    ok "emmc-migrate: a zero overlay size is refused before GPT writes"
+else
+    bad "emmc-migrate zero overlay: out='$out'"
+fi
 
 # A mounted removed partition aborts before writing GPT.
 printf '%s/dev/mmcblk0p10 %s/update ext4 rw 0 0\n' "$T" "$T" > "$T/mounts"
@@ -235,6 +242,21 @@ if printf '%s' "$out" | grep -q 'is mounted; unmount it' &&
     ok "emmc-migrate stage 2: mounted overlay partition refuses to format"
 else
     bad "emmc-migrate mounted overlay: out='$out' log='$(cat "$STUB_LOG")'"
+fi
+: > "$T/mounts"
+
+# Stage 2 also refuses a mounted inactive boot/system target.
+: > "$STUB_LOG"
+printf '%s/dev/mmcblk0p5 %s/boot-mnt ext4 rw 0 0\n' "$T" "$T" > "$T/mounts"
+out=$(env_common STUB_LOG="$STUB_LOG" STUB_OVERLAY_FS="$T/overlayfs" \
+    sh "$SRC" --slot-misc "$T/bin/slot-misc" --yes 2>&1) || true
+if printf '%s' "$out" | grep -q 'is mounted; unmount it before writing the inactive slot' &&
+    ! grep -q '^mkfs\.ext4' "$STUB_LOG" &&
+    ! grep -q 'slot-misc invalidate-other' "$STUB_LOG" &&
+    [ ! -s "$T/dev/mmcblk0p5" ] && [ ! -s "$T/dev/mmcblk0p7" ]; then
+    ok "emmc-migrate stage 2: mounted inactive slot target refuses to write"
+else
+    bad "emmc-migrate mounted inactive target: out='$out' log='$(cat "$STUB_LOG")'"
 fi
 : > "$T/mounts"
 

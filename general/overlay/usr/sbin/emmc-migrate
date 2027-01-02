@@ -304,17 +304,23 @@ extract_and_validate_package() {
 	ROOTFS_PATH="$pkg/$ROOTFS_IMAGE"
 	[ -f "$BOOT_PATH" ] || die "package boot image $BOOT_IMAGE missing"
 	[ -f "$ROOTFS_PATH" ] || die "package rootfs image $ROOTFS_IMAGE missing"
-	# The manifest-named images must themselves be covered by a checksum sidecar.
+	# The manifest-named images must themselves be covered by a checksum sidecar,
+	# matched by their package-relative path (not only by basename).
 	sum_covered() {
-		local base=${1##*/} sumfile
+		local rel=$1 sumfile
 		for sumfile in "$pkg"/*.md5sum "$pkg/openipc.md5sum"; do
 			[ -f "$sumfile" ] || continue
-			awk -v b="$base" '$2 == b || $2 == "*" b { found = 1 } END { exit !found }' "$sumfile" && return 0
+			awk -v want="$rel" '{
+				n = $2
+				sub(/^[*]/, "", n)
+				while (sub(/^[.]\//, "", n)) ;
+				if (n == want) { found = 1; exit }
+			} END { exit !found }' "$sumfile" && return 0
 		done
 		return 1
 	}
-	sum_covered "$BOOT_PATH" || die "boot image $BOOT_IMAGE is not covered by a checksum"
-	sum_covered "$ROOTFS_PATH" || die "rootfs image $ROOTFS_IMAGE is not covered by a checksum"
+	sum_covered "$BOOT_IMAGE" || die "boot image $BOOT_IMAGE is not covered by a checksum"
+	sum_covered "$ROOTFS_IMAGE" || die "rootfs image $ROOTFS_IMAGE is not covered by a checksum"
 	case "$BOOT_TYPE" in
 		android|fit|uimage) ;;
 		*)
@@ -588,6 +594,12 @@ stage2() {
 	if dev_is_mounted "$datadev"; then
 		die "$datadev (data) is mounted; unmount it and run the tool again to continue stage 2"
 	fi
+	if dev_is_mounted "$bootdev"; then
+		die "$bootdev (boot_$other) is mounted; unmount it before writing the inactive slot"
+	fi
+	if dev_is_mounted "$sysdev"; then
+		die "$sysdev (system_$other) is mounted; unmount it before writing the inactive slot"
+	fi
 	if ! ext4_label_is "$ovdev" openipc-overlay; then
 		mkfs.ext4 -F -L openipc-overlay "$ovdev" >/dev/null 2>&1 || die "cannot format overlay partition $ovdev"
 	fi
@@ -675,6 +687,11 @@ while [ $# -gt 0 ]; do
 		*) usage >&2; die "unknown option $1" ;;
 	esac
 done
+
+case "$OVERLAY_MIB" in
+	''|*[!0-9]*) die "overlay size must be a positive integer (MiB)" ;;
+esac
+[ "$OVERLAY_MIB" -gt 0 ] || die "overlay size must be greater than 0 MiB"
 
 find_device
 if [ -z "${SLOT_MISC:-}" ]; then
