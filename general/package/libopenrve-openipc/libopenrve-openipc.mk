@@ -1,0 +1,30 @@
+################################################################################
+#
+# libopenrve-openipc
+#
+################################################################################
+
+LIBOPENRVE_OPENIPC_VERSION = 0.2.1
+LIBOPENRVE_OPENIPC_SOURCE = libopenrve-$(LIBOPENRVE_OPENIPC_VERSION).tar.gz
+LIBOPENRVE_OPENIPC_SITE = https://github.com/Eddddddddy/libopenrve/releases/download/v$(LIBOPENRVE_OPENIPC_VERSION)
+LIBOPENRVE_OPENIPC_LICENSE = MIT
+LIBOPENRVE_OPENIPC_LICENSE_FILES = LICENSE
+LIBOPENRVE_OPENIPC_INSTALL_STAGING = YES
+LIBOPENRVE_OPENIPC_CONF_OPTS = \
+	-DOPENRVE_BUILD_SHARED=$(if $(BR2_STATIC_LIBS),OFF,ON) \
+	-DOPENRVE_BUILD_STATIC=$(if $(BR2_SHARED_LIBS),OFF,ON) \
+	-DOPENRVE_BUILD_EXAMPLES=OFF
+
+# Upstream builds the tools together. Install only the requested ones.
+ifneq ($(BR2_PACKAGE_LIBOPENRVE_OPENIPC_INFO)$(BR2_PACKAGE_LIBOPENRVE_OPENIPC_BENCH),)
+LIBOPENRVE_OPENIPC_CONF_OPTS += -DOPENRVE_BUILD_TOOLS=ON
+define LIBOPENRVE_OPENIPC_TRIM_TOOLS
+	$(if $(BR2_PACKAGE_LIBOPENRVE_OPENIPC_INFO),,$(RM) $(TARGET_DIR)/usr/bin/openrve-info)
+	$(if $(BR2_PACKAGE_LIBOPENRVE_OPENIPC_BENCH),,$(RM) $(TARGET_DIR)/usr/bin/openrve-bench)
+endef
+LIBOPENRVE_OPENIPC_POST_INSTALL_TARGET_HOOKS += LIBOPENRVE_OPENIPC_TRIM_TOOLS
+else
+LIBOPENRVE_OPENIPC_CONF_OPTS += -DOPENRVE_BUILD_TOOLS=OFF
+endif
+
+$(eval $(cmake-package))

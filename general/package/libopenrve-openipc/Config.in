@@ -1,0 +1,27 @@
+config BR2_PACKAGE_LIBOPENRVE_OPENIPC
+	bool "libopenrve-openipc"
+	depends on BR2_OPENIPC_SOC_FAMILY = "rv1106"
+	depends on BR2_arm && BR2_ARM_CPU_ARMV7A
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	help
+	  C11 userspace library for the Rockchip RV1103 and RV1106
+	  RVE image accelerator. The kernel needs an active RVE device
+	  and a standard CMA DMA heap with physical address queries and
+	  partial cache synchronization. The media heap alone does not
+	  provide /dev/dma_heap/cma.
+
+	  https://github.com/Eddddddddy/libopenrve
+
+if BR2_PACKAGE_LIBOPENRVE_OPENIPC
+
+config BR2_PACKAGE_LIBOPENRVE_OPENIPC_INFO
+	bool "openrve-info"
+	help
+	  Query the RVE driver and CMA heap with openrve-info --device.
+
+config BR2_PACKAGE_LIBOPENRVE_OPENIPC_BENCH
+	bool "openrve-bench"
+	help
+	  Compare CPU and RVE image operations with openrve-bench.
+
+endif
