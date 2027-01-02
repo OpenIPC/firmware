@@ -1,0 +1,18 @@
+#!/bin/sh
+# V831/V833: the media modules in their order, then the drivers of the SoC's
+# other devices. mdev does not load modules for devices that exist at boot.
+
+case "$1" in
+	-i)
+		for m in vin_io sp2305_mipi vin_v4l2 cedar_ve sun8i-v831-codec; do
+			modprobe $m
+		done
+		find /sys/devices -name modalias -exec cat {} + | sort -u |
+			xargs modprobe -qa
+		exit 0
+		;;
+	*)
+		echo "Usage: $0 -i"
+		exit 1
+		;;
+esac

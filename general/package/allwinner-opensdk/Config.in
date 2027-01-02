@@ -1,0 +1,9 @@
+config BR2_PACKAGE_ALLWINNER_OPENSDK
+	bool "allwinner-opensdk"
+	depends on BR2_LINUX_KERNEL
+	help
+	  Open kernel modules and libraries for the Allwinner V831/V833
+	  video engine, camera, ISP and audio on Linux 7.3,
+	  with the interface of the vendor's SDK libraries.
+
+	  https://github.com/OpenIPC/openallwinner

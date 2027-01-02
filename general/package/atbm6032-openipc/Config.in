@@ -1,0 +1,10 @@
+config BR2_PACKAGE_ATBM6032_OPENIPC
+	bool "atbm6032-openipc"
+	depends on BR2_LINUX_KERNEL
+	help
+	  AltoBeam ATBM6032 USB Wi-Fi driver (007a:8888) for kernels from
+	  5.15 to 7.3, with its firmware in /lib/firmware. Needs the
+	  kernel's cfg80211; the module is atbm603x_wifi_usb. Older
+	  kernels use atbm60xx.
+
+	  https://github.com/tuanduongvl/altobeam-atbm6032-linux
