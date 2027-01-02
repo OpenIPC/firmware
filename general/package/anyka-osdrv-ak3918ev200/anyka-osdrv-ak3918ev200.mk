@@ -47,7 +47,7 @@ ANYKA_OSDRV_AK3918EV200_LICENSE = PROPRIETARY
 #   sc1345.conf  isp_sc1345_dvp.conf  v3.004      Gwell camera
 #   sc1346.conf  isp_sc1346/base.conf DVP_V3_0411 AK3918EV201 camera (*)
 #   sc2145h.conf isp_sc1245.conf      v3.011      AK3918EV200 camera
-#   sc2235p.conf isp_sc2232.conf      v3.000      V380E2 camera
+#   sc2232.conf  isp_sc2232.conf      v3.000      V380E2 camera
 #   sc2335.conf  isp_sc2335/base.conf 2021.7.07   AK3918EV201 camera (*)
 #
 # (*) An AliOS Things camera (Macro Video app). Its romfs keeps every
@@ -66,6 +66,7 @@ define ANYKA_OSDRV_AK3918EV200_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/etc/sensor
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensor \
 		$(ANYKA_OSDRV_AK3918EV200_PKGDIR)/files/sensor/*.conf
+	ln -sf sc2232.conf $(TARGET_DIR)/etc/sensor/sc2235p.conf
 
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/bin
 	$(INSTALL) -m 755 -t $(TARGET_DIR)/usr/bin \
