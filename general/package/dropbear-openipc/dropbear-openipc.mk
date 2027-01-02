@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-DROPBEAR_OPENIPC_VERSION = 2022.82
+DROPBEAR_OPENIPC_VERSION = 2026.95
 DROPBEAR_OPENIPC_SITE = http://sources.buildroot.net/dropbear
 DROPBEAR_OPENIPC_SOURCE = dropbear-$(DROPBEAR_OPENIPC_VERSION).tar.bz2
 
@@ -93,6 +93,11 @@ DROPBEAR_OPENIPC_POST_EXTRACT_HOOKS += DROPBEAR_OPENIPC_BUILD_FEATURED
 DROPBEAR_OPENIPC_DEPENDENCIES += zlib libtomcrypt
 DROPBEAR_OPENIPC_CONF_OPTS += --disable-bundled-libtom
 endif
+
+define DROPBEAR_OPENIPC_DISABLE_MLKEM768
+	echo '#define DROPBEAR_MLKEM768 0'              >> $(@D)/localoptions.h
+endef
+DROPBEAR_OPENIPC_POST_EXTRACT_HOOKS += DROPBEAR_OPENIPC_DISABLE_MLKEM768
 
 define DROPBEAR_OPENIPC_CUSTOM_PATH
 	echo '#define DEFAULT_PATH $(BR2_SYSTEM_DEFAULT_PATH)' >>$(@D)/localoptions.h
