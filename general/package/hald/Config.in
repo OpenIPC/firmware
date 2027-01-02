@@ -15,8 +15,9 @@ config BR2_PACKAGE_HALD
 	  the device tree, with led1_active=1. The same for led2. They
 	  show one state: booting (solid), offline (slow blink),
 	  connecting (lit, with a short dip), online (faster blink),
-	  client (somebody is watching, very fast), setup, reboot,
-	  reset, upgrade (solid).
+	  client (somebody is watching, very fast), stopped (online, but
+	  no streamer for 20 s: a flash every 3 s), setup, reboot, reset,
+	  upgrade (solid).
 	  led1_online=off changes a pattern: on, off or
 	  blink:ON:OFF[:ON:OFF] in ms. led2 is off unless its own keys
 	  say otherwise. `fw_setenv led_disabled 1` keeps both dark.
