@@ -4,7 +4,7 @@
 
 case "$1" in
 	-i)
-		for m in vin_io sp2305_mipi vin_v4l2 cedar_ve sun8i-v831-codec; do
+		for m in vin_io sp2305_mipi "vin_v4l2 d3d=1" cedar_ve sun8i-v831-codec; do
 			modprobe $m
 		done
 		find /sys/devices -name modalias -exec cat {} + | sort -u |
