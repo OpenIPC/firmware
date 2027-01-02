@@ -26,7 +26,13 @@ USE_OLD_SENSOR_DRIVER=NO    #YES or NO, default no use.
 USE_LOAD_HAL_DRIVER=YES      #YES or NO, default no use.
 
 if [ $USE_LOAD_HAL_DRIVER = "YES" ];then
-    insmod hal.ko
+    # goke-opensdk's hal.ko loads the DSP firmware and needs its key; the
+    # vendor's has no such parameter, and its images no such file.
+    if [ -e fw_key ]; then
+        insmod hal.ko fw_key="$(cat fw_key)"
+    else
+        insmod hal.ko
+    fi
 fi
 insmod hw_crypto.ko
 insmod media.ko

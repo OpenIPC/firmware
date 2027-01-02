@@ -42,6 +42,7 @@ run() {
 	printf '%s\n' "$1" | tr ' ' '\n' >"$work/env"
 	for t in $3; do : >"$work/sensors/${t}_hw.bin"; done
 	for e in $4; do : >"$work/mod/${e}_ex.ko"; done
+	[ -z "${KEY-}" ] || echo "$KEY" >"$work/mod/fw_key"
 	: >"$work/calls"
 	rc=0
 	(PATH="$PATH" SCRIPT="$script" CALLS="$work/calls" ENV_FILE="$work/env" \
@@ -61,6 +62,17 @@ grep -q '^ipcinfo' "$work/calls" && bad "ipctool asked although the env named th
 	ok "ipctool not asked when the env names the sensor"
 grep -q 'insmod sensor.ko' "$work/calls" && grep -q 'insmod media.ko' "$work/calls" &&
 	ok "media and sensor modules loaded" || bad "modules -- $(tr '\n' ';' <"$work/calls")"
+
+grep -qx 'insmod hal.ko' "$work/calls" && ok "the vendor's hal.ko gets no key" ||
+	bad "hal.ko without a key -- $(tr '\n' ';' <"$work/calls")"
+
+# goke-opensdk's hal.ko: the key the image carries goes with it.
+KEY=0123456789abcdef
+rc=$(run "sensor=jxf37" "" "jxf37" "")
+KEY=
+[ "$rc" = 0 ] && grep -qx 'insmod hal.ko fw_key=0123456789abcdef' "$work/calls" &&
+	ok "hal.ko gets the firmware key of the image" ||
+	bad "hal.ko with a key -- rc $rc: $(tr '\n' ';' <"$work/calls")"
 
 # No env: the sensor ipctool finds on the bus is bound.
 rc=$(run "" "jxf37" "jxf37" "")
