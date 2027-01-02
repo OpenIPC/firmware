@@ -123,3 +123,10 @@ LINUX_MAKE_FLAGS += DTOVERLAY_DTC=$(HOST_DIR)/bin/dtc
 
 include $(sort $(wildcard $(BR2_EXTERNAL)/package/*/*.mk))
 include $(sort $(wildcard $(BR2_EXTERNAL)/package/legacy/*/*.mk))
+
+OPENIPC_KSYMS := $(realpath $(EXTERNAL_VENDOR)/board/$(OPENIPC_SOC_FAMILY)/ksyms.txt)
+ifneq ($(OPENIPC_KSYMS),)
+PACKAGES_LINUX_CONFIG_FIXUPS += \
+	$(call KCONFIG_ENABLE_OPT,CONFIG_TRIM_UNUSED_KSYMS)$(sep) \
+	$(call KCONFIG_SET_OPT,CONFIG_UNUSED_KSYMS_WHITELIST,"$(OPENIPC_KSYMS)")$(sep)
+endif
