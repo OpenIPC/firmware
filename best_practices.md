@@ -200,29 +200,31 @@ package that installs a lease hook there is using a seam, not adding one.
 
 ### 1.7 A camera has one GPIO daemon
 
-`reset-button` reads `/usr/share/openipc/gpio.conf`, the per-device pin map from §1.4,
-and owns the board's button. `#3089` added a second mechanism next to it for the
-status LEDs: a script, an init script and a udhcpc hook in `general/overlay/`, with a
-pin map of their own in `/etc/default/status-led`. `#3094` added a third, an overlay
-script that power-cycles a USB Wi-Fi adapter. OpenIPC/majestic#426 asks the streamer to
-drive the same status LED. Each is reasonable on its own. Together they are three pin
-maps, three state machines, and three things that must keep off each other's pins.
+`hald` (`reset-button` until it learned the LEDs) reads `/usr/share/openipc/gpio.conf`,
+the per-device pin map from §1.4, and owns the board's button and its status LEDs.
+`#3089` added a second mechanism next to it for the status LEDs: a script, an init
+script and a udhcpc hook in `general/overlay/`, with a pin map of their own in
+`/etc/default/status-led`. `#3094` added a third, an overlay script that power-cycles a
+USB Wi-Fi adapter. OpenIPC/majestic#426 asks the streamer to drive the same status LED.
+Each is reasonable on its own. Together they are three pin maps, three state machines,
+and three things that must keep off each other's pins.
 
-The direction given on `#3089` is to extend `reset-button` instead. That is a direction,
-not something that exists yet. Today the daemon reads only `button=` and
-`button_active=` from `gpio.conf`, exports its pin as an input, has no control
-interface, and refuses a pin that is already exported as an output. That refusal is
-what stops a wrong `button=` from switching off an adapter's power or an IR-cut coil,
-and the extension keeps it. Outputs become roles of their own, declared by name in
-`gpio.conf` (`led1`, `led2`, `usb`, each with an `*_active`, or an LED-class device
-where the board's DTS declares `gpio-leds`), and the button role never drives a pin.
-Patterns per state are set per device in the builder profile. States reach the daemon
-through one control path it owns, posted from the udhcpc hook, sysupgrade, or
-majestic. Because it ships from its package, only the images that select it pay for it.
+Its source is OpenIPC/hald; only the init scripts and the callers are here. Roles are
+declared by name in `gpio.conf`. `button` is only ever an input: a pin already
+exported as an output is refused, which is what stops a wrong `button=` from switching
+off an adapter's power or an IR-cut coil. `led1` and `led2` are outputs, a GPIO number or
+the name of an LED the board's DTS declares, and are driven only when `led1_active` says
+which level lights them, because many pins in existing profiles were never measured.
+Patterns per state are set per device in the builder profile. Another program reports a
+state with `hal post STATE PID`, as sysupgrade and the setup AP do; the state ends with
+that process, so nobody has to clean up. The network is not posted: hald reads it from
+the kernel. A new role or state comes with the consumer that uses it (§6.3). Network
+policy, which today is `S40network`'s, is meant to move here too; until it does, change
+it there. Because it ships from its package, only the images that select it pay for it.
 
 Flag a new script, init script or daemon that drives a GPIO or an LED-class device for
 a button, a status LED, board power or a Wi-Fi set-up trigger, and redirect it to
-`reset-button`. Day/night switching, IR-cut and illuminators stay majestic's
+`hald`. Day/night switching, IR-cut and illuminators stay majestic's
 (`nightMode`).
 
 ---

@@ -5,7 +5,7 @@
 ################################################################################
 
 GOKE_OPENSDK_SITE = $(call github,openipc,opengoke,$(GOKE_OPENSDK_VERSION))
-GOKE_OPENSDK_VERSION = 0b71a5cbb2dfc4e52052a109b68a3084407ac4dd
+GOKE_OPENSDK_VERSION = a94a2c5a17da9f4052f37c2b2cd6601a196eecc2
 
 GOKE_OPENSDK_LICENSE = GPL-2.0
 GOKE_OPENSDK_LICENSE_FILES = LICENSE

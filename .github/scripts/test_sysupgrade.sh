@@ -74,6 +74,7 @@ seed_vm
 sed -e 's|"$1/etc/os-release"|"${1:-@SB@}@OSRELEASE@"|g' \
     -e "s|/tmp\\b|@SB@/tmp|g" \
     -e "s|/etc/os-release|@SB@/etc/os-release|g" \
+    -e "s|/proc/filesystems|@SB@/proc/filesystems|g" \
     -e "s|/proc/mtd|@SB@/proc/mtd|g" \
     -e "s|/proc/cmdline|@SB@/proc/cmdline|g" \
     -e "s|/proc/self/mountinfo|@SB@/proc/self/mountinfo|g" \
@@ -319,21 +320,28 @@ case "$url" in */general/overlay/usr/sbin/sysupgrade)
     [ -n "${STUB_SELF_SCRIPT:-}" ] && [ -n "$out" ] && cp "$STUB_SELF_SCRIPT" "$out"
     ;;
 esac
+# fetch_manifest: the channel/build index, when a test supplies one. It is piped
+# into the filter that writes the run'"'"'s own manifest.<pid>.flat; that path is
+# noted, as the file does not outlive the run. STUB_MANIFEST_RC as below.
+case "$out:$url:$*" in :*/manifest.flat:*"--connect-timeout 30"*)
+    n=0; m=
+    while [ $n -lt 50 ]; do
+        for m in "${FLASH_LOG%/*}"/manifest.*.flat; do [ -e "$m" ] && break 2; done
+        sleep 0.1; n=$((n + 1))
+    done
+    echo "$m" >> "${FLASH_LOG%/*}/manifest-fetches"
+    [ -n "${STUB_MANIFEST:-}" ] && cat "$STUB_MANIFEST"
+    # What `timeout 15` does to a listing that is still fetching.
+    [ -n "${STUB_TERM_DURING_FETCH:-}" ] && { m=${m##*/manifest.}; kill -TERM "${m%.flat}"; }
+    exit "${STUB_MANIFEST_RC:-${STUB_CURL_RC:-0}}"
+    ;;
+esac
 # manifest_lists_build: the rollback line streams the index to awk and stages
 # nothing in /tmp (#2976). STUB_MANIFEST_RC is a transfer that did not finish.
 case "$out:$url" in :*/manifest.flat)
     echo "stream" >> "${FLASH_LOG%/*}/manifest-fetches"
     [ -n "${STUB_MANIFEST:-}" ] && cat "$STUB_MANIFEST"
     exit "${STUB_MANIFEST_RC:-0}"
-    ;;
-esac
-# fetch_manifest: the channel/build index, when a test supplies one.
-# Each fetch is noted, as the file itself does not outlive the run.
-case "$out" in */manifest.*.flat)
-    echo "$out" >> "${FLASH_LOG%/*}/manifest-fetches"
-    [ -n "${STUB_MANIFEST:-}" ] && cp "$STUB_MANIFEST" "$out"
-    # What `timeout 15` does to a listing that is still fetching.
-    [ -n "${STUB_TERM_DURING_FETCH:-}" ] && kill -TERM "$PPID"
     ;;
 esac
 exit "${STUB_CURL_RC:-0}"'
@@ -370,7 +378,10 @@ stub chroot     'echo "chroot $*" >> "$FLASH_LOG"
 [ -n "$STUB_MEM_STAGED" ] && set -- $STUB_MEM_STAGED &&
     printf "MemAvailable: %d kB\nCmaFree: %d kB\n" "$1" "${2:-0}" > "$STUB_MEMINFO"
 exit ${STUB_CHROOT_RC:-0}'
-stub losetup    'case "$1" in -f) echo /dev/loop0;; -d) echo "losetup -d $2" >> "$FLASH_LOG";; esac; exit 0'
+stub modprobe   'echo "modprobe $*" >> "$FLASH_LOG"
+[ "$1" = loop ] && [ -n "$STUB_LOOP_MODULE" ] && echo "  7 loop" >> "$PROC_DEVICES"
+exit 0'
+stub losetup    'case "$1" in -f) [ -z "$STUB_LOOP_BUSY" ] || exit 1; echo /dev/loop0;; -d) echo "losetup -d $2" >> "$FLASH_LOG";; esac; exit 0'
 
 # download_firmware runs `md5sum -s -c`. -s (silent) is a busybox extension; GNU
 # coreutils spells it --status and rejects -s outright. Bridge it, so the real
@@ -522,6 +533,7 @@ case " $* " in
 esac
 case "${STUB_MOUNT:-ok}" in
     ok)
+        grep -q "7 loop" "$PROC_DEVICES" || exit 1
         mkdir -p "$target/etc"
         echo "GITHUB_VERSION=${STUB_IMG_VERSION:-2026.07.11}" > "$target/etc/os-release"
         [ -n "${STUB_IMG_BUILD_ID:-}" ] &&
@@ -740,6 +752,7 @@ run() {
         FLASH_RAM_FLOOR_KB="${FLASH_RAM_FLOOR_KB:-2048}" \
         UBI_SYS="$SB/sys/class/ubi" INITTAB="$SB/etc/inittab" handoff_wait=0 \
         FOLLOW_LOG="${FOLLOW_LOG:-}" STUB_UBI_SLOW="${STUB_UBI_SLOW:-}" \
+        PROC_DEVICES="$SB/proc/devices" \
         ${RUN_ENV:-} \
         sh "${SCRIPT:-$SB/sysupgrade}" "$@" 2>&1)
     RC=$?
@@ -763,6 +776,7 @@ reset_env() {
     unset STUB_UPGRADE STUB_IMG_PLATFORM STUB_IMG_BUILD_ID STUB_DL_FILE
     unset STUB_IMG_MODULES STUB_IMG_ZEROTIER STUB_ARCH STUB_IMG_ARCH
     rm -f "$SB/etc/sysupgrade.history" "$SB/proc/net/route" "$SB/etc/zerotier.conf"
+    printf 'Block devices:\n  7 loop\n' > "$SB/proc/devices"
     set_platform ssc338q_lite
     unset STUB_FLASHCP_FAIL STUB_FLASHCP_FAIL_DEV STUB_PIVOT_RC STUB_REMOUNT_RC STUB_CURL_RC STUB_SELF_SCRIPT
     rm -f "$SB/tmp/self-fetches"
@@ -4245,7 +4259,7 @@ make_split_fw() {
         *)     printf '\x00' >> "$1" ;;
     esac
     dd if=/dev/zero bs=1 count=2 >> "$1" 2>/dev/null                  # 30..31
-    printf 'Linux-4.9.37-%s' "$2" >> "$1"                              # 32.. name
+    printf 'Linux-%s-%s' "${SPLIT_KVER:-4.9.37}" "$2" >> "$1"                              # 32.. name
     truncate -s $(($3 * 65536)) "$1"
     make_squashfs "$SB/tmp/split.sqfs" "$4"
     cat "$SB/tmp/split.sqfs" >> "$1"; rm -f "$SB/tmp/split.sqfs"
@@ -4340,6 +4354,27 @@ if printf '%s' "$OUT" | grep -q "Settings staged at $(printf 0x%x "$OVL")"; then
 else
     bad "split layout: expected the settings at $(printf 0x%x "$OVL"), out='$OUT'"
 fi
+
+# The settings go where the image's kernel looks: at the top for 3.x, in root
+# for a newer one. On a 3.x camera root is its own /root, and stays.
+for t in "3.10.14 overlay ./etc/marker" "3.18.20 overlay ./root/etc/marker" "4.9.37 overlay ./root/etc/marker" \
+    "3.10.14 overlayfs ./root/etc/marker"; do
+    set -- $t
+    SPLIT_KVER=$1
+    split_env split
+    mkdir -p "$SB/overlay/root/etc" "$SB/overlay/work"
+    mv "$SB/overlay/etc/marker" "$SB/overlay/root/etc/marker"; rmdir "$SB/overlay/etc"
+    printf 'nodev\tproc\nnodev\t%s\n' "$2" > "$SB/proc/filesystems"
+    run -z --archive="$SB/tmp/fw.tgz"
+    files=$(blob_files 2 "$OVL" 0x50000)
+    if [ "$RC" -eq 0 ] && echo "$files" | grep -qxF "$3"; then
+        ok "split layout: from $2 to a $1 kernel the settings are $3"
+    else
+        bad "split layout: from $2 to a $1 kernel, want $3, rc=$RC files='$files' out='$OUT'"
+    fi
+done
+rm -f "$SB/proc/filesystems"
+unset SPLIT_KVER
 
 # -n: a blob of length 0, which /init takes as "erase, restore nothing".
 # A profile camera on the split layout: firmware.bin's device profile is in
@@ -5745,7 +5780,7 @@ if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -qF "* nightly-20260601-aaaaaaa"
 else
     bad "aliased builder profile, --list-builds: rc=$RC out='$OUT'"
 fi
-# The manifest is 1.7 MB of RAM, and the WebUI lists on page loads.
+# The manifest is RAM, and the WebUI lists on page loads.
 if [ -s "$SB/tmp/manifest-fetches" ] && [ -z "$(manifest_left)" ]; then
     ok "a listing leaves no manifest behind"
 else
@@ -5795,11 +5830,47 @@ banner_case
 STUB_MOUNT=fail
 run -z --kernel="$K" --rootfs="$R"
 if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
-    printf '%s' "$OUT" | grep -qF "TO: unknown (not readable: this kernel cannot mount the image)" &&
+    printf '%s' "$OUT" | grep -q "TO: unknown (not readable: .*Invalid argument" &&
     tail -1 "$HIST" | grep -q " nightly-20260601-aaaaaaa unknown cli$"; then
     ok "unmountable image: target reported unknown, flash proceeds"
 else
     bad "unmountable image: rc=$RC out='$OUT' history='$(cat "$HIST" 2>/dev/null)'"
+fi
+if ! grep -q "modprobe loop" "$SB/tmp/flash.log"; then
+    ok "loop built in: no modprobe"
+else
+    bad "modprobe loop ran with loop built in"
+fi
+
+banner_case
+STUB_MOUNT=fail
+echo "Block devices:" > "$SB/proc/devices"
+run -z --kernel="$K" --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
+    printf '%s' "$OUT" | grep -qF "TO: unknown (not readable: this kernel has no loop devices)"; then
+    ok "no loop devices: named as the reason, flash proceeds"
+else
+    bad "no loop devices: rc=$RC out='$OUT'"
+fi
+
+banner_case
+RUN_ENV="STUB_LOOP_BUSY=1" run -z --kernel="$K" --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 &&
+    printf '%s' "$OUT" | grep -qF "TO: unknown (not readable: no free loop device)" &&
+    ! printf '%s' "$OUT" | grep -qF "the mount was stopped"; then
+    ok "no free loop device: named as the reason, not a slow mount"
+else
+    bad "no free loop device: rc=$RC out='$OUT'"
+fi
+
+banner_case
+echo "Block devices:" > "$SB/proc/devices"
+RUN_ENV="STUB_LOOP_MODULE=1" run -z --kernel="$K" --rootfs="$R"
+if [ "$RC" -eq 0 ] && flashed /dev/mtd3 && grep -q "modprobe loop" "$SB/tmp/flash.log" &&
+    grep -q ' loop$' "$SB/proc/devices" && ! printf '%s' "$OUT" | grep -q "not readable"; then
+    ok "loop as a module: loaded before the image is read"
+else
+    bad "loop as a module: rc=$RC out='$OUT'"
 fi
 
 # A foreign image is refused at the mount that reads it, before the pivot --
@@ -7347,6 +7418,64 @@ if [ -n "$msp_v" ] && [ -n "$msp_f" ] && [ "$msp_v" -lt "$msp_f" ]; then
 else
     bad "mmz_stage_possible must check vendor zone before find (vendor=$msp_v find=$msp_f)"
 fi
+
+# Of the manifest only this camera's part is kept in /tmp: whole, its 2.4 MB had
+# majestic OOM-killed on a 64 MB ak3918av100 (OpenIPC/majestic#525). fetch_manifest
+# is run on its own here, as no run leaves the file behind to be looked at.
+manifest_kept() {       # manifest_kept <model> <platform> [curl status]: the kept file
+    rm -f "$SB/tmp/kept"
+    { awk '/^(tls_opts|manifest_compress_opt|fetch_to|manifest_to|fetch_url|fetch_manifest|retired_soc|resolve_model_alias)\(\)/,/^}/' "$SRC"
+      cat <<EOS
+get_system_platform() { echo "$2"; }
+die() { echo "died: \$*"; exit 1; }
+echo_c() { :; }
+clock_from_http() { return 1; }
+curl() { case "\$1" in -V) return 0 ;; esac; echo x >> "$SB/tmp/kept-fetches"; cat "$SB/manifest.flat"; return ${3:-0}; }
+curl_insecure= MANIFEST_URL=https://x/manifest.flat MANIFEST_CACHE="$SB/tmp/kept" model=$1
+fetch_manifest
+resolve_model_alias
+echo "model=\$model"
+EOS
+    } > "$SB/tmp/kept.sh"
+    : > "$SB/tmp/kept-fetches"
+    KEPT_OUT=$(busybox ash "$SB/tmp/kept.sh" 2>&1)
+    KEPT=$(cut -d' ' -f1,2 "$SB/tmp/kept" 2>/dev/null | tr '\n' ';')
+    KEPT_N=$(wc -l < "$SB/tmp/kept-fetches")
+}
+cat > "$SB/manifest.flat" <<'EOS'
+# columns: build_id platform flash size url
+n2 ak3918av100_lite_oqo nor_split 1 http://x/a
+n2 ssc338q_lite nor 1 http://x/b
+n2 xm530_lite nor 1 http://x/c
+n2 hi3516cv6xx_lite nor 1 http://x/d
+n2 gk7205v210_lite_acme nor 1 http://x/e
+n2 gk7205v200_lite nor 1 http://x/f
+n1 ak3918av100_lite_oqo nor_split 1 http://x/g
+@channel nightly n2
+@alias hi3516cv610 hi3516cv6xx
+EOS
+M='@channel nightly;@alias hi3516cv610;'
+manifest_kept ak3918av100 ak3918av100_lite_oqo
+[ "$KEPT" = "n2 ak3918av100_lite_oqo;n1 ak3918av100_lite_oqo;$M" ] && [ "$KEPT_N" = 1 ] \
+    && ok "manifest: only this camera's builds and the records are kept in /tmp" \
+    || bad "manifest kept for ak3918av100: '$KEPT' in $KEPT_N fetches, $KEPT_OUT"
+manifest_kept xm550 xm550_lite
+[ "$KEPT" = "n2 xm530_lite;$M" ] && [ "$KEPT_N" = 1 ] && [ "$KEPT_OUT" = model=xm530 ] \
+    && ok "manifest: a retired SoC keeps the builds of the one it is now" \
+    || bad "manifest kept for xm550: '$KEPT' in $KEPT_N fetches, $KEPT_OUT"
+manifest_kept gk7205v200 gk7205v210_lite_acme
+[ "$KEPT" = "n2 gk7205v210_lite_acme;n2 gk7205v200_lite;$M" ] && [ "$KEPT_N" = 1 ] \
+    && ok "manifest: a builder profile keeps its own chip's builds beside the alias's" \
+    || bad "manifest kept for a gk7205v210 profile: '$KEPT' in $KEPT_N fetches, $KEPT_OUT"
+manifest_kept hi3516cv610 hi3516cv610_lite
+[ "$KEPT" = "n2 hi3516cv6xx_lite;$M" ] && [ "$KEPT_N" = 2 ] && [ "$KEPT_OUT" = model=hi3516cv6xx ] \
+    && ok "manifest: a SoC only an @alias record names is fetched again under its name" \
+    || bad "manifest kept for hi3516cv610: '$KEPT' in $KEPT_N fetches, $KEPT_OUT"
+manifest_kept ak3918av100 ak3918av100_lite_oqo 28
+case "$KEPT_OUT" in
+"died: Cannot fetch manifest"*) ok "manifest: a transfer that did not finish is an error, not a short list" ;;
+*) bad "manifest, unfinished transfer: $KEPT_OUT" ;;
+esac
 
 # --list-builds=N limit and whitespace-agnostic grep -F pre-filtering (tabs & spaces).
 reset_env; manifest_reset

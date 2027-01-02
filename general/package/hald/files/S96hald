@@ -1,0 +1,12 @@
+#!/bin/sh
+#
+# The boot is over and load_<vendor> has set the pads: start watching the
+# button (hold 5 s: reboot, 15 s: factory reset). After S95majestic, whose
+# /play_audio sounds the beeps. S31hald starts and stops the daemon itself.
+
+case "$1" in
+	start)
+		start-stop-daemon -t -K -q -x /usr/sbin/hald || exit 0
+		hal arm
+		;;
+esac

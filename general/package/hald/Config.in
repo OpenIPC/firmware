@@ -1,0 +1,47 @@
+config BR2_PACKAGE_HALD
+	bool "hald"
+	# The beeps go through majestic's /play_audio with the curl BINARY,
+	# as quirc-openipc's do. The binary is a sub-option of libcurl-openipc,
+	# so both symbols are needed.
+	select BR2_PACKAGE_LIBCURL_OPENIPC
+	select BR2_PACKAGE_LIBCURL_OPENIPC_CURL
+	help
+	  The camera's status LEDs and its button, in one small daemon.
+	  The pins are in /usr/share/openipc/gpio.conf, the per-device
+	  pin map; a board that names none starts nothing.
+
+	  LEDs: led1=N and led1_active=0|1 (the level that lights it;
+	  without it the LED is not driven), or led1=NAME for an LED of
+	  the device tree, with led1_active=1. The same for led2. They
+	  show one state: booting (solid), offline (slow blink),
+	  connecting (lit, with a short dip), online (faster blink),
+	  client (somebody is watching, very fast), stopped (online, but
+	  no streamer for 20 s: a flash every 3 s), setup, reboot, reset,
+	  upgrade (solid).
+	  led1_online=off changes a pattern: on, off or
+	  blink:ON:OFF[:ON:OFF] in ms. led2 is off unless its own keys
+	  say otherwise. `fw_setenv led_disabled 1` keeps both dark.
+
+	  Button: button=N, pressed is low, or high with
+	  button_active=1. Hold it and let go: under 5 s nothing, 5 to
+	  15 s reboot (one beep at 5 s), 15 to 30 s factory reset with
+	  firstboot (two beeps at 15 s), over 30 s nothing, as a button
+	  stuck down. firstboot wipes the overlay, so the camera comes
+	  back unclaimed with its settings gone; the U-Boot environment,
+	  WiFi credentials included, is kept. A pin already exported as
+	  an output is refused.
+
+	  `hal status` tells what it sees, and `hal post upgrade|setup
+	  PID` shows that state for as long as process PID lives.
+	  `hal clients N PID` is the streamer's count of who is watching;
+	  without one, a connection to port 554 or 34567 counts.
+
+	  https://github.com/openipc/hald
+
+# The daemon's name when it only watched the button. Device profiles in
+# OpenIPC/builder select it; they get hald, which does the same with it.
+config BR2_PACKAGE_RESET_BUTTON
+	bool "reset-button (now hald)"
+	select BR2_PACKAGE_HALD
+	help
+	  The old name of hald. Select BR2_PACKAGE_HALD instead.

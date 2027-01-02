@@ -122,6 +122,9 @@ Wiki: [firmware-sensors](https://github.com/OpenIPC/wiki/blob/master/en/firmware
    version (`grainmedia-gm8126` for 7.x, `rockchip-rk35xx` for 6.1, `ambarella-s3l` for 3.10). If the
    platform edits its tree early in boot, or reads memory nodes of its own there, an overlay must not
    undo that. `check-dtoverlay.py` is a merge gate for this; a kernel without a device tree passes it.
+5. **Every kernel has loop devices built in**: `CONFIG_BLK_DEV_LOOP=y` and `CONFIG_BLK_DEV_LOOP_MIN_COUNT=0`.
+   `sysupgrade` mounts the new rootfs through one to check it before it writes. `lint.yml` is a merge
+   gate for it, but cannot see a count that is left out: the kernel then makes 8.
 
 Anything that should apply to every board goes in `general/openipc.fragment`, which `make
 defconfig` concatenates with the board defconfig — not into a hundred separate files.
@@ -268,7 +271,7 @@ Summarised from `pr_compliance_checklist.yaml`; the reasoning is in `best_practi
   not source a board file or run a directory of steps. A board difference goes in that
   board's device tree in OpenIPC/linux, which its builder profile selects, or in an overlay
   there that its owner turns on (*Add a device tree overlay* above). Buttons,
-  status LEDs and board power go to `reset-button` and `gpio.conf`, not to a new
+  status LEDs and board power go to `hald` and `gpio.conf`, not to a new
   overlay script.
 - **`*_SITE` points at an OpenIPC-org repository or a documented upstream**, never a personal
   fork, and a `*_VERSION` bump never becomes less specific than the pin it replaces — a full
