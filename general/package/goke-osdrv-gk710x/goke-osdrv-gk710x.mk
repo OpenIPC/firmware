@@ -36,7 +36,7 @@ GOKE_OSDRV_GK710X_SDK21 = $(GOKE_OSDRV_GK710X_PKGDIR)/files/sdk-v2.1.0
 # blob with two instructions: at offset 0xd3c `34 30 9f e5` -> `44 30 9f e5`
 # (ldr r3, [pc, #52] -> [pc, #68]) and at offset 0xd44 `05 00 a0 e3` ->
 # `07 00 a0 e3` (mov r0, #5 -> #7, the chip id). The module's sha256 is
-# checked where the package installs it, in GOKE_OSDRV_GK710X_INSTALL_MEDIA
+# checked where the package installs it, in GOKE_OSDRV_GK710X_INSTALL_KMOD
 # below, so a mismatched blob fails only the image build that would ship
 # it; kernel-only builds still parse and run.
 ifeq ($(OPENIPC_SOC_MODEL),gk7102ca)
@@ -63,11 +63,23 @@ define GOKE_OSDRV_GK710X_INSTALL_TARGET_CMDS
 endef
 
 ifeq ($(OPENIPC_SOC_MODEL),gk7102ca)
-define GOKE_OSDRV_GK710X_INSTALL_MEDIA
-	# ISP parameters libimage loads from /etc/sensors; without them it
-	# fails with "no ISP parameters for sensor jxf37" (-8015).
-	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_SDK21)/sensor_params/color_matrix.bin $(GOKE_OSDRV_GK710X_SDK21)/sensor_params/color_reg.bin $(GOKE_OSDRV_GK710X_SDK21)/sensor_params/lens_shading.bin
-	$(INSTALL) -m 644 $(GOKE_OSDRV_GK710X_SDK21)/fw/gk_fw_7102c_a.bin $(TARGET_DIR)/lib/firmware/gk_fw.bin
+ifeq ($(BR2_PACKAGE_GOKE_OPENSDK),y)
+# goke-opensdk installs its own hal.ko, hw_crypto.ko and media.ko: the
+# vendor's media.ko wants 1 MiB in one piece to load the DSP firmware, which
+# 36 MiB of memory often does not have by the time the streamer starts (#3468).
+# That hal.ko loads the firmware, and has to be told the key of it. The key is
+# the vendor's: eight bytes of media.ko, at a place only this build has them.
+GOKE_OSDRV_GK710X_MEDIA_SHA256 = a7a7e6daeb73905fb773ed268f15465183d70dd88d61b5c099e8d40d5961bee5
+
+define GOKE_OSDRV_GK710X_INSTALL_KMOD
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.4.43-Goke/goke $(addprefix $(GOKE_OSDRV_GK710X_SDK21)/kmod/,audio.ko i2s.ko sensor.ko)
+	echo "$(GOKE_OSDRV_GK710X_MEDIA_SHA256)  $(GOKE_OSDRV_GK710X_SDK21)/kmod/media.ko" | sha256sum -c -
+	dd if=$(GOKE_OSDRV_GK710X_SDK21)/kmod/media.ko bs=4 skip=21361 count=2 2>/dev/null | \
+		od -An -v -tx1 | tr -d ' ' > $(TARGET_DIR)/lib/modules/3.4.43-Goke/goke/fw_key
+	grep -qxE '[0-9a-f]{16}' $(TARGET_DIR)/lib/modules/3.4.43-Goke/goke/fw_key
+endef
+else
+define GOKE_OSDRV_GK710X_INSTALL_KMOD
 	# The sha256 guard lives here, at install time, and not at parse time:
 	# a wrong hal.ko must fail the package that would ship it, not every
 	# kernel-only build of the tree (Qodo).
@@ -83,6 +95,15 @@ define GOKE_OSDRV_GK710X_INSTALL_MEDIA
 		exit 1; \
 	fi
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.4.43-Goke/goke $(GOKE_OSDRV_GK710X_SDK21)/kmod/*.ko
+endef
+endif
+
+define GOKE_OSDRV_GK710X_INSTALL_MEDIA
+	# ISP parameters libimage loads from /etc/sensors; without them it
+	# fails with "no ISP parameters for sensor jxf37" (-8015).
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_SDK21)/sensor_params/color_matrix.bin $(GOKE_OSDRV_GK710X_SDK21)/sensor_params/color_reg.bin $(GOKE_OSDRV_GK710X_SDK21)/sensor_params/lens_shading.bin
+	$(INSTALL) -m 644 $(GOKE_OSDRV_GK710X_SDK21)/fw/gk_fw_7102c_a.bin $(TARGET_DIR)/lib/firmware/gk_fw.bin
+	$(GOKE_OSDRV_GK710X_INSTALL_KMOD)
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/3.4.43-Goke/goke $(GOKE_OSDRV_GK710X_SDK21)/sensor/*.ko
 	# OV9732 (#3255): the sensor.ko table and the imageC ISP parameters of
 	# the same SDK; there is no ov9732_ex.ko, sensor.ko drives it alone.
@@ -90,6 +111,7 @@ define GOKE_OSDRV_GK710X_INSTALL_MEDIA
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_SDK21)/sensor/ov9732_hw.bin
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_SDK21)/sensor/gc2033.bin $(GOKE_OSDRV_GK710X_SDK21)/sensor/gc2033_hw.bin
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_PKGDIR)/files/sensor/config/mis2003.bin $(GOKE_OSDRV_GK710X_PKGDIR)/files/sensor/config/mis2003_hw.bin
+	$(INSTALL) -m 644 -t $(TARGET_DIR)/etc/sensors $(GOKE_OSDRV_GK710X_PKGDIR)/files/sensor/config/gc2053.bin $(GOKE_OSDRV_GK710X_PKGDIR)/files/sensor/config/gc2053_hw.bin
 	$(INSTALL) -m 755 -d $(TARGET_DIR)/usr/lib
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/usr/lib/ $(GOKE_OSDRV_GK710X_SDK21)/lib/*.so
 endef

@@ -1,0 +1,33 @@
+#!/bin/sh
+#
+# GPIO 38 for a motor. The kernel gives it to SPI1 as a chip select and drives
+# it high: gpiostep cannot claim it, and a coil on it stays powered. A camera
+# whose gpiostep line in /etc/modules names GPIO 38 has no use for SPI1, so
+# SPI1 lets go of it here, right before S35modules loads that line.
+
+DRIVER=/sys/bus/platform/drivers/fh_spi
+GPIO=/sys/class/gpio
+
+case "$1" in
+	start)
+		grep -qE '^[[:space:]]*gpiostep[[:space:]](.*[[:space:]])?(pan|tilt|sr)_gpios=([0-9]+,)*38([,[:space:]]|$)' \
+			/etc/modules 2>/dev/null || exit 0
+		[ -e $DRIVER/fh_spi.1 ] || exit 0
+		echo "Freeing GPIO 38 from SPI1..."
+		echo fh_spi.1 > $DRIVER/unbind || exit 1
+		echo 38 > $GPIO/export && echo low > $GPIO/gpio38/direction
+		ret=$?
+		echo 38 > $GPIO/unexport || ret=1
+		# SPI1 is gone by now, so another start would not get this far.
+		[ $ret = 0 ] || echo "GPIO 38 is not reset, reboot to try again"
+		exit $ret
+		;;
+
+	stop)
+		;;
+
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac

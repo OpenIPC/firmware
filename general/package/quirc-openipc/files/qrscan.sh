@@ -201,7 +201,10 @@ qr_main() {
 					fw_setenv wlanssid "$ssid"
 					fw_setenv wlanpass "$pass"
 					say "Joined \"$ssid\"; credentials saved, rebooting"
-					curl -s --data-binary @/usr/share/openipc/sounds/ready_48k.pcm \
+					# The type is what gets it decoded; without one
+					# majestic plays the bytes as raw samples.
+					curl -s -H 'Content-Type: audio/ogg' \
+						--data-binary @/usr/share/openipc/sounds/ready.opus \
 						http://127.0.0.1/play_audio 9>&- >/dev/null 2>&1
 					sleep 3
 					reboot

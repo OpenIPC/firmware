@@ -372,6 +372,103 @@ else
     bad "admin bounce of a static eth0, log='$(cat "$LOG")'"
 fi
 
+# The same bounce, but it is netapply putting a change of the Network page on
+# trial: the saved stanza is still the old one, so applying it again would undo
+# the trial.
+wait_for 3 logged "ifup eth0"; sleep 0.5
+: > "$LOG"
+echo "$$ token eth0 applying" > "$SB/tmp/netapply.pending"; sleep 0.3
+link 0x1002 0; sleep 0.5; link 0x1003 1; sleep 2
+if ! logged "ifdown -f eth0" && ! logged "ifup eth0"; then
+    ok "eth0 bounced by a netapply trial: left alone"
+else
+    bad "the watcher re-applied the saved stanza during a netapply trial, log='$(cat "$LOG")'"
+fi
+
+# The trial is over: nothing to catch up on, and a pulled cable counts again.
+rm -f "$SB/tmp/netapply.pending"; sleep 1
+if ! logged "ifdown -f eth0" && ! logged "ifup eth0"; then
+    ok "...and after the trial: the new settings stay"
+else
+    bad "the saved stanza was applied after the trial, log='$(cat "$LOG")'"
+fi
+link 0x1003 0
+if wait_for 5 logged "ip -4 route flush dev eth0"; then
+    ok "...a cable pulled after the trial: noticed"
+else
+    bad "a cable pulled after a netapply trial went unnoticed, log='$(cat "$LOG")'"
+fi
+link 0x1003 1; sleep 0.5
+
+# A wlan0 trial: the watcher must not pause for it.
+: > "$LOG"
+wait_for 3 logged "ifup eth0"; sleep 0.5
+: > "$LOG"
+echo "$$ token wlan0 applying" > "$SB/tmp/netapply.pending"; sleep 0.3
+link 0x1002 0; sleep 0.5; link 0x1003 1; sleep 2
+if logged "ifdown -f eth0"; then
+    ok "a wlan0 netapply trial: the watcher still manages eth0"
+else
+    bad "the watcher paused for a wlan0 trial, log='$(cat "$LOG")'"
+fi
+rm -f "$SB/tmp/netapply.pending"; sleep 0.5
+
+# A dead pid in the pending file: the watcher must not pause for it.
+: > "$LOG"
+wait_for 3 logged "ifup eth0"; sleep 0.5
+: > "$LOG"
+sh -c 'exit 0' & dead=$!; wait "$dead"
+echo "$dead token eth0 applying" > "$SB/tmp/netapply.pending"; sleep 0.3
+link 0x1002 0; sleep 0.5; link 0x1003 1; sleep 2
+if logged "ifdown -f eth0"; then
+    ok "a dead pid in netapply.pending: the watcher still manages eth0"
+else
+    bad "the watcher paused for a dead netapply pid, log='$(cat "$LOG")'"
+fi
+rm -f "$SB/tmp/netapply.pending"; sleep 0.5
+
+# A pending file in the "starting" phase: the watcher must not pause for it.
+: > "$LOG"
+wait_for 3 logged "ifup eth0"; sleep 0.5
+: > "$LOG"
+echo "$$ token eth0 starting" > "$SB/tmp/netapply.pending"; sleep 0.3
+link 0x1002 0; sleep 0.5; link 0x1003 1; sleep 2
+if logged "ifdown -f eth0"; then
+    ok "netapply in 'starting' phase: the watcher still manages eth0"
+else
+    bad "the watcher paused for a netapply in 'starting' phase, log='$(cat "$LOG")'"
+fi
+rm -f "$SB/tmp/netapply.pending"; sleep 0.5
+
+# No cable, WiFi changed on the Network page, and the cable plugged in later:
+# eth0 must still get its first DHCP.
+reset; setenv wlandev good-usb; setenv wlanssid Home
+link 0x1003 0
+start
+sleep 0.5
+echo "$$ token wlan0 applying" > "$SB/tmp/netapply.pending"; sleep 0.5
+rm -f "$SB/tmp/netapply.pending"; sleep 1.5
+link 0x1003 1
+if wait_for 3 logged "ifup eth0"; then
+    ok "no cable, a wlan0 trial, then the cable plugged in: eth0 comes up"
+else
+    bad "the cable plugged in after a wlan0 trial got no address, log='$(cat "$LOG")'"
+fi
+
+# The same, with the cable plugged in while the wlan0 trial is still running.
+reset; setenv wlandev good-usb; setenv wlanssid Home
+link 0x1003 0
+start
+sleep 0.5
+echo "$$ token wlan0 applied" > "$SB/tmp/netapply.pending"; sleep 0.5
+link 0x1003 1
+if wait_for 3 logged "ifup eth0"; then
+    ok "the cable plugged in during a wlan0 trial: eth0 comes up"
+else
+    bad "the cable plugged in during a wlan0 trial got no address, log='$(cat "$LOG")'"
+fi
+rm -f "$SB/tmp/netapply.pending"
+
 # A lease's DNS on file with no udhcpc left to release it -- the client died
 # after it bound: released as udhcpc would have, so the cable's servers do not
 # sit ahead of the WiFi's.

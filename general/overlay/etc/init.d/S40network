@@ -215,6 +215,15 @@ link_state() {
 	fi
 }
 
+# netapply (the Network page) has a change of eth0 on trial. Its
+# record is "pid token iface phase"; one whose process is gone holds nothing.
+netapply_trial() {
+	npid= nif= nphase=
+	read -r npid _ nif nphase 2>/dev/null < /tmp/netapply.pending
+	[ "$nif" = eth0 ] && [ -d "/proc/$npid" ] || return 1
+	[ "$nphase" = applying ] || [ "$nphase" = applied ]
+}
+
 watch() {
 	trap '' HUP
 	trap 'rm -f "$WATCHER"; exit 0' TERM INT
@@ -229,6 +238,13 @@ watch() {
 	lost=0
 	renew=
 	while :; do
+		if netapply_trial; then
+			state=settling
+			renew=
+			lost=0
+			sleep $POLL
+			continue
+		fi
 		link_state
 		case "$state:$link" in
 		pending:up)
