@@ -1,0 +1,13 @@
+config BR2_PACKAGE_GOKE_OPENSDK
+	bool "goke-opensdk"
+	depends on BR2_LINUX_KERNEL
+	depends on BR2_PACKAGE_GOKE_OSDRV_GK710X
+	depends on BR2_OPENIPC_SOC_MODEL = "gk7102ca"
+	help
+	  Open hal.ko, hw_crypto.ko and media.ko for the Goke GK7102C-A,
+	  installed instead of the vendor's.
+
+	  https://github.com/OpenIPC/opengoke
+
+comment "goke-opensdk needs a Linux kernel to be built"
+	depends on !BR2_LINUX_KERNEL

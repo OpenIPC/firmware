@@ -33,6 +33,12 @@ package's prebuilt modules are.
 | `sensor_params/color_reg.bin` | `gk710x-linux/image/sensor_params/configs/color_reg.bin` | `344cda91844e10194b869d56be897633a7905588fa351375e7d8f8709e94126c` |
 | `sensor_params/lens_shading.bin` | `gk710x-linux/image/sensor_params/configs/lens_shading.bin` | `9dc23a6761f3fd96d7febd8d34e0b9783359247940721619fd8e739e944d1fa5` |
 
+An image with `BR2_PACKAGE_GOKE_OPENSDK`, as gk7102ca_lite is, does not carry
+`kmod/hal.ko`, `kmod/hw_crypto.ko` and `kmod/media.ko`: it has OpenGoke's in
+their place, and the build only takes the key of the DSP firmware out of this
+`media.ko`. The images that OpenIPC/builder makes for single cameras still
+install them.
+
 The three `sensor_params` files are the ISP parameters libimage loads from
 `/etc/sensors` at startup; without them it fails with `no ISP parameters
 for sensor jxf37` (-8015) even with `jxf37.bin` on the image.
