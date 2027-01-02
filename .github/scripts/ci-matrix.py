@@ -1114,7 +1114,7 @@ def self_test():
          "a weekly board's defconfig"),
         (["br-ext-chip-allwinner/board/v83x/v83x.generic.config"], 2,
          "the weekly family's kernel config"),
-        (["general/package/allwinner-osdrv-v83x/allwinner-osdrv-v83x.mk"], 2,
+        (["general/package/allwinner-opensdk/allwinner-opensdk.mk"], 2,
          "a package only the weekly boards build"),
         (["br-ext-chip-allwinner/configs/v83x_lite_defconfig",
           "general/package/hisilicon-osdrv-hi3520dv200/files/script/load_hisilicon"],
