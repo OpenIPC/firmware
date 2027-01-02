@@ -1,0 +1,142 @@
+#!/bin/sh
+
+DAEMON="/usr/sbin/persistlog"
+PIDFILE="/var/run/persistlog.pid"
+
+SYSLOG_FILE=
+[ -r /etc/default/syslogd ] && . /etc/default/syslogd
+
+# start-stop-daemon -x cannot pick a shell script out of /proc (the exe it
+# matches is the shell), and a pidfile can be stale or point at a pid that
+# has since been reused, so every pid signalled here is first checked against
+# the process command line. The daemon's command line is exactly two words:
+# a shell and this script. Anything looser would take a diagnostic that
+# merely mentions the path -- "pgrep -f persistlog", an editor, a grep in a
+# pipeline -- for a second daemon.
+cmdline_has_daemon() {
+	[ -r "/proc/$1/cmdline" ] || return 1
+	set -- $(tr '\0' '\n' < "/proc/$1/cmdline" 2>/dev/null)
+	[ $# -eq 2 ] || return 1
+	[ "$2" = "$DAEMON" ] || return 1
+	case "$1" in *sh) return 0 ;; esac
+	return 1
+}
+
+running_pid() {
+	pid=$(cat "$PIDFILE" 2>/dev/null)
+	case "$pid" in ''|*[!0-9]*) pid= ;; esac
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && cmdline_has_daemon "$pid"; then
+		echo "$pid"
+		return 0
+	fi
+	# Stale or missing pidfile: find a live daemon by its command line.
+	for p in $(daemon_pids); do
+		echo "$p"
+		return 0
+	done
+	return 1
+}
+
+daemon_pids() {
+	for p in /proc/[0-9]*; do
+		if cmdline_has_daemon "${p#/proc/}"; then
+			echo "${p#/proc/}"
+		fi
+	done
+}
+
+# A daemon killed outright cannot run its own cleanup, and the logread it
+# leaves behind keeps appending to the log file next to the next one's
+# reader -- every line twice. Collect any reader still pointed at the log.
+kill_orphans() {
+	strays=
+	for p in /proc/[0-9]*; do
+		[ -r "$p/cmdline" ] || continue
+		case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
+			*logread\ -f*|*logread\ -F*) ;;
+			*) continue ;;
+		esac
+		[ "$(readlink "$p/fd/1" 2>/dev/null)" = "$SYSLOG_FILE" ] || continue
+		strays="$strays ${p#/proc/}"
+	done
+	[ -n "$strays" ] || return 0
+	# CONT goes out with the TERM: a reader stopped mid-rotation by a dead
+	# daemon leaves a plain TERM pending and stays alive, stopped, forever.
+	for p in $strays; do
+		kill "$p" 2>/dev/null
+		kill -CONT "$p" 2>/dev/null
+	done
+	# Wait for them to die before the caller starts a new reader, so no
+	# line is written twice; outlast the stubborn ones with SIGKILL.
+	i=0
+	while [ "$i" -lt 20 ]; do
+		left=
+		for p in $strays; do
+			kill -0 "$p" 2>/dev/null && left="$left $p"
+		done
+		[ -z "$left" ] && { strays=; break; }
+		strays=$left
+		i=$((i + 1))
+		sleep 0.1
+	done
+	for p in $strays; do
+		kill -9 "$p" 2>/dev/null
+	done
+}
+
+start() {
+	[ -n "$SYSLOG_FILE" ] || { echo "Starting persistlog: disabled"; return 0; }
+	echo -n "Starting persistlog: "
+	if pid=$(running_pid); then
+		# The pid is verified live, so (re)writing the pidfile is safe
+		# and keeps the fast path working after a stale or lost file.
+		echo "$pid" > "$PIDFILE"
+		echo "OK (already running, pid $pid)"
+		return 0
+	fi
+	rm -f "$PIDFILE"
+	kill_orphans
+	start-stop-daemon -b -m -S -q -p "$PIDFILE" -x "$DAEMON"
+	case $? in
+		0) echo "OK"; return 0 ;;
+		1) echo "OK (already running)"; return 0 ;;
+		*) echo "FAIL"; return 1 ;;
+	esac
+}
+
+stop() {
+	echo -n "Stopping persistlog: "
+	if pid=$(running_pid); then
+		kill "$pid" 2>/dev/null
+		# Resume the daemon too, in case somebody stopped it for looking
+		# at it: a stopped daemon leaves the TERM pending.
+		kill -CONT "$pid" 2>/dev/null
+		i=0
+		while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 10 ]; do
+			i=$((i + 1))
+			sleep 1
+		done
+		if kill -0 "$pid" 2>/dev/null; then
+			# Out of patience: SIGKILL skips the daemon's cleanup trap,
+			# so the sweep below is what collects its reader.
+			kill -9 "$pid" 2>/dev/null
+			sleep 1
+			if kill -0 "$pid" 2>/dev/null; then
+				echo "FAIL"
+				return 1
+			fi
+		fi
+	fi
+	# Sweep orphaned readers only when no live daemon is left to own them.
+	if [ -z "$(daemon_pids)" ]; then
+		kill_orphans
+	fi
+	rm -f "$PIDFILE"
+	echo "OK"
+}
+
+case "$1" in
+	start|stop) "$1" ;;
+	restart|reload) stop; sleep 1; start ;;
+	*) echo "Usage: $0 {start|stop|restart|reload}"; exit 1 ;;
+esac

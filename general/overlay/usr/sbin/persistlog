@@ -1,0 +1,171 @@
+#!/bin/sh
+# Mirror the syslogd in-RAM ring buffer to a file on a writable filesystem.
+# Enabled only when SYSLOG_FILE is set in /etc/default/syslogd; syslogd keeps
+# using -C so logread and the WebUI continue to work as before.
+
+[ -r /etc/default/syslogd ] && . /etc/default/syslogd
+[ -n "${SYSLOG_FILE:-}" ] || exit 0
+
+LOG_FILE=$SYSLOG_FILE
+SIZE_KB=${SYSLOG_FILE_SIZE:-2048}
+ROTATE=${SYSLOG_FILE_ROTATE:-4}
+case "$SIZE_KB" in ''|*[!0-9]*) SIZE_KB=2048 ;; esac
+[ "$SIZE_KB" -lt 4 ] && SIZE_KB=4
+case "$ROTATE" in ''|*[!0-9]*) ROTATE=4 ;; esac
+[ "$ROTATE" -lt 1 ] && ROTATE=1
+[ "$ROTATE" -gt 99 ] && ROTATE=99
+LOG_DIR=$(dirname "$LOG_FILE")
+
+# /var/log is a symlink to tmpfs in many OpenIPC rootfs images; replace it
+# with a real directory so the mirror actually lands on persistent storage.
+# Only when the filesystem behind it has room for the whole rotation set --
+# a mirror that fills its storage is worse than no mirror at all.
+if [ -L "$LOG_DIR" ]; then
+	free=$(df -Pk "$(dirname "$LOG_DIR")" 2>/dev/null | awk 'NR == 2 { print $4 }')
+	need=$((SIZE_KB * (ROTATE + 1) + 1024))
+	if [ -z "$free" ] || [ "$free" -lt "$need" ]; then
+		logger -t persistlog "only ${free:-unknown} KiB free behind $LOG_DIR, need ${need} KiB for the mirror; staying RAM-only" 2>/dev/null
+		exit 1
+	fi
+	rm -f "$LOG_DIR"
+fi
+mkdir -p "$LOG_DIR" || exit 1
+chmod 0755 "$LOG_DIR" 2>/dev/null || true
+
+# Rotate without renaming the current file: logread holds it open with
+# O_APPEND, so copy the old contents aside and truncate in place. Call this
+# with the reader stopped, or a line written between the copy and the
+# truncate would land in neither file.
+rotate_files() {
+	i=$ROTATE
+	while [ "$i" -gt 1 ]; do
+		prev=$((i - 1))
+		[ -f "$LOG_FILE.$prev" ] && mv -f "$LOG_FILE.$prev" "$LOG_FILE.$i"
+		i=$prev
+	done
+	if [ -s "$LOG_FILE" ]; then
+		if cp -f "$LOG_FILE" "$LOG_FILE.1" 2>/dev/null; then
+			: > "$LOG_FILE"
+			chmod 0640 "$LOG_FILE.1" 2>/dev/null || true
+		else
+			rm -f "$LOG_FILE.1"
+			logger -t persistlog "cannot rotate $LOG_FILE: copy failed" 2>/dev/null
+		fi
+	fi
+	chmod 0640 "$LOG_FILE" 2>/dev/null || true
+}
+
+# Keep the previous boot's log; start a fresh current one.
+rotate_files
+
+# Wait for syslogd's shared-memory ring to exist.
+i=0
+while ! logread >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
+	i=$((i + 1))
+	sleep 1
+done
+
+child=
+sleeper=
+cleanup() {
+	if [ -n "$child" ]; then
+		kill "$child" 2>/dev/null
+		# A reader stopped mid-rotation leaves a plain TERM pending
+		# forever; resuming it lets the TERM land.
+		kill -CONT "$child" 2>/dev/null
+	fi
+	[ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
+	exit 0
+}
+trap cleanup TERM INT EXIT
+
+# Pace with busybox explicitly: from a standalone ash a plain background
+# "sleep" runs in a forked copy of this very shell and never execs, keeping
+# this script's command line -- which makes it look like a second daemon to
+# anything scanning /proc.
+BB=/bin/busybox
+
+# Collect readers left over from a daemon that was killed outright, so its
+# cleanup trap never ran: they would append next to this one's reader and
+# double every line. Runs before this daemon has a reader, so anything
+# matching is by definition not ours.
+strays=
+for p in /proc/[0-9]*; do
+	[ -r "$p/cmdline" ] || continue
+	case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
+		*logread\ -f*|*logread\ -F*) ;;
+		*) continue ;;
+	esac
+	[ "$(readlink "$p/fd/1" 2>/dev/null)" = "$LOG_FILE" ] || continue
+	strays="$strays ${p#/proc/}"
+done
+for p in $strays; do
+	kill "$p" 2>/dev/null
+	kill -CONT "$p" 2>/dev/null
+done
+# Let them die before the reader below starts, so no line is written twice.
+i=0
+while [ -n "$strays" ] && [ "$i" -lt 20 ]; do
+	"$BB" sleep 0.1
+	i=$((i + 1))
+	left=
+	for p in $strays; do
+		kill -0 "$p" 2>/dev/null && left="$left $p"
+	done
+	strays=$left
+done
+for p in $strays; do
+	kill -9 "$p" 2>/dev/null
+done
+
+fails=0
+while :; do
+	# -F dumps the whole ring before following, so lines logged while this
+	# daemon had no reader attached -- at boot, after a restart, while a
+	# dead reader was being replaced -- still reach the file. A reader that
+	# dies unexpectedly is replaced by one that dumps the ring again, which
+	# repeats lines the dead one already wrote; logread -f would not
+	# repeat them, but it would silently skip everything logged while the
+	# reader was gone, and missing lines are worse than doubled ones.
+	attached=0
+	logread -F >> "$LOG_FILE" 2>/dev/null &
+	child=$!
+	while kill -0 "$child" 2>/dev/null; do
+		# Sleep in the background and wait, so a TERM lands at once
+		# instead of waiting out the interval.
+		"$BB" sleep 1 &
+		sleeper=$!
+		wait "$sleeper" 2>/dev/null
+		sleeper=
+		kill -0 "$child" 2>/dev/null || break
+		# Alive a second in, so it really attached to a ring: a
+		# logread that cannot attach exits at once.
+		attached=1
+		# Poll the size every second rather than on a long tick: a
+		# logging burst can outrun the limit, and this bounds the
+		# overshoot to roughly a second worth of lines.
+		size=$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)
+		if [ "${size:-0}" -ge $((SIZE_KB * 1024)) ]; then
+			# Freeze the reader across the copy so nothing is written
+			# into the gap; the ring buffers syslogd's side of it.
+			kill -STOP "$child" 2>/dev/null
+			rotate_files
+			kill -CONT "$child" 2>/dev/null
+		fi
+	done
+	child=
+	if [ "$attached" = 1 ]; then
+		fails=0
+		pause=1
+	else
+		# logread never got going: no ring (syslogd down or restarting).
+		# Retry, but back off rather than spin on fork+exec.
+		fails=$((fails + 1))
+		pause=$((fails * 5))
+		[ "$pause" -gt 15 ] && pause=15
+	fi
+	"$BB" sleep "$pause" &
+	sleeper=$!
+	wait "$sleeper" 2>/dev/null
+	sleeper=
+done
