@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-HALD_VERSION = f701781181cdae1e68fa6c7092ee5d66f7256bb6
+HALD_VERSION = 1242bbd856fbd43c2e52357891cc022c39d7284e
 HALD_SITE = $(call github,openipc,hald,$(HALD_VERSION))
 HALD_LICENSE = MIT
 HALD_LICENSE_FILES = LICENSE
