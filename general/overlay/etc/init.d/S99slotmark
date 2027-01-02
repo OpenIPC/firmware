@@ -82,13 +82,16 @@ overlay_ready() {
 		break
 	done
 	[ -n "$ov" ] || return 0
+	awk -v dir="/" '$2 == dir && ($3 == "overlay" || $3 == "overlayfs") { found = 1 } END { exit !found }' \
+		"$MOUNTS_FILE" 2>/dev/null || return 1
 	src=$(awk -v dir="$OVERLAY_DIR" '$2 == dir { print $1; exit }' "$MOUNTS_FILE" 2>/dev/null)
 	[ -n "$src" ] || return 1
 	if [ "$src" != "$ov" ]; then
 		real=$(readlink -f "$src" 2>/dev/null || true)
 		[ -n "$real" ] && [ "$real" = "$(readlink -f "$ov" 2>/dev/null || true)" ] || return 1
 	fi
-	[ -f "$OVERLAY_DIR/.openipc-overlay" ]
+	[ -f "$OVERLAY_DIR/.openipc-overlay" ] &&
+		[ -d "$OVERLAY_DIR/root" ] && [ -d "$OVERLAY_DIR/work" ]
 }
 (
 	ok=0
@@ -98,7 +101,7 @@ overlay_ready() {
 			ok=$((ok + 1))
 			if [ "$ok" -ge "$NEED" ]; then
 				if ! overlay_ready; then
-					log "slot not marked successful: overlay partition is not mounted at $OVERLAY_DIR"
+					log "slot not marked successful: overlay partition is not mounted or is not usable at $OVERLAY_DIR"
 					exit 0
 				fi
 				if "$SLOT_MISC" now >/dev/null 2>&1; then

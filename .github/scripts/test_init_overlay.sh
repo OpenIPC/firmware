@@ -34,7 +34,7 @@ trap 'rm -rf "$SB"' EXIT
 
 # The function alone, out of the script: init itself runs as PID 1 and mounts
 # things at the top level, so it cannot be sourced.
-{ grep '^OVERLAY_MARK=' "$SRC"; sed -n '/^overlay_is_ours() {/,/^}/p' "$SRC"; } > "$SB/fn.sh"
+{ grep '^OVERLAY_MARK=' "$SRC"; sed -n '/^overlay_is_ours() {/,/^}/p; /^block_overlay_is_ours() {/,/^}/p' "$SRC"; } > "$SB/fn.sh"
 [ -s "$SB/fn.sh" ] || { echo "FAIL overlay_is_ours() not found in $SRC"; exit 1; }
 # shellcheck disable=SC1091
 . "$SB/fn.sh"
@@ -68,6 +68,26 @@ expect not-ours "$(partition dropbear_ed25519_host_key db)" "dropbear's keys alo
 expect not-ours "$(partition '' blank)"               "erased flash is not ours (and formatting it costs nothing)"
 expect not-ours "$(partition 'Config/SensorType.bat' vendor)" "a vendor's leftovers are not ours"
 expect not-ours "$SB/does-not-exist"                  "an unreadable partition is not ours: the format decides, as before"
+
+# The block-root overlay must carry the ext4 label emmc-migrate writes.
+blockfile() { # <file> <label>
+	head -c 4096 /dev/zero > "$1"
+	printf '\x53\xef' | dd of="$1" bs=1 seek=1080 conv=notrunc 2>/dev/null
+	[ -n "$2" ] && printf '%s' "$2" | dd of="$1" bs=1 seek=1144 conv=notrunc 2>/dev/null
+}
+blockfile "$SB/blk-ok" openipc-overlay
+blockfile "$SB/blk-bad" vendor-data
+blockfile "$SB/blk-none" ""
+if block_overlay_is_ours "$SB/blk-ok"; then
+	ok "a block overlay with the openipc-overlay ext4 label is ours"
+else
+	bad "a block overlay with the openipc-overlay label was rejected"
+fi
+if ! block_overlay_is_ours "$SB/blk-bad" && ! block_overlay_is_ours "$SB/blk-none"; then
+	ok "block partitions with another or no ext4 label are not adopted"
+else
+	bad "a foreign ext4 partition was accepted as the OpenIPC overlay"
+fi
 
 # ---------------------------------------------------------------------------
 # Part 2: drift. The format must stay behind the check, and the branch that
@@ -326,6 +346,13 @@ if grep -q 'mount -o remount,ro /' "$SRC"; then
 else
 	bad "init does not remount the block lower root read-only in $SRC"
 fi
+if grep -q 'block_overlay_is_ours' "$SRC" &&
+	grep -q 'openipc-overlay' "$SRC" &&
+	grep -q 'if ! pivot_root' "$SRC"; then
+	ok "init checks the openipc-overlay ext4 label and handles a failed pivot"
+else
+	bad "init lacks the overlay label or pivot failure guard in $SRC"
+fi
 
 # ---------------------------------------------------------------------------
 # Part 6: S99slotmark must not mark a slot successful when the eMMC overlay
@@ -367,25 +394,28 @@ sm_run() {
 		OVERLAY_DIR="$smdir/overlay" \
 		SLOTMARK_NEED=1 SLOTMARK_DELAY=0 sh "$SLOTMARK_SRC" start
 }
-: > "$smdir/mounts"; : > "$smdir/log"; : > "$smdir/calls"
+mkdir -p "$smdir/overlay/root" "$smdir/overlay/work"
+printf 'overlay / overlay rw,relatime 0 0\n' > "$smdir/mounts"
+: > "$smdir/log"; : > "$smdir/calls"
 : > "$smdir/overlay/.openipc-overlay"
 sm_run
-if sm_wait "$smdir/log" && grep -q 'overlay partition is not mounted' "$smdir/log" &&
+if sm_wait "$smdir/log" && grep -q 'overlay partition is not' "$smdir/log" &&
 	! grep -q . "$smdir/calls"; then
 	ok "S99slotmark leaves a slot unmarked when the overlay partition is not mounted"
 else
 	bad "S99slotmark overlay failure: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
 fi
-printf 'tmpfs %s tmpfs rw 0 0\n' "$smdir/overlay" > "$smdir/mounts"
+printf 'overlay / overlay rw,relatime 0 0\ntmpfs %s tmpfs rw 0 0\n' "$smdir/overlay" > "$smdir/mounts"
 : > "$smdir/log"; : > "$smdir/calls"
 sm_run
-if sm_wait "$smdir/log" && grep -q 'overlay partition is not mounted' "$smdir/log" &&
+if sm_wait "$smdir/log" && grep -q 'overlay partition is not' "$smdir/log" &&
 	! grep -q . "$smdir/calls"; then
 	ok "S99slotmark rejects a tmpfs mounted at /overlay"
 else
 	bad "S99slotmark wrong overlay source: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
 fi
-printf '%s %s ext4 rw 0 0\n' "$smdir/dev/mmcblk0p9" "$smdir/overlay" > "$smdir/mounts"
+printf 'overlay / overlay rw,relatime 0 0\n%s %s ext4 rw 0 0\n' \
+	"$smdir/dev/mmcblk0p9" "$smdir/overlay" > "$smdir/mounts"
 : > "$smdir/log"; : > "$smdir/calls"
 sm_run
 if sm_wait "$smdir/calls" && grep -qx 'now' "$smdir/calls" &&
@@ -394,6 +424,16 @@ if sm_wait "$smdir/calls" && grep -qx 'now' "$smdir/calls" &&
 else
 	bad "S99slotmark overlay success: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
 fi
+rmdir "$smdir/overlay/work"
+: > "$smdir/log"; : > "$smdir/calls"
+sm_run
+if sm_wait "$smdir/log" && grep -q 'overlay partition is not' "$smdir/log" &&
+	! grep -q . "$smdir/calls"; then
+	ok "S99slotmark leaves the slot unmarked when the overlay upper directories are missing"
+else
+	bad "S99slotmark missing overlay dirs: log='$(cat "$smdir/log")' calls='$(cat "$smdir/calls")'"
+fi
+mkdir -p "$smdir/overlay/work"
 printf 'console=ttyFIQ0 root=/dev/mmcblk0p9\n' > "$smdir/cmdline.dev"
 : > "$smdir/log"; : > "$smdir/calls"
 sm_run "$smdir/cmdline.dev"
@@ -413,7 +453,8 @@ printf '179:7\n' > "$smdir/sys/mmcblk1p7/dev"
 printf '179:9\n' > "$smdir/sys/mmcblk1p9/dev"
 : > "$smdir/dev/mmcblk1p9"
 printf '16 20 179:7 / /rom ro,relatime - ext4 /dev/root ro\n' > "$smdir/mountinfo"
-printf '%s %s ext4 rw 0 0\n' "$smdir/dev/mmcblk1p9" "$smdir/overlay" > "$smdir/mounts"
+printf 'overlay / overlay rw,relatime 0 0\n%s %s ext4 rw 0 0\n' \
+	"$smdir/dev/mmcblk1p9" "$smdir/overlay" > "$smdir/mounts"
 : > "$smdir/log"; : > "$smdir/calls"
 sm_run "$smdir/cmdline" "$smdir/mountinfo"
 if sm_wait "$smdir/calls" && grep -qx 'now' "$smdir/calls" &&

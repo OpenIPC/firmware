@@ -6011,7 +6011,22 @@ out=$(sm_run "$SM/cmdline.dev" "$SM/dev/misc" show)
 printf '%s' "$out" | grep -qF "active=b" &&
     ok "slot-misc show falls back to a root=/dev/... partition" ||
     bad "slot-misc show root=/dev fallback: got '$out'"
-rm -rf "$SM/sys/block/mmcblk0p7" "$SM/cmdline.dev"
+printf 'console=ttyFIQ0 root=/dev/mmcblk0p7 androidboot.slot_suffix=_a\n' > "$SM/cmdline.bad"
+make_avbab "$SM/dev/misc" "$AVBAB_STOCK"
+before=$(avbab_hex "$SM/dev/misc")
+out=$(sm_run "$SM/cmdline.bad" "$SM/dev/misc" show)
+if printf '%s' "$out" | grep -qF "active=?"; then
+    ok "slot-misc refuses a conflicting slot suffix and root partition"
+else
+    bad "slot-misc conflicting bootargs show: got '$out'"
+fi
+out=$(sm_run "$SM/cmdline.bad" "$SM/dev/misc" now); rc=$?
+if [ "$rc" -ne 0 ] && [ "$(avbab_hex "$SM/dev/misc")" = "$before" ]; then
+    ok "slot-misc now writes nothing when bootargs conflict"
+else
+    bad "slot-misc conflicting now: rc=$rc out='$out'"
+fi
+rm -rf "$SM/sys/block/mmcblk0p7" "$SM/cmdline.dev" "$SM/cmdline.bad"
 
 out=$(sm_run "$SM/cmdline.b" "" show)
 printf '%s' "$out" | grep -qF "misc=$SM/dev/mmcblk0p3" &&
@@ -6309,6 +6324,17 @@ if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "no ANDROID! header" &&
     ok "eMMC: malformed boot image is refused in preflight"
 else
     bad "eMMC bad boot: rc=$RC out='$(printf '%s' "$OUT" | tail -4)'"
+fi
+
+# An eMMC rootfs that only has the ext4 magic bytes but cannot mount is refused.
+emmc_reset
+before=$(emmc_snapshot)
+STUB_MOUNT=fail run -z --archive="$SB/tmp/fw.tgz"
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF "Cannot mount eMMC rootfs" &&
+    [ "$(emmc_snapshot)" = "$before" ] && ! rebooted; then
+    ok "eMMC: a rootfs image that cannot mount is refused before writes"
+else
+    bad "eMMC unmountable rootfs: rc=$RC out='$(printf '%s' "$OUT" | tail -5)'"
 fi
 
 # A contradictory slot suffix and root partition must refuse before writes.

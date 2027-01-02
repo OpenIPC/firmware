@@ -184,6 +184,10 @@ overlay_is_ours() {
 	grep -qs -e "$OVERLAY_MARK" -e 'eula-accepted' -e 'majestic.yaml' \
 		-e 'fake-hwclock.data' "$1"
 }
+block_overlay_is_ours() {
+	[ "$(xxd -p -l 2 -s 1080 "$1" 2>/dev/null)" = "53ef" ] &&
+		[ "$(dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')" = "openipc-overlay" ]
+}
 
 mount -t proc proc /proc || exit 1
 # The kernel mounts devtmpfs on /dev only for a root it mounts itself. From an
@@ -337,6 +341,10 @@ if $is_block_root; then
 	if [ -n "$block_overlay" ] && mountpoint -q /overlay; then
 		umount /overlay 2>/dev/null || block_overlay=
 	fi
+	if [ -n "$block_overlay" ] && ! block_overlay_is_ours "$block_overlay"; then
+		echo "init: $block_overlay has no openipc-overlay label; continuing without overlay" >&2
+		block_overlay=
+	fi
 	if [ -n "$block_overlay" ]; then
 		if ! mount -t ext4 -o noatime "$block_overlay" /overlay 2>/dev/null; then
 			echo "init: cannot mount overlay partition $block_overlay; continuing without overlay" >&2
@@ -350,7 +358,11 @@ if $is_block_root; then
 				rm -f /overlay/.factory-reset
 			fi
 			[ -f /overlay/.openipc-overlay ] || : > /overlay/.openipc-overlay
-			mkdir -p /overlay/root /overlay/work || block_overlay=
+			if ! mkdir -p /overlay/root /overlay/work; then
+				rm -f /overlay/.openipc-overlay 2>/dev/null
+				umount /overlay 2>/dev/null || true
+				block_overlay=
+			fi
 		fi
 	fi
 	if [ -n "$block_overlay" ]; then
@@ -368,11 +380,16 @@ if $is_block_root; then
 				block_mounted=1
 		fi
 		if [ -n "$block_mounted" ]; then
-			pivot_root /mnt /mnt/rom
-			mount -o noatime,move /rom/proc /proc
-			mount -o noatime,move /rom/dev /dev
-			mount -o noatime,move /rom/overlay /overlay
-			mount -o remount,ro /rom 2>/dev/null || true
+			if ! pivot_root /mnt /mnt/rom; then
+				umount /mnt 2>/dev/null || true
+				mount -o remount,rw / 2>/dev/null || true
+				umount /overlay 2>/dev/null || true
+			else
+				mount -o noatime,move /rom/proc /proc
+				mount -o noatime,move /rom/dev /dev
+				mount -o noatime,move /rom/overlay /overlay
+				mount -o remount,ro /rom 2>/dev/null || true
+			fi
 		else
 			mount -o remount,rw / 2>/dev/null || true
 			umount /overlay 2>/dev/null || true

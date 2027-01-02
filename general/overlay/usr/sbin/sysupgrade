@@ -102,8 +102,6 @@ abort_wait=${abort_wait:-5}
 HISTORY_FILE=${HISTORY_FILE:-/etc/sysupgrade.history}
 # The line this run added to it, until the first write makes it true.
 history_line=
-# Set once the inactive eMMC slot has been written or modified.
-inactive_touched=
 # Route to firmware or builder manifest. A stock OpenIPC/firmware build
 # stamps BUILD_PLATFORM=${soc}_${variant} with variant in {lite,ultimate,
 # neo}. Anything else — a per-device override (${soc}_${variant}_${device},
@@ -190,8 +188,8 @@ trail() {
 
 die() {
 	echo_c 31 "$1 Aborting."
-	[ "1" != "$flash_touched" ] && [ "1" != "$inactive_touched" ] && nor_split_env_restore
-	[ "1" != "$flash_touched" ] && [ "1" != "$inactive_touched" ] && [ "1" != "$_ramfs_phase" ] && unrecord_transition
+	[ "1" != "$flash_touched" ] && nor_split_env_restore
+	[ "1" != "$flash_touched" ] && [ "1" != "$_ramfs_phase" ] && unrecord_transition
 	# Only reboot once flash has actually been touched. Past that point the
 	# partition is already erased and rebooting into whatever landed is the
 	# least-bad option; before it, nothing on the camera has changed, so a reboot
@@ -238,11 +236,7 @@ die() {
 		# never saw the line above; the camera's own log is where the page can
 		# still find it, and syslogd is back by now.
 		if [ "1" = "$majestic_stopped" ] && [ "1" = "$web_update" ]; then
-			if [ "1" = "$inactive_touched" ]; then
-				logger -p user.err -t sysupgrade "upgrade failed after modifying the inactive slot: $1"
-			else
-				logger -p user.err -t sysupgrade "upgrade refused, nothing was written: $1"
-			fi
+			logger -p user.err -t sysupgrade "upgrade refused, nothing was written: $1"
 		fi
 	fi
 	exit 1
@@ -1101,6 +1095,11 @@ verify_rootfs() {
 		umount "$y" 2>/dev/null
 		echo_c 33 "\nCannot mount $x to verify it."
 		[ -n "$err" ] && echo_c 33 "  $err"
+		if [ "1" = "$emmc_layout" ]; then
+			losetup -d "$loop" 2>/dev/null
+			rm -rf "$y"
+			die "Cannot mount eMMC rootfs $x to verify it${err:+: $err}. Nothing was written."
+		fi
 		echo_c 33 "The running kernel may lack its squashfs decompressor; the image itself may be fine."
 
 		# The rootfs hostname is one of two SoC witnesses. The other is the uImage
@@ -6242,7 +6241,6 @@ emmc_write_part() {
 		echo_c 33 "\nRootFS"
 		echo "Update rootfs from $src to the inactive eMMC slot $dst ($((size / 1024)) KB)"
 	fi
-	inactive_touched=1
 	dd if="$src" of="$dst" bs=65536 2>&3 || die "Writing $src to $dst failed. The active slot was not changed."
 	sync
 	blocks=$(( (size + 65535) / 65536 ))

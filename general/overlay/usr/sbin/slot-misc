@@ -89,13 +89,8 @@ find_misc() {
 	printf '%s\n' "$found"
 }
 
-active_slot() {
-	local suffix root s d name val ids idsroot
-	suffix=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$cmdline_file" 2>/dev/null | head -1)
-	if [ -n "$suffix" ]; then
-		printf '%s\n' "$suffix"
-		return 0
-	fi
+root_slot() {
+	local root s d name val ids idsroot
 	# The mounted lower root is authoritative even when blkid cannot read
 	# PARTUUID: init leaves it at /rom, a direct block root is /.
 	idsroot=$(awk '$5 == "/rom" { print $3; exit }' /proc/self/mountinfo 2>/dev/null)
@@ -107,7 +102,7 @@ active_slot() {
 				grep -qx "PARTNAME=system_$s" "$d/uevent" 2>/dev/null || continue
 				name=$(sed -n 's/^DEVNAME=//p' "$d/uevent" | head -1)
 				[ -n "$name" ] || continue
-				ids=$(cat "$d/dev" 2>/dev/null)
+				ids=$(cat "$d/dev" 2>/dev/null || true)
 				if [ -n "$ids" ] && [ "$ids" = "$idsroot" ]; then
 					printf '%s\n' "$s"
 					return 0
@@ -149,6 +144,21 @@ active_slot() {
 			fi
 		done
 	done
+	return 1
+}
+
+active_slot() {
+	local suffix rs
+	suffix=$(sed -n 's/.*\(androidboot\|openipc\)\.slot_suffix=_\([ab]\).*/\2/p' "$cmdline_file" 2>/dev/null | head -1)
+	rs=$(root_slot 2>/dev/null || true)
+	if [ -n "$suffix" ] && [ -n "$rs" ] && [ "$suffix" != "$rs" ]; then
+		return 1
+	fi
+	if [ -n "$suffix" ]; then
+		printf '%s\n' "$suffix"
+		return 0
+	fi
+	[ -n "$rs" ] && { printf '%s\n' "$rs"; return 0; }
 	return 1
 }
 
