@@ -60,9 +60,10 @@ SIGMASTAR_OPENSDK_LIB_TARGETS = $(SIGMASTAR_OPENSDK_SO:.so=) samples
 else ifeq ($(OPENIPC_SOC_FAMILY),infinity3)
 # libat.so is sigmastar-osdrv-msc313e's: the one here needs Android's property
 # service. iqserver.so is not installed: it opens a TCP port without a password.
+# Nor is libMTE_LINUX.so, the vendor's motion detector, 359 KB that nothing in
+# the image loads: majestic compares frames itself.
 SIGMASTAR_OPENSDK_SO = $(patsubst %,lib%.so,CamAlgo CamSensor CamUtil ISP \
-	ISP_hal ISP_procfs MTE_LINUX OMX_BELA OMX_IJPE_MEM_MGR camera mi mi_isp \
-	tinyalsa)
+	ISP_hal ISP_procfs OMX_BELA OMX_IJPE_MEM_MGR camera mi mi_isp tinyalsa)
 # libOMX_BELA opens its components as /lib/<name>, and libOMX_IJPE its encoder.
 SIGMASTAR_OPENSDK_OMX_SO = $(patsubst %,libOMX_%.so,ACODEC ALSA ASPL AVQE_A \
 	IJPE IJPE_ENC_HW VMFE VSPL VSRC VVHE)
