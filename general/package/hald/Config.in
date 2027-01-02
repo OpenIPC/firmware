@@ -8,7 +8,8 @@ config BR2_PACKAGE_HALD
 	help
 	  The camera's status LEDs and its button, in one small daemon.
 	  The pins are in /usr/share/openipc/gpio.conf, the per-device
-	  pin map; a board that names none starts nothing.
+	  pin map; a board that names none starts nothing,
+	  unless its owner asks for the chime.
 
 	  LEDs: led1=N and led1_active=0|1 (the level that lights it;
 	  without it the LED is not driven), or led1=NAME for an LED of
@@ -30,6 +31,11 @@ config BR2_PACKAGE_HALD
 	  back unclaimed with its settings gone; the U-Boot environment,
 	  WiFi credentials included, is kept. A pin already exported as
 	  an output is refused.
+
+	  Chime: with `fw_setenv chime 1` the camera plays three notes,
+	  once per boot, when it is online and its streamer has a
+	  picture. Off by default; needs a speaker and
+	  audio.outputEnabled.
 
 	  `hal status` tells what it sees, and `hal post upgrade|setup
 	  PID` shows that state for as long as process PID lives.
