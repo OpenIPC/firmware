@@ -14,8 +14,9 @@ config BR2_PACKAGE_HALD
 	  without it the LED is not driven), or led1=NAME for an LED of
 	  the device tree, with led1_active=1. The same for led2. They
 	  show one state: booting (solid), offline (slow blink),
-	  connecting, online (faster), client (a recorder is connected,
-	  very fast), setup, reboot, reset, upgrade (solid).
+	  connecting (lit, with a short dip), online (faster blink),
+	  client (somebody is watching, very fast), setup, reboot,
+	  reset, upgrade (solid).
 	  led1_online=off changes a pattern: on, off or
 	  blink:ON:OFF[:ON:OFF] in ms. led2 is off unless its own keys
 	  say otherwise. `fw_setenv led_disabled 1` keeps both dark.
@@ -31,6 +32,8 @@ config BR2_PACKAGE_HALD
 
 	  `hal status` tells what it sees, and `hal post upgrade|setup
 	  PID` shows that state for as long as process PID lives.
+	  `hal clients N PID` is the streamer's count of who is watching;
+	  without one, a connection to port 554 or 34567 counts.
 
 	  https://github.com/openipc/hald
 

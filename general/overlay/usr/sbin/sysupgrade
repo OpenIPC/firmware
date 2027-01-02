@@ -745,6 +745,31 @@ mount_rootfs() {
 	fi
 }
 
+PROC_DEVICES=${PROC_DEVICES:-/proc/devices}
+has_loop() {
+	grep -q ' loop$' "$PROC_DEVICES" 2>&3
+}
+
+# Nothing else loads loop where the kernel has it as a module.
+load_loop() {
+	has_loop || modprobe loop 2>&3
+	return 0
+}
+
+# Why a rootfs did not mount, in one line; $1 is what losetup or mount said,
+# $2 the loop device it got.
+mount_failure() {
+	if ! has_loop; then
+		echo "this kernel has no loop devices"
+	elif [ -n "$1" ]; then
+		echo "$1" | head -1
+	elif [ -z "$2" ]; then
+		echo "no free loop device"
+	else
+		echo "the mount was stopped: too slow, or out of memory"
+	fi
+}
+
 # Whether a kernel flashed in this same run validates the SoC with no mount, and
 # so can stand in for the rootfs hostname check. do_update_kernel probes the SoC
 # out of a legacy uImage header and hands it to check_soc — but a FIT image (magic
@@ -975,6 +1000,7 @@ verify_rootfs() {
 	# read_candidate_build already tried this mount before the pivot; one that
 	# failed there fails here too, and is not worth waiting out twice.
 	[ "1" = "$rootfs_unmountable" ] && err=$rootfs_mount_err
+	load_loop
 	if [ "1" != "$rootfs_unmountable" ] && mkdir -p "$y" && loop=$(losetup -f) &&
 		err=$(losetup "$loop" "$x" 2>&1) && err=$(mount_rootfs "$loop" "$y"); then
 		rootfs_version=$(get_system_version "$y")
@@ -1007,8 +1033,8 @@ verify_rootfs() {
 		# has to go before any path below detaches the loop under it.
 		umount "$y" 2>/dev/null
 		echo_c 33 "\nCannot mount $x to verify it."
-		[ -n "$err" ] && echo_c 33 "  $err"
-		echo_c 33 "The running kernel may lack its squashfs decompressor; the image itself may be fine."
+		echo_c 33 "  $(mount_failure "$err" "$loop")"
+		echo_c 33 "The image itself may be fine: the running kernel may lack loop devices or its squashfs decompressor."
 
 		# The rootfs hostname is one of two SoC witnesses. The other is the uImage
 		# header of a kernel flashed in this same run, which check_soc reads with no
@@ -5494,6 +5520,7 @@ read_candidate_build() {
 		to_note="UBIFS image: not readable before it is written"
 		return 0
 	fi
+	load_loop
 	if mkdir -p "$y" && loop=$(losetup -f) && err=$(losetup $ofs "$loop" "$x" 2>&1) &&
 		err=$(mount_rootfs "$loop" "$y"); then
 		to_build=$(release_field "$y" BUILD_ID)
@@ -5518,8 +5545,9 @@ read_candidate_build() {
 	else
 		# As in verify_rootfs: a KILLed mount may still be attached.
 		umount "$y" 2>/dev/null
+		err=$(mount_failure "$err" "$loop")
 		[ "1" = "$image_combined" ] || { rootfs_unmountable=1; rootfs_mount_err=$err; }
-		to_note="not readable: this kernel cannot mount the image"
+		to_note="not readable: $err"
 	fi
 	[ -n "$loop" ] && losetup -d "$loop" 2>/dev/null
 	rmdir "$y" 2>/dev/null
