@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenIPC.org | 2025
-scr_version=1.0.111
+scr_version=1.0.112
 
 args="$@"
 # The arguments again, each quoted for eval: self_update runs the fetched copy
@@ -1140,6 +1140,14 @@ nor_split_soc() {
 	echo "$n" | sed 's/.*-//'
 }
 
+# Whether uImage $1 is a 3.x kernel with the vendors' overlayfs (before 3.18).
+nor_split_old_overlayfs() {
+	case "$(od -j 32 -N 32 -S 1 -A n "$1" 2>&3 | tr -d ' ')" in
+		Linux-3.[0-9].* | Linux-3.1[0-7].*) return 0 ;;
+	esac
+	return 1
+}
+
 # The SoC a rootfs under $1 was built for. Its /etc/hostname, "openipc-<soc>",
 # and its own BUILD_PLATFORM (<soc>_<variant>[_<device>]) say:
 # - the two agree: that SoC, whole -- a hyphenated one (nt98332-a64) too;
@@ -1763,7 +1771,7 @@ nor_split_image() {
 }
 
 do_update_firmware_split() {
-	local x=$1 ovl end base blob=/tmp/overlay.blob tgz=/tmp/overlay.tgz mp
+	local x=$1 ovl end base blob=/tmp/overlay.blob tgz=/tmp/overlay.tgz mp from=
 	nor_split_layout=$(nor_split_devs)
 	[ -n "$nor_split_layout" ] ||
 		die "The flash layout is neither the split one nor fixed slots this upgrade can turn into it. Nothing was written."
@@ -1803,10 +1811,15 @@ do_update_firmware_split() {
 		overlay_mounted_here=1
 	fi
 	if [ "1" != "$clear_overlay" ] && [ -n "$mp" ]; then
+		# Back to a 3.x kernel: its overlayfs looks for the settings at the
+		# top, not in root. On 3.x itself root is the camera's own /root.
+		if [ -d "$mp/root" ] && ! grep -qs overlayfs /proc/filesystems && nor_split_old_overlayfs "$x"; then
+			from=$mp/root
+		fi
 		# tar's status carried past the pipe: a read error half-way used to
 		# leave a short archive that gzip closed cleanly and /init restored
 		# in part, saying nothing.
-		{ tar -C "$mp" -cf - . 2>&3; echo $? > "$tgz.rc"; } | gzip > "$tgz" &&
+		{ tar -C "${from:-$mp}" -cf - . 2>&3; echo $? > "$tgz.rc"; } | gzip > "$tgz" &&
 			[ "$(cat "$tgz.rc" 2>&3)" = 0 ] ||
 			die "Could not copy the settings into RAM. Nothing was written; -n upgrades without them."
 		rm -f "$tgz.rc"

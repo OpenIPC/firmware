@@ -2,7 +2,7 @@
 #
 # This is part of OpenIPC.org project | 2022.03.04
 #
-# ar0237 imx290 imx307 imx323 imx385 jxf22 ov2718 ov2718_2a sc2235
+# ar0237 imx290 imx307 imx323 imx385 jxf22 ov2718 ov2718_2a sc2232 sc2235
 
 # SoC detect
 chipid=$(ipcinfo --chip-name)
@@ -332,7 +332,7 @@ insert_sns()
 	# module, and majestic then failed with "Cannot get chip id" (#1418). The
 	# driver is hisilicon-opensdk's libsns_sc2235, a DVP sensor from the same
 	# vendor as the SC2235P, so it takes the same bus, pinmux and clock.
-	sc2310_i2c|sc2235p_i2c|sc2235p_i2c_dc|sc2235_i2c|sc2235_i2c_dc)
+	sc2310_i2c|sc2232_i2c|sc2232_i2c_dc|sc2235p_i2c|sc2235p_i2c_dc|sc2235_i2c|sc2235_i2c_dc)
 			# This was added by ZigFisher
 			bus_type="i2c";
 			pinmux_mode="i2c_dc";
@@ -460,7 +460,7 @@ load_usage()
 	echo "    -total_mem_size          config total mem size [unit: M, default: YY]"
 	echo "    -online                  vi/vpss online"
 	echo "    -h                       help information"
-	echo -e "Available sensors: ar0237 imx290 imx307 imx323 imx385 jxf22 ov2718 ov2718_2a sc2235"
+	echo -e "Available sensors: ar0237 imx290 imx307 imx323 imx385 jxf22 ov2718 ov2718_2a sc2232 sc2235"
 	echo -e "notes: osmem option can't be used when mmz zone partition is enable\n\n"
 	echo -e "for example online:   ./load_universal -i -sensor jxf22_i2c_dc -online\n"
 	echo -e "            offline:  ./load_universal -i -sensor jxf22_i2c_dc \n"

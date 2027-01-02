@@ -31,7 +31,11 @@ start() {
 	size=$(awk '/^MemTotal:/ { print int($2 / 2) }' /proc/meminfo)
 	grep -qw lzo-rle $dev/comp_algorithm && echo lzo-rle > $dev/comp_algorithm
 	echo "${size}K" > $dev/disksize || return 1
-	mkswap /dev/zram0 > /dev/null && swapon -p 100 /dev/zram0 || return 1
+	if ! mkswap /dev/zram0 > /dev/null || ! swapon -p 100 /dev/zram0; then
+		# A device that has a size refuses a new one: let the next start try.
+		echo 1 > $dev/reset
+		return 1
+	fi
 	# Swap rather than drop the page cache, which holds the code being run.
 	echo 100 > /proc/sys/vm/swappiness
 	echo "zram swap: ${size} KB"

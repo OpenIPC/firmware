@@ -125,7 +125,7 @@ erase_overlay() {
 # freshly erased overlay before it is mounted. Until the erase, a power cut
 # leaves the blob in place and the next boot does this again.
 overlay_carry_in() {
-	local chr=$1 blk=$2 len blocks
+	local chr=$1 blk=$2 len blocks sub=
 	[ "$(dd if="$chr" bs=12 count=1 2>/dev/null)" = "OPENIPC-OVL1" ] || return 0
 	# Decimal with leading zeros, which $(( )) would read as octal.
 	len=$(dd if="$chr" bs=24 count=1 2>/dev/null | tail -c 12 | sed 's/^0*//')
@@ -158,10 +158,16 @@ overlay_carry_in() {
 		carry_report "the carried-over settings are damaged; the camera starts from defaults"
 		return 0
 	fi
+	# The 3.x vendor overlayfs keeps the settings at the top of the overlay,
+	# mainline in root. Settings a 3.x kernel saved go where this one looks.
+	if ! grep -q overlayfs /proc/filesystems &&
+		gunzip -c /overlay/settings.tgz | tar -t | grep -q '^\./etc/'; then
+		sub=/root
+	fi
 	erase_overlay "$chr"
 	if ! mount -t jffs2 "$blk" /mnt; then
 		carry_report "rootfs_data would not mount after the erase; the carried-over settings are lost"
-	elif gunzip -c /overlay/settings.tgz | tar -x -C /mnt; then
+	elif mkdir -p /mnt$sub && gunzip -c /overlay/settings.tgz | tar -x -C /mnt$sub; then
 		echo "Settings restored."
 		sync
 		umount /mnt
