@@ -13,7 +13,9 @@ the SoC:
 | `overlay` | ext4 settings upper layer (overlayfs), shared by both slots |
 | `data` | ext4 partition created/formatted by migration; `init` and `sysupgrade` do **not** mount it — mount it yourself by `PARTLABEL=data` if you want recordings there |
 
-At boot `init` finds the `PARTNAME=overlay` partition, mounts it and overlays
+At boot `/init` must be PID 1: the bootloader command line or kernel
+`CONFIG_CMDLINE` has to pass `init=/init` (the rv1126 generic config does).
+`init` finds the `PARTNAME=overlay` partition, mounts it and overlays
 the rootfs with `/overlay/root` as upperdir (and `/overlay/work` as workdir on
 kernels that provide `overlay`; older `overlayfs` uses `upperdir=/overlay/root`
 without workdir). Settings therefore survive A/B upgrades exactly as on
@@ -68,7 +70,8 @@ Prerequisites on the **old** image (stage 2 runs there as well):
 - `slot-misc` beside the tool or at `/usr/sbin/slot-misc`;
 - the new image must contain `/usr/sbin/slot-misc` and
   `/etc/init.d/S99slotmark` (or the new slot will never be marked successful
-  and U-Boot will roll back after its seven tries).
+  and U-Boot will roll back after its seven tries), and its kernel/bootloader
+  command line must include `init=/init` so the overlay setup in `/init` runs.
 
 ```sh
 # On the camera, over SSH (old OpenIPC image with curl):

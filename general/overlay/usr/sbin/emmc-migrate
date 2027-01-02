@@ -237,7 +237,10 @@ extract_and_validate_package() {
 	[ -f "$WORK/fw.tgz" ] || die "no --archive and no saved $WORK/fw.tgz"
 	rm -rf "$pkg"
 	mkdir -p "$pkg"
-	tar -xzf "$WORK/fw.tgz" -C "$pkg" || die "cannot unpack $WORK/fw.tgz"
+	rm -f "$WORK/fw.tar"
+	gzip -dc "$WORK/fw.tgz" > "$WORK/fw.tar" || die "cannot decompress $WORK/fw.tgz"
+	tar -xf "$WORK/fw.tar" -C "$pkg" || { rm -f "$WORK/fw.tar"; die "cannot unpack $WORK/fw.tgz"; }
+	rm -f "$WORK/fw.tar"
 	local sums=0 sumfile
 	if [ -f "$pkg/openipc.md5sum" ]; then
 		(cd "$pkg" && md5sum -c openipc.md5sum >/dev/null 2>&1) || die "package checksum mismatch"
