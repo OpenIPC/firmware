@@ -268,7 +268,7 @@ Summarised from `pr_compliance_checklist.yaml`; the reasoning is in `best_practi
   not source a board file or run a directory of steps. A board difference goes in that
   board's device tree in OpenIPC/linux, which its builder profile selects, or in an overlay
   there that its owner turns on (*Add a device tree overlay* above). Buttons,
-  status LEDs and board power go to `reset-button` and `gpio.conf`, not to a new
+  status LEDs and board power go to `hald` and `gpio.conf`, not to a new
   overlay script.
 - **`*_SITE` points at an OpenIPC-org repository or a documented upstream**, never a personal
   fork, and a `*_VERSION` bump never becomes less specific than the pin it replaces — a full
