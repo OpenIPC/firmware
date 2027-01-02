@@ -38,7 +38,10 @@ ROOTFS_IMAGE=...
 Only these three fields are read by `sysupgrade` and `emmc-migrate`; any
 `FORMAT`, `ROOTFS_TYPE` and `SLOT_BACKEND` lines are documentation only. The
 only slot backend currently implemented is Rockchip AvbABData in `misc`
-offset 2048 (`/usr/sbin/slot-misc`). Today the manifest is emitted by the
+offset 2048 (`/usr/sbin/slot-misc`). The eMMC-only helpers (`emmc-migrate`,
+`slot-misc`, `S99slotmark`) are installed only in images built with
+`post-image-emmc`; other images drop them in the rootfs post-build script.
+Today the manifest is emitted by the
 rv1126/rv1109 eMMC post-image script; the rk35xx raw eMMC package
 (`fitImage` + `rootfs.ext4`, no GPT A/B roles) has no manifest and is not an
 A/B target for this migration path (`sysupgrade` falls back to the legacy
